@@ -1,0 +1,338 @@
+// Package account quản lý người dùng quản trị, phiên đăng nhập và quyền theo merchant.
+package account
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"net/mail"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+)
+
+const (
+	SessionTTL  = 12 * time.Hour
+	minPassword = 12
+	maxPassword = 72 // giới hạn của bcrypt, tính theo byte
+	maxFails    = 10
+	failWindow  = 15 * time.Minute
+)
+
+// Error là lỗi có thể hiện nguyên văn cho người dùng.
+type Error string
+
+func (e Error) Error() string { return string(e) }
+
+const (
+	ErrBadLogin = Error("Email hoặc mật khẩu không đúng.")
+	ErrTooMany  = Error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút.")
+)
+
+type Role string
+
+const (
+	Viewer   Role = "viewer"
+	Operator Role = "operator"
+	Admin    Role = "admin"
+)
+
+var rank = map[Role]int{Viewer: 1, Operator: 2, Admin: 3}
+
+// Allows cho biết vai trò r có đủ quyền của need hay không.
+func (r Role) Allows(need Role) bool { return rank[r] >= rank[need] && rank[need] > 0 }
+
+type User struct {
+	ID              int64
+	Email           string
+	IsPlatformAdmin bool
+	Enabled         bool
+}
+
+func (u User) Actor() audit.Actor { return audit.Actor{UserID: u.ID, Name: u.Email} }
+
+type Merchant struct {
+	ID         int64
+	Code, Name string
+	Enabled    bool
+	Role       Role // quyền của người đang xem
+}
+
+type Service struct {
+	db    *pgxpool.Pool
+	dummy []byte
+
+	mu    sync.Mutex
+	fails map[string][]time.Time
+}
+
+func New(db *pgxpool.Pool) *Service {
+	h, err := bcrypt.GenerateFromPassword([]byte(rand.Text()), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return &Service{db: db, dummy: h, fails: map[string][]time.Time{}}
+}
+
+func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
+
+func newPassword() (string, []byte, error) {
+	p := rand.Text()
+	h, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
+	return p, h, err
+}
+
+// CreateUser tạo tài khoản với mật khẩu ngẫu nhiên, trả về đúng một lần.
+func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, platform bool) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+		return "", Error("Email không hợp lệ.")
+	}
+	pw, hash, err := newPassword()
+	if err != nil {
+		return "", err
+	}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO admin_users (email, password_hash, is_platform_admin) VALUES ($1,$2,$3)`, email, hash, platform); err != nil {
+			return err
+		}
+		detail := ""
+		if platform {
+			detail = "quản trị nền tảng"
+		}
+		return audit.Write(ctx, tx, by, 0, "user.create", email, detail)
+	})
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		return "", Error("Email này đã có tài khoản.")
+	}
+	return pw, err
+}
+
+func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled FROM admin_users ORDER BY email`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[User])
+}
+
+// updateUser sửa một tài khoản và huỷ mọi phiên của tài khoản đó.
+func (s *Service) updateUser(ctx context.Context, by audit.Actor, id int64, action, set string, arg any) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var email string
+		err := tx.QueryRow(ctx, `UPDATE admin_users SET `+set+`=$2 WHERE id=$1 RETURNING email`, id, arg).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Error("Không có tài khoản này.")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id=$1`, id); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, 0, action, email, "")
+	})
+}
+
+func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id int64) (string, error) {
+	pw, hash, err := newPassword()
+	if err != nil {
+		return "", err
+	}
+	return pw, s.updateUser(ctx, by, id, "user.reset_password", "password_hash", hash)
+}
+
+func (s *Service) SetUserEnabled(ctx context.Context, by audit.Actor, id int64, on bool) error {
+	if id == by.UserID {
+		return Error("Không thể tự khoá tài khoản của mình.")
+	}
+	action := "user.disable"
+	if on {
+		action = "user.enable"
+	}
+	return s.updateUser(ctx, by, id, action, "enabled", on)
+}
+
+// ChangePassword đổi mật khẩu của chính người dùng và huỷ mọi phiên.
+func (s *Service) ChangePassword(ctx context.Context, u User, old, new string) error {
+	if len(new) < minPassword || len(new) > maxPassword {
+		return Error("Mật khẩu mới phải dài từ 12 đến 72 ký tự.")
+	}
+	if s.blocked("pw:" + u.Email) {
+		return ErrTooMany
+	}
+	var hash []byte
+	if err := s.db.QueryRow(ctx, `SELECT password_hash FROM admin_users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(old)) != nil {
+		s.fail("pw:" + u.Email)
+		return Error("Mật khẩu hiện tại không đúng.")
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(new), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return s.updateUser(ctx, u.Actor(), u.ID, "user.change_password", "password_hash", h)
+}
+
+func (s *Service) blocked(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cut := time.Now().Add(-failWindow)
+	for k, ts := range s.fails { // dọn luôn các khoá đã hết cửa sổ
+		if ts[len(ts)-1].Before(cut) {
+			delete(s.fails, k)
+		}
+	}
+	n := 0
+	for _, t := range s.fails[key] {
+		if t.After(cut) {
+			n++
+		}
+	}
+	return n >= maxFails
+}
+
+func (s *Service) fail(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fails[key] = append(s.fails[key], time.Now())
+}
+
+// Login trả token phiên. Số lần sai đếm theo email + IP trong bộ nhớ của tiến trình.
+func (s *Service) Login(ctx context.Context, email, password, ip string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	key := email + "|" + ip
+	if s.blocked(key) {
+		return "", ErrTooMany
+	}
+	var u User
+	var hash []byte
+	err := s.db.QueryRow(ctx, `SELECT id, email, password_hash FROM admin_users WHERE email=$1 AND enabled`, email).Scan(&u.ID, &u.Email, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		hash = s.dummy // vẫn so sánh để thời gian phản hồi không lộ email có tồn tại
+	} else if err != nil {
+		return "", err
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || u.ID == 0 {
+		s.fail(key)
+		return "", ErrBadLogin
+	}
+	s.mu.Lock()
+	delete(s.fails, key)
+	s.mu.Unlock()
+	token := rand.Text() + rand.Text()
+	return token, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE expires_at < now()`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`,
+			hashToken(token), u.ID, time.Now().Add(SessionTTL)); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, u.Actor(), 0, "user.login", u.Email, ip)
+	})
+}
+
+func (s *Service) Session(ctx context.Context, token string) (User, bool, error) {
+	var u User
+	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.is_platform_admin, u.enabled FROM admin_sessions s
+		JOIN admin_users u ON u.id = s.user_id WHERE s.token_hash=$1 AND s.expires_at > now() AND u.enabled`,
+		hashToken(token)).Scan(&u.ID, &u.Email, &u.IsPlatformAdmin, &u.Enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return u, false, nil
+	}
+	return u, err == nil, err
+}
+
+func (s *Service) Logout(ctx context.Context, token string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM admin_sessions WHERE token_hash=$1`, hashToken(token))
+	return err
+}
+
+// Merchants trả các merchant người dùng được xem; quản trị nền tảng thấy tất cả với quyền Admin.
+func (s *Service) Merchants(ctx context.Context, u User) ([]Merchant, error) {
+	return s.merchants(ctx, u, "")
+}
+
+// Access trả merchant theo mã, ok=false khi không tồn tại hoặc không có quyền.
+func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bool, error) {
+	if code == "" {
+		return Merchant{}, false, nil
+	}
+	ms, err := s.merchants(ctx, u, code)
+	if err != nil || len(ms) == 0 {
+		return Merchant{}, false, err
+	}
+	return ms[0], true, nil
+}
+
+func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.code, m.name, m.enabled, CASE WHEN $2 THEN 'admin' ELSE mu.role END
+		FROM merchants m LEFT JOIN merchant_users mu ON mu.merchant_id = m.id AND mu.user_id = $1
+		WHERE ($2 OR mu.role IS NOT NULL) AND ($3 = '' OR m.code = $3) ORDER BY m.name, m.id`, u.ID, u.IsPlatformAdmin, code)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Merchant])
+}
+
+type Member struct {
+	UserID int64
+	Email  string
+	Role   Role
+}
+
+func (s *Service) Members(ctx context.Context, merchantID int64) ([]Member, error) {
+	rows, err := s.db.Query(ctx, `SELECT u.id, u.email, mu.role FROM merchant_users mu JOIN admin_users u ON u.id = mu.user_id
+		WHERE mu.merchant_id=$1 ORDER BY u.email`, merchantID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Member])
+}
+
+// SetMember thêm người dùng đã có tài khoản vào merchant, hoặc đổi vai trò.
+func (s *Service) SetMember(ctx context.Context, by audit.Actor, merchantID int64, email string, role Role) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if rank[role] == 0 {
+		return Error("Vai trò không hợp lệ.")
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO merchant_users (merchant_id, user_id, role)
+			SELECT $1, id, $3 FROM admin_users WHERE email=$2
+			ON CONFLICT (merchant_id, user_id) DO UPDATE SET role = EXCLUDED.role`, merchantID, email, string(role))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return Error("Chưa có tài khoản với email này. Nhờ quản trị nền tảng tạo tài khoản trước.")
+		}
+		return audit.Write(ctx, tx, by, merchantID, "member.set", email, string(role))
+	})
+}
+
+func (s *Service) RemoveMember(ctx context.Context, by audit.Actor, merchantID, userID int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var email string
+		err := tx.QueryRow(ctx, `DELETE FROM merchant_users mu USING admin_users u
+			WHERE mu.merchant_id=$1 AND mu.user_id=$2 AND u.id = mu.user_id RETURNING u.email`, merchantID, userID).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Error("Người này không còn là thành viên.")
+		}
+		if err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "member.remove", email, "")
+	})
+}

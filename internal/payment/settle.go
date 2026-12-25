@@ -19,14 +19,31 @@ func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note s
 	return err
 }
 
-// settle là đường DUY NHẤT cộng tiền. Webhook và bộ quét đều gọi hàm này.
+const reasonRejected = "rejected"
+
+// credit là nơi DUY NHẤT tăng số dư. Người gọi phải đang giữ khoá dòng giao dịch;
+// unique ledger_entries.transaction_id chặn cộng lần hai.
+func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, currency string, amount int64) error {
+	var walletID, balance int64
+	if err := tx.QueryRow(ctx, `INSERT INTO wallets (merchant_id, account_ref, currency, balance) VALUES ($1,$2,$3,$4)
+		ON CONFLICT (merchant_id, account_ref, currency)
+		DO UPDATE SET balance = wallets.balance + EXCLUDED.balance, updated_at = now()
+		RETURNING id, balance`, merchantID, account, currency, amount).Scan(&walletID, &balance); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ledger_entries (merchant_id, wallet_id, transaction_id, amount, balance_after)
+		VALUES ($1,$2,$3,$4,$5)`, merchantID, walletID, txID, amount, balance)
+	return err
+}
+
+// settle áp kết quả từ cổng vào giao dịch. Webhook, bộ quét và nút Đồng bộ đều gọi hàm này.
 // Tìm theo cả channelID nên key của kênh này không xác nhận được giao dịch kênh khác.
 func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result, source string) (out gateway.Outcome, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var id, merchantID, amount int64
-		var status, account, currency string
-		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, account_ref, amount, currency FROM transactions
-			WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &account, &amount, &currency)
+		var status, reason, account, currency string
+		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, failure_reason, account_ref, amount, currency FROM transactions
+			WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = gateway.OutcomeNotFound
 			return nil
@@ -35,7 +52,7 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 			return err
 		}
 		switch {
-		case status == "paid":
+		case status == "paid" || reason == reasonRejected: // đã chốt, kể cả do người từ chối
 			out = gateway.OutcomeDuplicate
 			return nil
 		case status == "review": // chờ người duyệt
@@ -54,7 +71,7 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 		case r.Amount != amount || r.Currency != currency:
 			out = gateway.OutcomeAmountMismatch
 			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='review', failure_reason='amount_mismatch',
-				paid_amount=$2, provider_txn_id=$3, updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID); err != nil {
+				paid_amount=$2, paid_currency=$4, provider_txn_id=$3, updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID, r.Currency); err != nil {
 				return err
 			}
 			return addEvent(ctx, tx, id, status, "review", source,
@@ -63,18 +80,10 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 
 		out = gateway.OutcomeOK
 		if _, err := tx.Exec(ctx, `UPDATE transactions SET status='paid', failure_reason='', paid_amount=$2,
-			provider_txn_id=$3, paid_at=now(), updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID); err != nil {
+			paid_currency=$4, provider_txn_id=$3, paid_at=now(), updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID, r.Currency); err != nil {
 			return err
 		}
-		var walletID, balance int64
-		if err := tx.QueryRow(ctx, `INSERT INTO wallets (merchant_id, account_ref, currency, balance) VALUES ($1,$2,$3,$4)
-			ON CONFLICT (merchant_id, account_ref, currency)
-			DO UPDATE SET balance = wallets.balance + EXCLUDED.balance, updated_at = now()
-			RETURNING id, balance`, merchantID, account, currency, r.Amount).Scan(&walletID, &balance); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries (merchant_id, wallet_id, transaction_id, amount, balance_after)
-			VALUES ($1,$2,$3,$4,$5)`, merchantID, walletID, id, r.Amount, balance); err != nil {
+		if err := credit(ctx, tx, merchantID, id, account, currency, r.Amount); err != nil {
 			return err
 		}
 		return addEvent(ctx, tx, id, status, "paid", source, "")

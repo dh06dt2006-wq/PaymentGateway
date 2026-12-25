@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} – PaymentGateway</title>
+<link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+{{if .User.ID}}
+<header class="top">
+  <a class="brand" href="/admin/">PaymentGateway</a>
+  {{if .Merchant}}<span class="where">{{.Merchant.Name}}</span>{{end}}
+  <span class="grow"></span>
+  <a href="/admin/password" class="email">{{.User.Email}}</a>
+  <form method="post" action="/admin/logout"><button class="link">Đăng xuất</button></form>
+</header>
+<nav class="tabs" aria-label="Điều hướng">
+{{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
+  <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
+  {{if .Can "admin"}}
+  <a href="{{$b}}/channels" {{if eq .Nav "channels"}}aria-current="page"{{end}}>Kênh thanh toán</a>
+  <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>
+  <a href="{{$b}}/members" {{if eq .Nav "members"}}aria-current="page"{{end}}>Thành viên</a>
+  <a href="{{$b}}/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký</a>
+  {{end}}
+{{else}}
+  <a href="/admin/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Merchant</a>
+  {{if .User.IsPlatformAdmin}}
+  <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Tài khoản</a>
+  <a href="/admin/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký nền tảng</a>
+  {{end}}
+{{end}}
+</nav>
+{{end}}
+<main{{if not .User.ID}} class="narrow"{{end}}>
+{{if .Msg}}<p class="note ok" role="status">{{.Msg}}</p>{{end}}
+{{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
+{{template "main" .}}
+</main>
+</body>
+</html>

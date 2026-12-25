@@ -27,8 +27,8 @@ type server struct {
 	log *slog.Logger
 }
 
-// Handler dựng router. mockPay khác nil thì mở trang thanh toán giả lập.
-func Handler(svc *payment.Service, log *slog.Logger, mockPay http.Handler) http.Handler {
+// Handler dựng router. admin là giao diện quản trị (có thể nil). mockPay khác nil thì mở trang thanh toán giả lập.
+func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler) http.Handler {
 	s := &server{svc, log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
@@ -40,6 +40,10 @@ func Handler(svc *payment.Service, log *slog.Logger, mockPay http.Handler) http.
 	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("GET /return/{ref}", s.returned)
+	if admin != nil {
+		mux.Handle("/admin/", admin)
+		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", http.StatusFound))
+	}
 	if mockPay != nil {
 		mux.Handle("GET /mock/pay/{ref}", mockPay)
 		mux.Handle("POST /mock/pay/{ref}", mockPay)
@@ -188,7 +192,7 @@ func (s *server) listTransactions(w http.ResponseWriter, r *http.Request, c paym
 }
 
 func (s *server) listChannels(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	chs, err := s.svc.ListChannels(r.Context(), c.MerchantID)
+	chs, err := s.svc.ListChannels(r.Context(), c.MerchantID, false)
 	if err != nil {
 		return err
 	}

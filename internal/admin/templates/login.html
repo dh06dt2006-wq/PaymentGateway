@@ -1,0 +1,9 @@
+{{define "title"}}Đăng nhập{{end}}
+{{define "main"}}
+<h1>Đăng nhập quản trị</h1>
+<form method="post" action="/admin/login" class="stack">
+  <label>Email <input type="email" name="email" value="{{.Data}}" autocomplete="username" required autofocus></label>
+  <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required></label>
+  <div><button>Đăng nhập</button></div>
+</form>
+{{end}}

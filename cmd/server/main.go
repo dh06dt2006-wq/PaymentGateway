@@ -11,10 +11,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/admin"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
@@ -26,6 +30,7 @@ import (
 
 const usage = `Cách dùng: server [lệnh]
   serve            chạy dịch vụ (mặc định)
+  create-admin     -email; tạo quản trị nền tảng, in mật khẩu một lần
   create-merchant  -code -name
   create-api-key   -merchant -name
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
@@ -47,12 +52,13 @@ func run() error {
 	merchant := fs.String("merchant", "", "mã merchant")
 	code := fs.String("code", "", "mã")
 	name := fs.String("name", "", "tên hiển thị")
+	email := fs.String("email", "", "email người quản trị")
 	provider := fs.String("provider", "", "mã cổng")
 	currency := fs.String("currency", "VND", "tiền tệ")
 	minAmount := fs.Int64("min", 1000, "số tiền tối thiểu, đơn vị nhỏ nhất")
 	maxAmount := fs.Int64("max", 50_000_000, "số tiền tối đa, đơn vị nhỏ nhất")
 	switch cmd {
-	case "serve", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
+	case "serve", "create-admin", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
 	default:
 		return errors.New(usage)
 	}
@@ -88,12 +94,12 @@ func run() error {
 	}
 	switch cmd {
 	case "create-merchant":
-		if _, err := svc.CreateMerchant(ctx, *code, *name); err != nil {
+		if _, err := svc.CreateMerchant(ctx, audit.CLI, *code, *name); err != nil {
 			return err
 		}
 		fmt.Println("đã tạo merchant", *code)
 	case "create-api-key":
-		key, err := svc.CreateAPIKey(ctx, merchantID, *name)
+		key, err := svc.CreateAPIKey(ctx, audit.CLI, merchantID, *name)
 		if err != nil {
 			return err
 		}
@@ -104,20 +110,28 @@ func run() error {
 		if err := json.NewDecoder(os.Stdin).Decode(&values); err != nil {
 			return fmt.Errorf("cấu hình trên stdin phải là JSON {\"trường\":\"giá trị\"}: %w", err)
 		}
-		ch, err := svc.CreateChannel(ctx, merchantID, payment.NewChannel{Code: *code, Provider: *provider, Name: *name,
+		ch, err := svc.CreateChannel(ctx, audit.CLI, merchantID, payment.NewChannel{Code: *code, Provider: *provider, Name: *name,
 			Currency: *currency, MinAmount: *minAmount, MaxAmount: *maxAmount, Config: values})
 		if err != nil {
 			return err
 		}
 		fmt.Println("webhook URL:", svc.WebhookURL(ch))
 	case "rotate-keys":
-		n, err := svc.RotateKeys(ctx)
+		n, err := svc.RotateKeys(ctx, audit.CLI)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("đã mã hoá lại %d kênh\n", n)
+	case "create-admin":
+		pw, err := account.New(db).CreateUser(ctx, audit.CLI, *email, true)
+		if err != nil {
+			return err
+		}
+		fmt.Println("mật khẩu:", pw)
+		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.PublicURL+"/admin/")
 	case "serve":
-		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, mockPay), svc, log)
+		ui := admin.Handler(db, svc, account.New(db), strings.HasPrefix(cfg.PublicURL, "https://"), log)
+		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay), svc, log)
 	}
 	return nil
 }

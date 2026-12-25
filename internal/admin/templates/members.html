@@ -1,0 +1,16 @@
+{{define "title"}}Thành viên{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/members" .Merchant.Code}}
+<h1>Thành viên</h1>
+{{if .Data.Members}}<div class="scroll"><table>
+<thead><tr><th>Email</th><th>Vai trò</th><th></th></tr></thead>
+<tbody>{{range .Data.Members}}<tr><td>{{.Email}}</td><td>{{role .Role}}</td><td class="right"><form method="post" action="{{$b}}/{{.UserID}}/remove"><button class="link">Gỡ</button></form></td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">Chưa có thành viên riêng. Quản trị nền tảng luôn có toàn quyền.</p>{{end}}
+<h2>Thêm hoặc đổi vai trò</h2>
+<form method="post" action="{{$b}}" class="row">
+  <label>Email <input type="email" name="email" value="{{.Data.Email}}" required></label>
+  <label>Vai trò <select name="role"><option value="viewer">Người xem</option><option value="operator">Vận hành</option><option value="admin">Quản trị</option></select></label>
+  <button>Lưu thành viên</button>
+</form>
+<p class="hint">Người xem chỉ đọc giao dịch. Vận hành được đồng bộ với cổng. Quản trị được cấu hình kênh, API key, thành viên và duyệt lệch tiền.</p>
+{{end}}

@@ -22,6 +22,7 @@ type Transaction struct {
 	ChannelCode, Ref, RequestID, AccountRef       string
 	Amount                                        int64
 	PaidAmount                                    *int64
+	PaidCurrency                                  string
 	Currency, Description, ReturnURL, Status      string
 	FailureReason, ProviderOrderID, ProviderTxnID string
 	PayURL, QRData                                string
@@ -30,13 +31,13 @@ type Transaction struct {
 }
 
 const txSelect = `SELECT t.id, t.merchant_id, t.channel_id, c.code, t.ref, t.request_id, t.account_ref, t.amount,
-	t.paid_amount, t.currency, t.description, t.return_url, t.status, t.failure_reason, t.provider_order_id,
+	t.paid_amount, t.paid_currency, t.currency, t.description, t.return_url, t.status, t.failure_reason, t.provider_order_id,
 	t.provider_txn_id, t.pay_url, t.qr_data, t.expires_at, t.created_at, t.paid_at
 	FROM transactions t JOIN channels c ON c.id = t.channel_id `
 
 func scanTx(row pgx.Row) (t Transaction, err error) {
 	err = row.Scan(&t.ID, &t.MerchantID, &t.ChannelID, &t.ChannelCode, &t.Ref, &t.RequestID, &t.AccountRef, &t.Amount,
-		&t.PaidAmount, &t.Currency, &t.Description, &t.ReturnURL, &t.Status, &t.FailureReason, &t.ProviderOrderID,
+		&t.PaidAmount, &t.PaidCurrency, &t.Currency, &t.Description, &t.ReturnURL, &t.Status, &t.FailureReason, &t.ProviderOrderID,
 		&t.ProviderTxnID, &t.PayURL, &t.QRData, &t.ExpiresAt, &t.CreatedAt, &t.PaidAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có giao dịch này")
@@ -194,6 +195,7 @@ func (s *Service) GetTransaction(ctx context.Context, merchantID int64, ref stri
 
 type Filter struct {
 	Status, AccountRef, Channel, After string // After: ref cuối của trang trước
+	Search                             string // khớp chính xác mã giao dịch, mã yêu cầu, mã của cổng hoặc tài khoản
 	From, To                           *time.Time
 	Limit                              int
 }
@@ -210,8 +212,9 @@ func (s *Service) ListTransactions(ctx context.Context, merchantID int64, f Filt
 	rows, err := s.db.Query(ctx, txSelect+`WHERE t.merchant_id=$1
 		AND ($2 = '' OR t.status = $2) AND ($3 = '' OR t.account_ref = $3) AND ($4 = '' OR c.code = $4)
 		AND ($5::timestamptz IS NULL OR t.created_at >= $5) AND ($6::timestamptz IS NULL OR t.created_at < $6)
-		AND ($7::bigint IS NULL OR t.id < $7) ORDER BY t.id DESC LIMIT $8`,
-		merchantID, f.Status, f.AccountRef, f.Channel, f.From, f.To, before, f.Limit)
+		AND ($7::bigint IS NULL OR t.id < $7)
+		AND ($9 = '' OR $9 IN (t.ref, t.request_id, t.provider_txn_id, t.account_ref)) ORDER BY t.id DESC LIMIT $8`,
+		merchantID, f.Status, f.AccountRef, f.Channel, f.From, f.To, before, f.Limit, f.Search)
 	if err != nil {
 		return nil, err
 	}

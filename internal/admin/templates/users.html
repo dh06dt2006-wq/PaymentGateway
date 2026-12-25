@@ -1,0 +1,21 @@
+{{define "title"}}Tài khoản{{end}}
+{{define "main"}}
+<h1>Tài khoản</h1>
+{{if .Data.Password}}<div class="note once"><strong>Mật khẩu của {{.Data.Email}}</strong><code class="secret">{{.Data.Password}}</code>Chỉ hiện một lần. Gửi cho họ qua kênh an toàn và nhắc họ đổi mật khẩu.</div>{{end}}
+{{$me := .User.ID}}
+<div class="scroll"><table>
+<thead><tr><th>Email</th><th>Loại</th><th>Tình trạng</th><th></th></tr></thead>
+<tbody>{{range .Data.Users}}<tr>
+  <td>{{.Email}}</td><td>{{if .IsPlatformAdmin}}Quản trị nền tảng{{else}}Theo merchant{{end}}</td>
+  <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}</td>
+  <td class="right">{{if ne .ID $me}}<div class="actions">
+    <form method="post" action="/admin/users/{{.ID}}/reset"><input type="hidden" name="email" value="{{.Email}}"><button class="link">Đặt lại mật khẩu</button></form>
+    <form method="post" action="/admin/users/{{.ID}}/{{if .Enabled}}disable{{else}}enable{{end}}"><button class="link">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form></div>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+<h2>Tạo tài khoản</h2>
+<form method="post" action="/admin/users" class="row">
+  <label>Email <input type="email" name="email" required></label>
+  <label class="check"><input type="checkbox" name="platform" value="1"> Quản trị nền tảng (toàn quyền mọi merchant)</label>
+  <button>Tạo tài khoản</button>
+</form>
+{{end}}

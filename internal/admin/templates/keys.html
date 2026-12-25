@@ -1,0 +1,15 @@
+{{define "title"}}API key{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/keys" .Merchant.Code}}
+<h1>API key</h1>
+{{if .Data.NewKey}}<div class="note once"><strong>API key mới</strong><code class="secret">{{.Data.NewKey}}</code>Chỉ hiện một lần. Hãy lưu vào nơi an toàn trước khi rời trang.</div>{{end}}
+{{if .Data.Keys}}<div class="scroll"><table>
+<thead><tr><th>Tên</th><th>Tạo lúc</th><th>Tình trạng</th><th></th></tr></thead>
+<tbody>{{range .Data.Keys}}<tr><td>{{.Name}}</td><td class="nowrap">{{time .CreatedAt}}</td>
+<td>{{if .RevokedAt}}Thu hồi {{time .RevokedAt}}{{else}}Hoạt động{{end}}</td>
+<td class="right">{{if not .RevokedAt}}<form method="post" action="{{$b}}/{{.ID}}/revoke"><button class="link">Thu hồi</button></form>{{end}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">Chưa có API key. Hệ thống của bạn cần một key để tạo topup.</p>{{end}}
+<h2>Tạo API key</h2>
+<form method="post" action="{{$b}}" class="row"><label>Tên gợi nhớ <input name="name" maxlength="100" required></label><button>Tạo API key</button></form>
+<p class="hint">Thu hồi có hiệu lực ngay và không hoàn tác được.</p>
+{{end}}

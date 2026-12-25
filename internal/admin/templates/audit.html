@@ -1,0 +1,11 @@
+{{define "title"}}Nhật ký{{end}}
+{{define "main"}}
+<h1>Nhật ký thao tác</h1>
+{{if .Data.Entries}}
+<div class="scroll"><table>
+<thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Thao tác</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>
+<tbody>{{range .Data.Entries}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td>{{.Actor}}</td><td class="nowrap">{{action .Action}}</td><td>{{.Target}}</td><td class="wrap">{{.Detail}}</td></tr>{{end}}</tbody>
+</table></div>
+{{if .Data.Next}}<p><a href="?before={{.Data.Next}}">Cũ hơn</a></p>{{end}}
+{{else}}<p class="empty">Chưa có thao tác nào.</p>{{end}}
+{{end}}

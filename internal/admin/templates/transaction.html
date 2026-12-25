@@ -1,0 +1,50 @@
+{{define "title"}}Giao dịch {{.Data.T.Ref}}{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$t := .Data.T}}
+<p><a href="{{$b}}">Tất cả giao dịch</a></p>
+<h1>{{money $t.Amount $t.Currency}} <span class="badge {{$t.Status}}">{{status $t.Status}}</span></h1>
+
+{{if eq $t.Status "review"}}
+<section class="note warn">
+  <p><strong>Yêu cầu {{money $t.Amount $t.Currency}}, cổng báo đã nhận {{if $t.PaidAmount}}{{money (deref $t.PaidAmount) $t.PaidCurrency}}{{end}}.</strong> Số dư chưa được cộng.</p>
+  {{if .Can "admin"}}
+  <form method="post" action="{{$b}}/t/{{$t.Ref}}/review" class="stack">
+    <label>Lý do <textarea name="note" rows="2" maxlength="1000" required>{{.Data.Note}}</textarea></label>
+    <div class="actions">
+      {{if $t.CanApprove}}<button name="action" value="approve">Duyệt và cộng {{money (deref $t.PaidAmount) $t.PaidCurrency}}</button>{{end}}
+      <button name="action" value="reject" class="plain">Từ chối, không cộng tiền</button>
+    </div>
+  </form>
+  {{if not $t.CanApprove}}<p>Không thể duyệt vì cổng báo sai tiền tệ hoặc số tiền không hợp lệ.</p>{{end}}
+  {{else}}<p>Cần người có quyền Quản trị duyệt.</p>{{end}}
+</section>
+{{end}}
+
+<dl>
+  {{if and $t.PaidAmount (or (ne (deref $t.PaidAmount) $t.Amount) (ne $t.PaidCurrency $t.Currency))}}<dt>Cổng báo đã nhận</dt><dd><strong>{{money (deref $t.PaidAmount) $t.PaidCurrency}}</strong> (khác số yêu cầu)</dd>{{end}}
+  <dt>Mã giao dịch</dt><dd><code>{{$t.Ref}}</code></dd>
+  <dt>Mã yêu cầu</dt><dd>{{$t.RequestID}}</dd>
+  <dt>Tài khoản nhận</dt><dd><a href="{{$b}}?q={{$t.AccountRef}}">{{$t.AccountRef}}</a></dd>
+  <dt>Kênh</dt><dd>{{$t.ChannelCode}}</dd>
+  {{if $t.ProviderTxnID}}<dt>Mã phía cổng</dt><dd><code>{{$t.ProviderTxnID}}</code></dd>{{end}}
+  {{if $t.Description}}<dt>Nội dung</dt><dd>{{$t.Description}}</dd>{{end}}
+  {{if $t.FailureReason}}<dt>Lý do</dt><dd>{{reason $t.FailureReason}}</dd>{{end}}
+  <dt>Tạo lúc</dt><dd>{{time $t.CreatedAt}}</dd>
+  {{if $t.PaidAt}}<dt>Cộng tiền lúc</dt><dd>{{time $t.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $t.ExpiresAt}}</dd>{{end}}
+</dl>
+{{if and $t.CanSync (.Can "operator")}}<form method="post" action="{{$b}}/t/{{$t.Ref}}/sync"><button class="plain">Đồng bộ với cổng</button></form>{{end}}
+
+<h2>Diễn biến</h2>
+<div class="scroll"><table><thead><tr><th>Thời gian</th><th>Trạng thái</th><th>Nguồn</th><th>Ghi chú</th></tr></thead><tbody>
+<tr><td class="nowrap">{{time $t.CreatedAt}}</td><td>Tạo giao dịch</td><td>api</td><td></td></tr>
+{{range .Data.Events}}<tr><td class="nowrap">{{time .At}}</td><td class="nowrap">{{status .From}} → {{status .To}}</td><td>{{.Source}}</td><td class="wrap">{{.Note}}</td></tr>{{end}}
+</tbody></table></div>
+
+<h2>Sổ cái</h2>
+{{if .Data.Ledger}}<div class="scroll"><table><thead><tr><th>Thời gian</th><th class="right">Cộng</th><th class="right">Số dư sau</th></tr></thead><tbody>
+{{range .Data.Ledger}}<tr><td class="nowrap">{{time .At}}</td><td class="right">{{money .Amount $t.Currency}}</td><td class="right">{{money .BalanceAfter $t.Currency}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}
+
+<h2>Webhook đã nhận</h2>
+{{range .Data.Webhooks}}<details><summary>{{time .At}}, kết quả <code>{{.Outcome}}</code></summary><pre>{{.Payload}}</pre></details>{{else}}<p class="empty">Chưa nhận webhook nào.</p>{{end}}
+{{end}}

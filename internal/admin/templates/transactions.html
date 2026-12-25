@@ -1,0 +1,29 @@
+{{define "title"}}Giao dịch{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
+<h1>Giao dịch</h1>
+{{if $d.Summary.Review}}<p class="note warn"><a href="{{$b}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
+<p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Balance .Currency}}</strong>{{end}}. Đang chờ: {{$d.Summary.Pending}}.</p>
+<form method="get" action="{{$b}}" class="row filter">
+  <label>Tìm mã hoặc tài khoản <input name="q" value="{{$d.Q}}"></label>
+  <label>Trạng thái <select name="status"><option value="">Tất cả</option>
+    <option value="pending" {{if eq $d.Status "pending"}}selected{{end}}>Chờ thanh toán</option>
+    <option value="paid" {{if eq $d.Status "paid"}}selected{{end}}>Thành công</option>
+    <option value="review" {{if eq $d.Status "review"}}selected{{end}}>Cần kiểm tra</option>
+    <option value="failed" {{if eq $d.Status "failed"}}selected{{end}}>Thất bại</option>
+    <option value="expired" {{if eq $d.Status "expired"}}selected{{end}}>Hết hạn</option></select></label>
+  <label>Kênh <select name="channel"><option value="">Tất cả</option>{{range $d.Channels}}<option value="{{.Code}}" {{if eq $d.Channel .Code}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}</select></label>
+  <label>Từ ngày <input type="date" name="from" value="{{$d.From}}"></label>
+  <label>Đến ngày <input type="date" name="to" value="{{$d.To}}"></label>
+  <button>Lọc</button>
+</form>
+{{if $d.Items}}
+<div class="scroll"><table>
+<thead><tr><th>Mã giao dịch</th><th>Tạo lúc</th><th>Tài khoản</th><th>Kênh</th><th class="right">Số tiền</th><th>Trạng thái</th></tr></thead>
+<tbody>{{range $d.Items}}<tr>
+  <td><a href="{{$b}}/t/{{.Ref}}"><code>{{.Ref}}</code></a></td><td class="nowrap">{{time .CreatedAt}}</td><td>{{.AccountRef}}</td><td>{{.ChannelCode}}</td>
+  <td class="right nowrap">{{money .Amount .Currency}}{{if .PaidAmount}}{{if ne (deref .PaidAmount) .Amount}}<br><small>nhận {{money (deref .PaidAmount) .PaidCurrency}}</small>{{end}}{{end}}</td><td><span class="badge {{.Status}}">{{status .Status}}</span></td>
+</tr>{{end}}</tbody></table></div>
+<p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}<a href="{{$d.CSVURL}}">Xuất CSV theo bộ lọc</a></p>
+{{else}}<p class="empty">Không có giao dịch nào khớp bộ lọc.</p>{{end}}
+{{end}}

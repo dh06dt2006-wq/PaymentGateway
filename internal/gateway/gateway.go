@@ -128,8 +128,9 @@ func NewRegistry(ps ...Provider) Registry {
 }
 
 // SplitConfig kiểm tra cấu hình nhập vào theo khai báo của cổng, điền mặc định
-// và tách phần công khai khỏi phần bí mật.
-func (i Info) SplitConfig(in map[string]string) (settings, secrets map[string]string, err error) {
+// và tách phần công khai khỏi phần bí mật. saved là các bí mật đã lưu: để trống
+// trường đó nghĩa là giữ nguyên, và nó sẽ không có trong secrets trả về.
+func (i Info) SplitConfig(in, saved map[string]string) (settings, secrets map[string]string, err error) {
 	settings, secrets = map[string]string{}, map[string]string{}
 	for k := range in {
 		if !slices.ContainsFunc(i.Fields, func(f Field) bool { return f.Key == k }) {
@@ -141,9 +142,11 @@ func (i Info) SplitConfig(in map[string]string) (settings, secrets map[string]st
 		if v == "" {
 			v = f.Default
 		}
+		_, kept := saved[f.Key]
 		switch {
+		case v == "" && f.Secret && kept:
 		case v == "" && f.Required:
-			return nil, nil, fmt.Errorf("thiếu trường bắt buộc %q", f.Key)
+			return nil, nil, fmt.Errorf("thiếu trường bắt buộc %q", f.Label)
 		case v == "":
 		case f.Secret:
 			secrets[f.Key] = v

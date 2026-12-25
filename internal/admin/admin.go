@@ -1,0 +1,339 @@
+// Package admin là giao diện quản trị render phía máy chủ, không dùng JavaScript.
+package admin
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"html/template"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+)
+
+//go:embed templates/*.html templates/style.css
+var files embed.FS
+
+const cookieName = "pgw_session"
+
+type ui struct {
+	db     *pgxpool.Pool
+	svc    *payment.Service
+	acc    *account.Service
+	secure bool
+	log    *slog.Logger
+	pages  map[string]*template.Template
+}
+
+// page là dữ liệu chung của mọi trang.
+type page struct {
+	User     account.User
+	Merchant *account.Merchant
+	Nav, Msg string
+	Err      string
+	Data     any
+}
+
+func (p page) Can(role string) bool {
+	return p.Merchant != nil && p.Merchant.Role.Allows(account.Role(role))
+}
+
+// messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
+var messages = map[string]string{
+	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.",
+	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+}
+
+// Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
+func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, secure bool, log *slog.Logger) http.Handler {
+	u := &ui{db: db, svc: svc, acc: acc, secure: secure, log: log, pages: map[string]*template.Template{}}
+	layout := template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html"))
+	names, _ := files.ReadDir("templates")
+	for _, f := range names {
+		if n := f.Name(); strings.HasSuffix(n, ".html") && n != "layout.html" {
+			u.pages[n] = template.Must(template.Must(layout.Clone()).ParseFS(files, "templates/"+n))
+		}
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/style.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=300")
+		http.ServeFileFS(w, r, files, "templates/style.css")
+	})
+	mux.HandleFunc("GET /admin/login", func(w http.ResponseWriter, r *http.Request) {
+		u.render(w, r, http.StatusOK, "login.html", page{})
+	})
+	mux.HandleFunc("POST /admin/login", u.login)
+	mux.HandleFunc("GET /admin/{$}", u.user(u.home))
+	mux.HandleFunc("POST /admin/logout", u.user(u.logout))
+	mux.HandleFunc("GET /admin/password", u.user(u.password))
+	mux.HandleFunc("POST /admin/password", u.user(u.password))
+
+	mux.HandleFunc("POST /admin/merchants", u.platform(u.createMerchant))
+	mux.HandleFunc("POST /admin/m/{m}/enabled", u.platform(u.merchantEnabled))
+	mux.HandleFunc("GET /admin/users", u.platform(u.users))
+	mux.HandleFunc("POST /admin/users", u.platform(u.users))
+	mux.HandleFunc("POST /admin/users/{id}/{action}", u.platform(u.userAction))
+	mux.HandleFunc("GET /admin/audit", u.platform(u.platformAudit))
+
+	m := func(pattern string, need account.Role, h pageFunc) { mux.HandleFunc(pattern, u.merchant(need, h)) }
+	m("GET /admin/m/{m}", account.Viewer, u.transactions)
+	m("GET /admin/m/{m}/transactions.csv", account.Viewer, u.exportCSV)
+	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
+	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
+	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
+	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
+	m("GET /admin/m/{m}/channels/new", account.Admin, u.newChannel)
+	m("POST /admin/m/{m}/channels/new", account.Admin, u.newChannel)
+	m("GET /admin/m/{m}/channels/{code}/edit", account.Admin, u.editChannel)
+	m("POST /admin/m/{m}/channels/{code}/edit", account.Admin, u.editChannel)
+	m("GET /admin/m/{m}/keys", account.Admin, u.keys)
+	m("POST /admin/m/{m}/keys", account.Admin, u.keys)
+	m("POST /admin/m/{m}/keys/{id}/revoke", account.Admin, u.revokeKey)
+	m("GET /admin/m/{m}/members", account.Admin, u.members)
+	m("POST /admin/m/{m}/members", account.Admin, u.members)
+	m("POST /admin/m/{m}/members/{id}/remove", account.Admin, u.removeMember)
+	m("GET /admin/m/{m}/audit", account.Admin, u.audit)
+
+	csrf := http.NewCrossOriginProtection() // chặn POST từ trang khác nguồn
+	return csrf.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		mux.ServeHTTP(w, r)
+	}))
+}
+
+type pageFunc func(w http.ResponseWriter, r *http.Request, p page)
+
+func (u *ui) user(next pageFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(cookieName); err == nil {
+			usr, ok, err := u.acc.Session(r.Context(), c.Value)
+			if err != nil {
+				u.fail(w, r, page{}, err)
+				return
+			}
+			if ok {
+				next(w, r, page{User: usr, Msg: messages[r.URL.Query().Get("msg")]})
+				return
+			}
+		}
+		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+	}
+}
+
+func (u *ui) platform(next pageFunc) http.HandlerFunc {
+	return u.user(func(w http.ResponseWriter, r *http.Request, p page) {
+		if !p.User.IsPlatformAdmin {
+			u.notFound(w, r, p)
+			return
+		}
+		next(w, r, p)
+	})
+}
+
+// merchant nạp merchant trên URL và kiểm tra vai trò; không có quyền xem thì như không tồn tại.
+func (u *ui) merchant(need account.Role, next pageFunc) http.HandlerFunc {
+	return u.user(func(w http.ResponseWriter, r *http.Request, p page) {
+		m, ok, err := u.acc.Access(r.Context(), p.User, r.PathValue("m"))
+		if err != nil {
+			u.fail(w, r, p, err)
+			return
+		}
+		if !ok {
+			u.notFound(w, r, p)
+			return
+		}
+		p.Merchant = &m
+		if !m.Role.Allows(need) {
+			p.Err = "Bạn không có quyền thực hiện thao tác này."
+			u.render(w, r, http.StatusForbidden, "error.html", p)
+			return
+		}
+		next(w, r, p)
+	})
+}
+
+func (u *ui) render(w http.ResponseWriter, _ *http.Request, status int, name string, p page) {
+	var buf bytes.Buffer
+	if err := u.pages[name].ExecuteTemplate(&buf, "layout.html", p); err != nil {
+		u.log.Error("render lỗi", "page", name, "err", err)
+		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	buf.WriteTo(w)
+}
+
+func (u *ui) notFound(w http.ResponseWriter, r *http.Request, p page) {
+	p.Err = "Không tìm thấy trang này."
+	u.render(w, r, http.StatusNotFound, "error.html", p)
+}
+
+// userError trả câu có thể hiện cho người dùng, ok=false nếu là lỗi hệ thống.
+func userError(err error) (string, bool) {
+	var ae account.Error
+	var pe *payment.Error
+	switch {
+	case errors.As(err, &ae):
+		return string(ae), true
+	case errors.As(err, &pe):
+		return pe.Message, true
+	}
+	return "", false
+}
+
+// fail hiện trang lỗi riêng.
+func (u *ui) fail(w http.ResponseWriter, r *http.Request, p page, err error) {
+	if payment.IsCode(err, payment.CodeNotFound) {
+		u.notFound(w, r, p)
+		return
+	}
+	status := http.StatusBadRequest
+	msg, ok := userError(err)
+	if !ok {
+		u.log.Error("trang quản trị lỗi", "path", r.URL.Path, "err", err)
+		msg, status = "Lỗi hệ thống, hãy thử lại.", http.StatusInternalServerError
+	}
+	p.Err = msg
+	u.render(w, r, status, "error.html", p)
+}
+
+func done(w http.ResponseWriter, r *http.Request, path, msg string) {
+	http.Redirect(w, r, path+"?msg="+msg, http.StatusSeeOther)
+}
+
+func (p page) base() string { return "/admin/m/" + p.Merchant.Code }
+
+func (u *ui) login(w http.ResponseWriter, r *http.Request) {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	email := r.PostFormValue("email")
+	token, err := u.acc.Login(r.Context(), email, r.PostFormValue("password"), ip)
+	if err != nil {
+		msg, ok := userError(err)
+		if !ok {
+			u.fail(w, r, page{}, err)
+			return
+		}
+		status := http.StatusUnauthorized
+		if err == account.ErrTooMany {
+			status = http.StatusTooManyRequests
+		}
+		u.render(w, r, status, "login.html", page{Err: msg, Data: email})
+		return
+	}
+	u.cookie(w, token, int(account.SessionTTL.Seconds()))
+	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
+}
+
+func (u *ui) cookie(w http.ResponseWriter, v string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: v, Path: "/admin", MaxAge: maxAge,
+		HttpOnly: true, Secure: u.secure, SameSite: http.SameSiteLaxMode})
+}
+
+func (u *ui) logout(w http.ResponseWriter, r *http.Request, p page) {
+	c, _ := r.Cookie(cookieName)
+	if err := u.acc.Logout(r.Context(), c.Value); err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.cookie(w, "", -1)
+	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+}
+
+func (u *ui) password(w http.ResponseWriter, r *http.Request, p page) {
+	p.Nav = "password"
+	if r.Method == http.MethodPost {
+		err := account.Error("Hai lần nhập mật khẩu mới không khớp.")
+		var got error = err
+		if r.PostFormValue("new") == r.PostFormValue("again") {
+			got = u.acc.ChangePassword(r.Context(), p.User, r.PostFormValue("old"), r.PostFormValue("new"))
+		}
+		if got == nil {
+			u.cookie(w, "", -1)
+			done(w, r, "/admin/login", "password")
+			return
+		}
+		msg, ok := userError(got)
+		if !ok {
+			u.fail(w, r, p, got)
+			return
+		}
+		p.Err = msg
+	}
+	u.render(w, r, http.StatusOK, "password.html", p)
+}
+
+// ---- Định dạng ----
+
+var vnTime = time.FixedZone("ICT", 7*3600)
+
+var decimals = map[string]int{"VND": 0, "USD": 2}
+
+// money đổi đơn vị nhỏ nhất sang dạng đọc: 100.000 VND, 12,34 USD.
+func money(n int64, cur string) string {
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	frac := ""
+	if d := decimals[cur]; d > 0 {
+		s = strings.Repeat("0", max(0, d+1-len(s))) + s
+		s, frac = s[:len(s)-d], ","+s[len(s)-d:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s + frac + " " + cur
+}
+
+func label(m map[string]string) func(any) string {
+	return func(v any) string {
+		s := toString(v)
+		if l, ok := m[s]; ok {
+			return l
+		}
+		return s
+	}
+}
+
+func toString(v any) string {
+	if r, ok := v.(account.Role); ok {
+		return string(r)
+	}
+	s, _ := v.(string)
+	return s
+}
+
+var statusNames = map[string]string{"pending": "Chờ thanh toán", "paid": "Thành công", "failed": "Thất bại",
+	"expired": "Hết hạn", "review": "Cần kiểm tra"}
+
+var funcs = template.FuncMap{
+	"money":  money,
+	"deref":  func(p *int64) int64 { return *p },
+	"time":   func(t time.Time) string { return t.In(vnTime).Format("02/01/2006 15:04:05") },
+	"status": label(statusNames),
+	"role":   label(map[string]string{"viewer": "Người xem", "operator": "Vận hành", "admin": "Quản trị"}),
+	"reason": label(map[string]string{"create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
+	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
+		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
+		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
+		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá",
+		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
+		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
+}

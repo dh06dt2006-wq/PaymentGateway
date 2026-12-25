@@ -11,20 +11,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
 const hookSecret = "khoa-rat-bi-mat-123"
@@ -62,55 +61,31 @@ func newService(t *testing.T, db *pgxpool.Pool, m *mock.Provider, base, keys str
 	return payment.New(db, gateway.NewRegistry(m), k, base, slog.New(slog.DiscardHandler))
 }
 
-// setup tạo database riêng cho từng test.
 func setup(t *testing.T) *env {
 	t.Helper()
-	base := os.Getenv("TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("đặt TEST_DATABASE_URL để chạy test tích hợp")
-	}
 	t.Parallel()
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := fmt.Sprintf("pgw_test_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	u, _ := url.Parse(base)
-	u.Path = "/" + name
-	db, err := store.Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		db.Close()
-		admin.Exec(ctx, "DROP DATABASE "+name)
-		admin.Close(ctx)
-	})
+	db := testdb.New(t)
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 	m := mock.New(srv.URL)
 	svc := newService(t, db, m, srv.URL, masterKeys("k1"))
-	h = Handler(svc, slog.New(slog.DiscardHandler), m)
+	h = Handler(svc, slog.New(slog.DiscardHandler), nil, m)
 	return &env{t, db, svc, m, srv.URL}
 }
 
 func (e *env) merchant(code string) *merchant {
 	e.Helper()
 	ctx := context.Background()
-	id, err := e.svc.CreateMerchant(ctx, code, code)
+	id, err := e.svc.CreateMerchant(ctx, audit.CLI, code, code)
 	if err != nil {
 		e.Fatal(err)
 	}
-	key, err := e.svc.CreateAPIKey(ctx, id, "test")
+	key, err := e.svc.CreateAPIKey(ctx, audit.CLI, id, "test")
 	if err != nil {
 		e.Fatal(err)
 	}
-	ch, err := e.svc.CreateChannel(ctx, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
+	ch, err := e.svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
 		MinAmount: 1000, MaxAmount: 1_000_000, Config: map[string]string{"secret": hookSecret + code}})
 	if err != nil {
 		e.Fatal(err)
@@ -275,7 +250,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 		t.Fatal(raw())
 	}
 	rot := newService(t, m.db, m.mock, m.url, masterKeys("k2", "k1"))
-	if n, err := rot.RotateKeys(ctx); n != 1 || err != nil {
+	if n, err := rot.RotateKeys(ctx, audit.CLI); n != 1 || err != nil {
 		t.Fatal(n, err)
 	}
 	if strings.Contains(raw(), "v1:k1:") {

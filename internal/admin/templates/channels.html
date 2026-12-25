@@ -1,0 +1,19 @@
+{{define "title"}}Kênh thanh toán{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/channels" .Merchant.Code}}
+<h1>Kênh thanh toán</h1>
+{{if .Data.Channels}}
+<div class="scroll"><table>
+<thead><tr><th>Tên</th><th>Mã kênh</th><th>Cổng</th><th class="right">Tối thiểu</th><th class="right">Tối đa</th><th>Tình trạng</th></tr></thead>
+<tbody>{{range .Data.Channels}}<tr><td><a href="{{$b}}/{{.Code}}/edit">{{.Name}}</a></td><td><code>{{.Code}}</code></td><td>{{.Provider}}</td>
+<td class="right nowrap">{{money .MinAmount .Currency}}</td><td class="right nowrap">{{money .MaxAmount .Currency}}</td><td>{{if .Enabled}}Đang bật{{else}}<span class="badge expired">Đang tắt</span>{{end}}</td></tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">Chưa có kênh nào. Chọn một cổng bên dưới để bắt đầu nhận tiền.</p>{{end}}
+<h2>Thêm kênh</h2>
+{{if .Data.Providers}}
+<form method="get" action="{{$b}}/new" class="row">
+  <label>Cổng <select name="provider">{{range .Data.Providers}}<option value="{{.Code}}">{{.Name}}</option>{{end}}</select></label>
+  <button>Tiếp tục</button>
+</form>
+{{else}}<p class="empty">Máy chủ chưa bật cổng nào.</p>{{end}}
+{{end}}

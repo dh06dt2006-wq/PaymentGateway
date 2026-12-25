@@ -1,0 +1,28 @@
+{{define "title"}}{{if .Data.New}}Thêm kênh{{else}}{{.Data.Name}}{{end}}{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/channels" .Merchant.Code}}{{$d := .Data}}
+<p><a href="{{$b}}">Tất cả kênh</a></p>
+<h1>{{if $d.New}}Thêm kênh {{$d.Info.Name}}{{else}}{{$d.Name}}{{end}}</h1>
+{{if $d.WebhookURL}}<div class="note"><strong>URL webhook</strong> (dán vào trang quản trị của cổng)<code class="secret">{{$d.WebhookURL}}</code></div>{{end}}
+<form method="post" class="stack" autocomplete="off">
+  {{if $d.New}}<input type="hidden" name="provider" value="{{$d.Info.Code}}">
+  <label>Mã kênh <input name="code" value="{{$d.Code}}" pattern="[a-z0-9][a-z0-9\-]*" maxlength="50" required><small>Hệ thống của bạn dùng mã này khi tạo topup. Không đổi được sau khi tạo.</small></label>
+  <label>Tiền tệ <select name="currency">{{range $d.Info.Currencies}}<option {{if eq . $d.Currency}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+  {{else}}<p>Mã kênh <code>{{$d.Code}}</code>. Cổng: {{$d.Info.Name}}. Tiền tệ: {{$d.Currency}}</p>{{end}}
+  <label>Tên hiển thị <input name="name" value="{{$d.Name}}" required></label>
+  <div class="pair">
+    <label>Tối thiểu <input name="min" value="{{$d.Min}}" inputmode="numeric" pattern="[0-9]+" required></label>
+    <label>Tối đa <input name="max" value="{{$d.Max}}" inputmode="numeric" pattern="[0-9]+" required></label>
+  </div>
+  <small>Số nguyên theo đơn vị nhỏ nhất: đồng với VND, cent với USD.</small>
+  <fieldset><legend>Cấu hình {{$d.Info.Name}}</legend>
+  {{range $d.Fields}}<label>{{.Label}}{{if not .Required}} (không bắt buộc){{end}}
+    {{if .Secret}}<input type="password" name="cfg_{{.Key}}" autocomplete="new-password" {{if and .Required (not .Saved)}}required{{end}}>
+    <small>{{if .Saved}}Đã thiết lập. Để trống nếu không đổi.{{else}}Được mã hoá khi lưu và không xem lại được.{{end}}{{if .Help}} {{.Help}}{{end}}</small>
+    {{else}}<input name="cfg_{{.Key}}" value="{{.Value}}" {{if .Required}}required{{end}}>{{if .Help}}<small>{{.Help}}</small>{{end}}{{end}}</label>{{end}}
+  </fieldset>
+  {{if not $d.New}}<label class="check"><input type="checkbox" name="enabled" value="1" {{if $d.Enabled}}checked{{end}}> Nhận topup mới</label>
+  <small>Tắt kênh không ảnh hưởng giao dịch đang chờ.</small>{{end}}
+  <div><button>{{if $d.New}}Tạo kênh{{else}}Lưu thay đổi{{end}}</button></div>
+</form>
+{{end}}
