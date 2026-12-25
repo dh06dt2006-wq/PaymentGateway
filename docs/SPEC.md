@@ -48,7 +48,7 @@ Dịch vụ không nhận hay lưu số thẻ; người dùng luôn nhập thôn
 |---|---|
 | **Quản trị nền tảng** | Tạo, khoá merchant và người dùng; xem mọi merchant |
 | **Hệ thống tích hợp** (API key) | Tạo topup, tra cứu giao dịch và số dư của đúng một merchant |
-| **Viewer** | Xem giao dịch, đối soát |
+| **Viewer** | Xem giao dịch, lịch sử số dư, đối soát |
 | **Operator** | Viewer + đồng bộ giao dịch, chạy và xử lý đối soát |
 | **Admin** | Operator + cấu hình cổng, API key, người dùng của merchant, duyệt giao dịch lệch tiền |
 
@@ -123,6 +123,7 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 - **AUTO-7** Gỡ thẻ có hiệu lực ngay, huỷ mọi lịch dùng thẻ và gỡ cả ở phía cổng.
 - **AUTO-8** Hệ thống tích hợp trừ số dư qua API; không bao giờ trừ quá số dư, cùng mã yêu cầu chỉ trừ một lần.
 - **AUTO-9** Hoàn lại được một phần hoặc toàn bộ một lần trừ. Tổng đã hoàn không vượt số đã trừ, cùng mã yêu cầu chỉ hoàn một lần. Tiền chỉ về số dư, không về thẻ.
+- **AUTO-10** Trang lịch sử số dư liệt kê mọi lần nạp, trừ, hoàn kèm số dư sau mỗi lần; lọc theo tài khoản, loại và ngày.
 
 ## 5. Yêu cầu phi chức năng
 

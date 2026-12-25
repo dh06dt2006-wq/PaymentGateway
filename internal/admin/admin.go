@@ -94,6 +94,7 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
 	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
+	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
 	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)
 	m("POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI)
 	m("POST "+uploadPattern, account.Operator, u.reconUpload)
@@ -364,6 +365,7 @@ var funcs = template.FuncMap{
 	"runstatus": label(map[string]string{"draft": "Chờ chọn cột", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
 		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
+	"entry": label(map[string]string{payment.EntryTopup: "Nạp tiền", payment.EntryDebit: "Trừ số dư", payment.EntryRefund: "Hoàn lại"}),
 	"every": label(map[string]string{"day": "Hằng ngày", "week": "Hằng tuần", "month": "Hằng tháng"}),
 	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",

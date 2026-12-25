@@ -84,7 +84,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản; toàn quyền mọi merchant |
 | Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, xem nhật ký |
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
-| Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
+| Người xem | Xem và xuất giao dịch, xem lịch sử số dư, xem kết quả đối soát |
 
 Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP kết nối, trong bộ nhớ của từng tiến trình. Sau reverse proxy, mọi người dùng chung IP của proxy nên giới hạn thực tế chỉ theo email.
 
@@ -164,6 +164,7 @@ curl $A/wallets/user-42/refunds -H "$H" -d '{"request_id":"hoan-1","debit_reques
 ```
 
 - Hoàn lại được nhiều lần cho tới hết số đã trừ; `refunded_amount` trong phản hồi là tổng đã hoàn. Tiền chỉ cộng lại vào số dư, không trả về thẻ của khách.
+- Mọi lần nạp, trừ và hoàn xem được ở trang **Lịch sử số dư**.
 - Có thể trừ thẻ đã lưu ngay lập tức bằng cách thêm `card_id` vào `POST /topups`; kết quả nằm ở `status` của phản hồi.
 - `GET /cards?account_ref=`, `DELETE /cards/{id}` (huỷ luôn các lịch dùng thẻ đó), `GET /autopays?account_ref=`, `POST /autopays/{id}/pause`, `/resume`, `/cancel`. Muốn đổi số tiền hay ngưỡng thì huỷ rồi tạo lại.
 - Mọi thao tác trên lịch cũng làm được ở trang **Tự động nạp**; tạo, dừng, huỷ và gỡ thẻ cần quyền Quản trị.

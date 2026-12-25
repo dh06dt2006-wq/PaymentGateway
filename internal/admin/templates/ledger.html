@@ -1,0 +1,30 @@
+{{define "title"}}Lịch sử số dư{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
+<h1>Lịch sử số dư</h1>
+<form method="get" action="{{$b}}/ledger" class="row filter">
+  <label>Tài khoản, đúng mã <input name="account" value="{{$d.Account}}"></label>
+  <label>Loại <select name="type"><option value="">Tất cả</option>
+    <option value="topup" {{if eq $d.Type "topup"}}selected{{end}}>Nạp tiền</option>
+    <option value="debit" {{if eq $d.Type "debit"}}selected{{end}}>Trừ số dư</option>
+    <option value="refund" {{if eq $d.Type "refund"}}selected{{end}}>Hoàn lại</option></select></label>
+  <label>Từ ngày <input type="date" name="from" value="{{$d.From}}"></label>
+  <label>Đến ngày <input type="date" name="to" value="{{$d.To}}"></label>
+  <button>Lọc</button>
+</form>
+{{if $d.Account}}{{if $d.Balances}}<p>Số dư hiện tại của {{$d.Account}}: {{range $i, $w := $d.Balances}}{{if $i}}, {{end}}<strong>{{money $w.Balance $w.Currency}}</strong>{{end}}</p>
+{{else}}<p>Tài khoản {{$d.Account}} chưa từng có số dư.</p>{{end}}{{end}}
+{{if $d.Entries}}
+<div class="scroll"><table>
+<thead><tr><th>Thời gian</th>{{if not $d.Account}}<th>Tài khoản</th>{{end}}<th class="right">Thay đổi</th><th class="right">Số dư sau</th><th>Loại</th><th>Mã yêu cầu</th></tr></thead>
+<tbody>{{range $d.Entries}}<tr>
+  <td class="nowrap">{{time .At}}</td>
+  {{if not $d.Account}}<td><a href="{{$b}}/ledger?account={{.AccountRef}}">{{.AccountRef}}</a></td>{{end}}
+  <td class="right">{{if gt .Amount 0}}+{{end}}{{money .Amount .Currency}}{{if .Refunded}}<br><small>đã hoàn {{money .Refunded .Currency}}</small>{{end}}</td>
+  <td class="right">{{money .BalanceAfter .Currency}}</td>
+  <td class="nowrap">{{entry .Type}}{{if .Auto}} tự động{{end}}</td>
+  <td>{{if .Ref}}<a href="{{$b}}/t/{{.Ref}}">{{if .Auto}}{{.Ref}}{{else}}{{.RequestID}}{{end}}</a>{{else}}{{.RequestID}}{{end}}{{if .DebitRequestID}}<br><small>hoàn cho lần trừ {{.DebitRequestID}}</small>{{end}}{{if .Description}}<br><small>{{.Description}}</small>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+<p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}</p>
+{{else}}<p class="empty">Không có thay đổi số dư nào khớp bộ lọc.</p>{{end}}
+{{end}}

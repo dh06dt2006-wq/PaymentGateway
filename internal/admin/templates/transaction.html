@@ -45,7 +45,8 @@
 <h2>Sổ cái</h2>
 {{if .Data.Ledger}}<div class="scroll"><table><thead><tr><th>Thời gian</th><th class="right">Cộng</th><th class="right">Số dư sau</th></tr></thead><tbody>
 {{range .Data.Ledger}}<tr><td class="nowrap">{{time .At}}</td><td class="right">{{money .Amount $t.Currency}}</td><td class="right">{{money .BalanceAfter $t.Currency}}</td></tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}
+</tbody></table></div>
+<p><a href="{{$b}}/ledger?account={{$t.AccountRef}}">Lịch sử số dư của {{$t.AccountRef}}</a></p>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}
 
 <h2>Báo về hệ thống của bạn</h2>
 {{if .Data.Hooks}}<div class="scroll"><table><thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Kết quả</th><th class="right">Số lần gửi</th></tr></thead><tbody>
