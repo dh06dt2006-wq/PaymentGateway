@@ -1,6 +1,6 @@
 # PaymentGateway – Đặc tả chức năng (Spec)
 
-Trạng thái: **bản nháp chờ duyệt** · Cập nhật: 2026-12-25 · Thiết kế kỹ thuật: [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
+Trạng thái: **đã chốt các lựa chọn ở mục 7** · Cập nhật: 2026-12-25 · Thiết kế kỹ thuật: [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
 
 ## 1. Mục tiêu
 
@@ -11,7 +11,8 @@ Nguyên tắc xuyên suốt:
 1. Tiền chỉ được cộng khi **cổng xác nhận**, qua webhook có chữ ký hợp lệ hoặc truy vấn trực tiếp. Không bao giờ dựa vào trình duyệt quay về.
 2. Một giao dịch được cộng tiền **tối đa một lần**, dù webhook lặp hay đến đồng thời.
 3. Key tích hợp không bao giờ nằm ở dạng rõ trong database, log hay giao diện.
-4. Thêm cổng mới không phải sửa phần lõi, database hay giao diện cấu hình.
+4. Dữ liệu, key và số dư của các merchant tách biệt hoàn toàn.
+5. Thêm cổng mới không phải sửa phần lõi, database hay giao diện cấu hình.
 
 ## 2. Phạm vi
 
@@ -21,7 +22,8 @@ Nguyên tắc xuyên suốt:
 | Số dư và sổ cái theo tài khoản | Trừ tiền / thanh toán bằng số dư |
 | Quản lý cấu hình cổng, key mã hoá | Lưu thẻ, thanh toán định kỳ |
 | Lịch sử giao dịch, đối soát | Hạch toán phí cổng, xuất hoá đơn |
-| Báo kết quả về hệ thống của bạn | Đa tenant (nhiều merchant độc lập) |
+| Nhiều merchant độc lập | Thu phí merchant, merchant tự đăng ký |
+| Báo kết quả về hệ thống của merchant | |
 
 Dịch vụ không nhận hay lưu số thẻ; người dùng luôn nhập thông tin trên trang của cổng.
 
@@ -43,10 +45,20 @@ Dịch vụ không nhận hay lưu số thẻ; người dùng luôn nhập thôn
 
 | Vai trò | Quyền |
 |---|---|
-| **Hệ thống tích hợp** (API key) | Tạo topup, tra cứu giao dịch và số dư |
+| **Quản trị nền tảng** | Tạo, khoá merchant và người dùng; xem mọi merchant |
+| **Hệ thống tích hợp** (API key) | Tạo topup, tra cứu giao dịch và số dư của đúng một merchant |
 | **Viewer** | Xem giao dịch, đối soát |
 | **Operator** | Viewer + đồng bộ giao dịch, chạy và xử lý đối soát |
-| **Admin** | Operator + cấu hình cổng, API key, người dùng, duyệt giao dịch lệch tiền |
+| **Admin** | Operator + cấu hình cổng, API key, người dùng của merchant, duyệt giao dịch lệch tiền |
+
+Viewer, Operator và Admin được gán **theo từng merchant**. Một người có thể thuộc nhiều merchant với vai trò khác nhau.
+
+### Merchant
+
+- **MER-1** Mỗi merchant có kênh, API key, số dư, giao dịch, đối soát và webhook riêng.
+- **MER-2** Mã tài khoản, mã kênh và mã yêu cầu chỉ cần duy nhất trong một merchant.
+- **MER-3** Truy cập dữ liệu của merchant khác trả về "không tìm thấy", không tiết lộ là có tồn tại.
+- **MER-4** Khoá merchant thì API key ngừng hoạt động, nhưng webhook của giao dịch đang chờ vẫn được xử lý để không mất tiền khách.
 
 ## 4. Yêu cầu chức năng
 
@@ -119,16 +131,15 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 4. Không gửi webhook: bộ quét vẫn cộng tiền đúng sau khi cổng xác nhận.
 5. Dump database không chứa key ở dạng rõ; chép bản mã sang kênh khác thì không giải mã được.
 6. File đối soát mẫu có đủ 5 loại lệch: báo cáo nhận ra đúng cả 5.
-7. Mỗi cổng chạy thành công một giao dịch thật trên **sandbox** với tài khoản merchant của bạn.
+7. Hai merchant dùng cùng mã tài khoản, mã kênh, mã yêu cầu: dữ liệu và số dư không ảnh hưởng nhau.
+8. Mỗi cổng chạy thành công một giao dịch thật trên **sandbox** với tài khoản merchant của bạn.
 
-## 7. Điểm cần bạn quyết định
+## 7. Quyết định đã chốt (2026-12-25)
 
-Mỗi mục đã có phương án mặc định; tài liệu thiết kế đang viết theo các mặc định này.
-
-| # | Câu hỏi | Mặc định đề xuất | Nếu chọn khác |
-|---|---|---|---|
-| Q1 | Số dư nằm ở đâu? | Dịch vụ này giữ số dư và sổ cái, đồng thời báo webhook về hệ thống của bạn | Nếu hệ thống của bạn đã có ví: bỏ phần số dư, chỉ giữ giao dịch và webhook |
-| Q2 | Danh sách cổng giai đoạn 1? | VNPay, MoMo, ZaloPay, payOS, Stripe | Đổi hoặc thêm adapter |
-| Q3 | Khoá mã hoá chính để ở đâu? | Biến môi trường / secret của nền tảng triển khai | Vault hoặc cloud KMS: thêm một lớp kết nối |
-| Q4 | Một hay nhiều hệ thống dùng chung? | Một tổ chức, có thể có nhiều API key | Nhiều merchant tách biệt: phải thêm tenant ngay từ đầu, khó bổ sung về sau |
-| Q5 | Định dạng file đối soát? | CSV, tự chọn cột | Nếu cần đọc thẳng Excel: thêm bộ đọc `.xlsx` |
+| # | Nội dung | Quyết định |
+|---|---|---|
+| Q1 | Nơi giữ số dư | Dịch vụ này giữ số dư và sổ cái |
+| Q2 | Cổng giai đoạn 1 | VNPay, MoMo, ZaloPay, payOS, Stripe |
+| Q3 | Khoá mã hoá chính | Biến môi trường |
+| Q4 | Mô hình | Nhiều merchant tách biệt |
+| Q5 | File đối soát | CSV |

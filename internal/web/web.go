@@ -1,0 +1,260 @@
+// Package web phục vụ API, webhook và trang khách quay về.
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+)
+
+const (
+	maxAPIBody     = 64 << 10
+	maxWebhookBody = 1 << 20
+)
+
+type server struct {
+	svc *payment.Service
+	log *slog.Logger
+}
+
+// Handler dựng router. mockPay khác nil thì mở trang thanh toán giả lập.
+func Handler(svc *payment.Service, log *slog.Logger, mockPay http.Handler) http.Handler {
+	s := &server{svc, log}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
+	mux.HandleFunc("POST /api/v1/topups", s.auth(s.createTopup))
+	mux.HandleFunc("GET /api/v1/topups/{ref}", s.auth(s.getTopup))
+	mux.HandleFunc("GET /api/v1/transactions", s.auth(s.listTransactions))
+	mux.HandleFunc("GET /api/v1/channels", s.auth(s.listChannels))
+	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(s.getWallet))
+	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
+	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
+	mux.HandleFunc("GET /return/{ref}", s.returned)
+	if mockPay != nil {
+		mux.Handle("GET /mock/pay/{ref}", mockPay)
+		mux.Handle("POST /mock/pay/{ref}", mockPay)
+	}
+	return mux
+}
+
+type apiFunc func(w http.ResponseWriter, r *http.Request, c payment.Caller) error
+
+func (s *server) auth(next apiFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		var c payment.Caller
+		var err error
+		if ok {
+			c, ok, err = s.svc.Authenticate(r.Context(), key)
+		}
+		if err == nil && !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "API key không hợp lệ")
+			return
+		}
+		if err == nil {
+			err = next(w, r, c)
+		}
+		if err == nil {
+			return
+		}
+		var pe *payment.Error
+		if !errors.As(err, &pe) {
+			s.log.Error("API lỗi", "path", r.URL.Path, "err", err)
+			writeError(w, http.StatusInternalServerError, "internal", "lỗi hệ thống")
+			return
+		}
+		status := http.StatusBadRequest
+		switch pe.Code {
+		case payment.CodeNotFound:
+			status = http.StatusNotFound
+		case payment.CodeConflict:
+			status = http.StatusConflict
+		case payment.CodeProvider:
+			status = http.StatusBadGateway
+		}
+		writeError(w, status, pe.Code, pe.Message)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v) // header đã gửi, lỗi ghi chỉ có thể là mất kết nối
+	return nil
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func invalid(msg string) error { return &payment.Error{Code: payment.CodeInvalid, Message: msg} }
+
+type txView struct {
+	Ref           string     `json:"ref"`
+	RequestID     string     `json:"request_id"`
+	AccountRef    string     `json:"account_ref"`
+	Channel       string     `json:"channel"`
+	Status        string     `json:"status"`
+	Amount        int64      `json:"amount"`
+	PaidAmount    *int64     `json:"paid_amount"`
+	Currency      string     `json:"currency"`
+	Description   string     `json:"description"`
+	FailureReason string     `json:"failure_reason,omitempty"`
+	ProviderTxnID string     `json:"provider_txn_id,omitempty"`
+	PayURL        string     `json:"pay_url,omitempty"`
+	QRData        string     `json:"qr_data,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	PaidAt        *time.Time `json:"paid_at"`
+}
+
+func view(t payment.Transaction) txView {
+	return txView{t.Ref, t.RequestID, t.AccountRef, t.ChannelCode, t.Status, t.Amount, t.PaidAmount, t.Currency,
+		t.Description, t.FailureReason, t.ProviderTxnID, t.PayURL, t.QRData, t.CreatedAt, t.ExpiresAt, t.PaidAt}
+}
+
+func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	var req payment.TopupRequest
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&req); err != nil {
+		return invalid("JSON không hợp lệ: " + err.Error())
+	}
+	t, created, err := s.svc.CreateTopup(r.Context(), c, req)
+	if err != nil {
+		return err
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	return writeJSON(w, status, view(t))
+}
+
+func (s *server) getTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	t, err := s.svc.GetTransaction(r.Context(), c.MerchantID, r.PathValue("ref"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, view(t))
+}
+
+func (s *server) listTransactions(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	q := r.URL.Query()
+	f := payment.Filter{Status: q.Get("status"), AccountRef: q.Get("account_ref"), Channel: q.Get("channel"),
+		After: q.Get("after"), Limit: 50}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			return invalid("limit phải từ 1 đến 200")
+		}
+		f.Limit = n
+	}
+	for name, dst := range map[string]**time.Time{"from": &f.From, "to": &f.To} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return invalid(name + " phải theo RFC 3339")
+			}
+			*dst = &t
+		}
+	}
+	limit := f.Limit
+	f.Limit++ // lấy dư một dòng để biết còn trang sau
+	ts, err := s.svc.ListTransactions(r.Context(), c.MerchantID, f)
+	if err != nil {
+		return err
+	}
+	var next *string
+	if len(ts) > limit {
+		ts = ts[:limit]
+		next = &ts[limit-1].Ref
+	}
+	out := make([]txView, len(ts))
+	for i, t := range ts {
+		out[i] = view(t)
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"data": out, "next_after": next})
+}
+
+func (s *server) listChannels(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	chs, err := s.svc.ListChannels(r.Context(), c.MerchantID)
+	if err != nil {
+		return err
+	}
+	out := make([]map[string]any, len(chs))
+	for i, ch := range chs {
+		out[i] = map[string]any{"code": ch.Code, "provider": ch.Provider, "name": ch.Name, "currency": ch.Currency,
+			"min_amount": ch.MinAmount, "max_amount": ch.MaxAmount}
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+func (s *server) getWallet(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	acc := r.PathValue("account")
+	b, err := s.svc.Balances(r.Context(), c.MerchantID, acc)
+	if err != nil {
+		return err
+	}
+	if b == nil {
+		b = []payment.Balance{}
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"account_ref": acc, "balances": b})
+}
+
+func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	rep := s.svc.HandleWebhook(r.Context(), r.PathValue("uid"),
+		gateway.WebhookRequest{Method: r.Method, Query: r.URL.Query(), Header: r.Header, Body: body})
+	if rep.ContentType != "" {
+		w.Header().Set("Content-Type", rep.ContentType)
+	}
+	w.WriteHeader(rep.Status)
+	io.WriteString(w, rep.Body)
+}
+
+var returnPage = template.Must(template.New("").Parse(`<!doctype html><html lang="vi"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>Kết quả thanh toán</title>
+<body style="font-family:system-ui;max-width:26rem;margin:3rem auto;padding:0 1rem">
+<h1>{{.Label}}</h1><p>Mã giao dịch {{.Ref}}</p>`))
+
+var statusLabels = map[string]string{"paid": "Nạp tiền thành công", "pending": "Đang chờ xác nhận",
+	"failed": "Thanh toán không thành công", "expired": "Giao dịch đã hết hạn", "review": "Giao dịch đang được kiểm tra"}
+
+// returned không dùng tham số trên URL để cộng tiền; trạng thái lấy từ cổng.
+func (s *server) returned(w http.ResponseWriter, r *http.Request) {
+	t, err := s.svc.OnReturn(r.Context(), r.PathValue("ref"))
+	if payment.IsCode(err, payment.CodeNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.log.Error("trang quay về lỗi", "err", err)
+		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
+		return
+	}
+	if u, err := url.Parse(t.ReturnURL); err == nil && u.Host != "" {
+		q := u.Query()
+		q.Set("ref", t.Ref)
+		q.Set("status", t.Status)
+		u.RawQuery = q.Encode()
+		http.Redirect(w, r, u.String(), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	returnPage.Execute(w, map[string]string{"Label": statusLabels[t.Status], "Ref": t.Ref})
+}

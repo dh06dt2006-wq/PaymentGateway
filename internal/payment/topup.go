@@ -1,0 +1,238 @@
+package payment
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+)
+
+type Transaction struct {
+	ID, MerchantID, ChannelID                     int64
+	ChannelCode, Ref, RequestID, AccountRef       string
+	Amount                                        int64
+	PaidAmount                                    *int64
+	Currency, Description, ReturnURL, Status      string
+	FailureReason, ProviderOrderID, ProviderTxnID string
+	PayURL, QRData                                string
+	ExpiresAt, CreatedAt                          time.Time
+	PaidAt                                        *time.Time
+}
+
+const txSelect = `SELECT t.id, t.merchant_id, t.channel_id, c.code, t.ref, t.request_id, t.account_ref, t.amount,
+	t.paid_amount, t.currency, t.description, t.return_url, t.status, t.failure_reason, t.provider_order_id,
+	t.provider_txn_id, t.pay_url, t.qr_data, t.expires_at, t.created_at, t.paid_at
+	FROM transactions t JOIN channels c ON c.id = t.channel_id `
+
+func scanTx(row pgx.Row) (t Transaction, err error) {
+	err = row.Scan(&t.ID, &t.MerchantID, &t.ChannelID, &t.ChannelCode, &t.Ref, &t.RequestID, &t.AccountRef, &t.Amount,
+		&t.PaidAmount, &t.Currency, &t.Description, &t.ReturnURL, &t.Status, &t.FailureReason, &t.ProviderOrderID,
+		&t.ProviderTxnID, &t.PayURL, &t.QRData, &t.ExpiresAt, &t.CreatedAt, &t.PaidAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errf(CodeNotFound, "không có giao dịch này")
+	}
+	return t, err
+}
+
+type TopupRequest struct {
+	RequestID   string `json:"request_id"`
+	AccountRef  string `json:"account_ref"`
+	Channel     string `json:"channel"`
+	Amount      int64  `json:"amount"`
+	Description string `json:"description"`
+	ReturnURL   string `json:"return_url"`
+	ClientIP    string `json:"client_ip"`
+}
+
+func (r *TopupRequest) validate() error {
+	text := func(name, v string, max int, required bool) error {
+		if required && strings.TrimSpace(v) == "" {
+			return errf(CodeInvalid, "thiếu %s", name)
+		}
+		if utf8.RuneCountInString(v) > max || strings.ContainsFunc(v, func(c rune) bool { return c < ' ' }) {
+			return errf(CodeInvalid, "%s quá %d ký tự hoặc có ký tự điều khiển", name, max)
+		}
+		return nil
+	}
+	if err := errors.Join(text("request_id", r.RequestID, 100, true), text("account_ref", r.AccountRef, 100, true),
+		text("channel", r.Channel, 50, true), text("description", r.Description, 200, false)); err != nil {
+		return errf(CodeInvalid, "%s", err.Error())
+	}
+	if r.ReturnURL != "" {
+		u, err := url.Parse(r.ReturnURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || len(r.ReturnURL) > 1000 {
+			return errf(CodeInvalid, "return_url phải là URL http(s)")
+		}
+	}
+	if r.ClientIP == "" {
+		r.ClientIP = "127.0.0.1"
+	} else if _, err := netip.ParseAddr(r.ClientIP); err != nil {
+		return errf(CodeInvalid, "client_ip không hợp lệ")
+	}
+	return nil
+}
+
+// newRef: yymmdd theo giờ Việt Nam + 9 chữ số ngẫu nhiên. Dạng số 15 chữ số vừa
+// với orderCode của payOS và tiền tố ngày của ZaloPay.
+func newRef(now time.Time) string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000_000))
+	if err != nil {
+		panic(err)
+	}
+	return now.In(vnTime).Format("060102") + fmt.Sprintf("%09d", n)
+}
+
+// CreateTopup tạo giao dịch và lấy link thanh toán. created=false nghĩa là
+// request_id đã có và giao dịch cũ được trả lại.
+func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest) (t Transaction, created bool, err error) {
+	if err := r.validate(); err != nil {
+		return t, false, err
+	}
+	// Tra trước: gửi lại vẫn phải nhận giao dịch cũ dù kênh vừa bị tắt.
+	if t, err := s.existing(ctx, caller.MerchantID, r); err == nil || !IsCode(err, CodeNotFound) {
+		return t, false, err
+	}
+	ch, err := s.channel(ctx, `merchant_id=$1 AND code=$2`, caller.MerchantID, r.Channel)
+	if err != nil {
+		return t, false, err
+	}
+	if !ch.Enabled {
+		return t, false, errf(CodeDisabled, "kênh %s đang tắt", ch.Code)
+	}
+	if r.Amount < ch.MinAmount || r.Amount > ch.MaxAmount {
+		return t, false, errf(CodeOutOfRange, "số tiền phải từ %d đến %d %s", ch.MinAmount, ch.MaxAmount, ch.Currency)
+	}
+	p, cfg, err := s.open(ch)
+	if err != nil {
+		return t, false, err
+	}
+
+	now := time.Now()
+	req := gateway.PaymentRequest{AccountRef: r.AccountRef, Description: r.Description, ClientIP: r.ClientIP,
+		Amount: r.Amount, Currency: ch.Currency, NotifyURL: s.WebhookURL(ch), CreatedAt: now, ExpiresAt: now.Add(paymentTTL)}
+	var id int64
+	for attempt := 0; ; attempt++ {
+		req.Ref = newRef(now)
+		err = s.db.QueryRow(ctx, `INSERT INTO transactions (merchant_id, api_key_id, channel_id, ref, request_id,
+			account_ref, amount, currency, description, return_url, expires_at, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			ON CONFLICT ON CONSTRAINT transactions_request_key DO NOTHING RETURNING id`,
+			caller.MerchantID, caller.APIKeyID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
+			r.Description, r.ReturnURL, req.ExpiresAt, now).Scan(&id)
+		if uniqueViolation(err, "transactions_ref_key") && attempt < 5 {
+			continue
+		}
+		break
+	}
+	if errors.Is(err, pgx.ErrNoRows) { // request khác cùng request_id vừa thắng
+		t, err = s.existing(ctx, caller.MerchantID, r)
+		return t, false, err
+	}
+	if err != nil {
+		return t, false, err
+	}
+
+	// Người gọi ngắt kết nối cũng không được bỏ dở giữa chừng.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerTimeout+5*time.Second)
+	defer cancel()
+	req.ReturnURL = s.publicURL + "/return/" + req.Ref
+	pctx, pcancel := context.WithTimeout(ctx, providerTimeout)
+	pay, perr := p.CreatePayment(pctx, cfg, req)
+	pcancel()
+	if perr != nil {
+		s.log.Error("tạo thanh toán lỗi", "ref", req.Ref, "provider", ch.Provider, "err", perr)
+		if err := s.markCreateFailed(ctx, id); err != nil {
+			return t, true, err
+		}
+		return t, true, errf(CodeProvider, "cổng thanh toán từ chối hoặc không phản hồi (ref %s)", req.Ref)
+	}
+	// Không đụng tới status: webhook có thể đã đến trước.
+	if _, err := s.db.Exec(ctx, `UPDATE transactions SET pay_url=$2, qr_data=$3, provider_order_id=$4, updated_at=now()
+		WHERE id=$1`, id, pay.PayURL, pay.QRData, pay.ProviderOrderID); err != nil {
+		return t, true, err
+	}
+	t, err = scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.id=$1`, id))
+	return t, true, err
+}
+
+func (s *Service) markCreateFailed(ctx context.Context, id int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason='create_failed', updated_at=now()
+			WHERE id=$1 AND status='pending'`, id)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return addEvent(ctx, tx, id, "pending", "failed", "create", "cổng không tạo được thanh toán")
+	})
+}
+
+func (s *Service) existing(ctx context.Context, merchantID int64, r TopupRequest) (Transaction, error) {
+	t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.merchant_id=$1 AND t.request_id=$2`, merchantID, r.RequestID))
+	if err != nil {
+		return t, err
+	}
+	if t.ChannelCode != r.Channel || t.AccountRef != r.AccountRef || t.Amount != r.Amount ||
+		t.Description != r.Description || t.ReturnURL != r.ReturnURL {
+		return Transaction{}, errf(CodeConflict, "request_id đã dùng cho một yêu cầu khác")
+	}
+	return t, nil
+}
+
+func (s *Service) GetTransaction(ctx context.Context, merchantID int64, ref string) (Transaction, error) {
+	return scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.merchant_id=$1 AND t.ref=$2`, merchantID, ref))
+}
+
+type Filter struct {
+	Status, AccountRef, Channel, After string // After: ref cuối của trang trước
+	From, To                           *time.Time
+	Limit                              int
+}
+
+func (s *Service) ListTransactions(ctx context.Context, merchantID int64, f Filter) ([]Transaction, error) {
+	var before *int64
+	if f.After != "" {
+		t, err := s.GetTransaction(ctx, merchantID, f.After)
+		if err != nil {
+			return nil, err
+		}
+		before = &t.ID
+	}
+	rows, err := s.db.Query(ctx, txSelect+`WHERE t.merchant_id=$1
+		AND ($2 = '' OR t.status = $2) AND ($3 = '' OR t.account_ref = $3) AND ($4 = '' OR c.code = $4)
+		AND ($5::timestamptz IS NULL OR t.created_at >= $5) AND ($6::timestamptz IS NULL OR t.created_at < $6)
+		AND ($7::bigint IS NULL OR t.id < $7) ORDER BY t.id DESC LIMIT $8`,
+		merchantID, f.Status, f.AccountRef, f.Channel, f.From, f.To, before, f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
+}
+
+type Balance struct {
+	Currency string `json:"currency"`
+	Balance  int64  `json:"balance"`
+}
+
+func (s *Service) Balances(ctx context.Context, merchantID int64, account string) ([]Balance, error) {
+	rows, err := s.db.Query(ctx, `SELECT currency, balance FROM wallets WHERE merchant_id=$1 AND account_ref=$2 ORDER BY currency`, merchantID, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Balance])
+}
+
+// IsCode cho biết err có phải lỗi nghiệp vụ mang mã code hay không.
+func IsCode(err error, code string) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == code
+}

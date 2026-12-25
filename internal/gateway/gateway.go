@@ -1,0 +1,155 @@
+// Package gateway định nghĩa interface chung mà mọi cổng thanh toán phải hiện thực.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+var (
+	ErrInvalidSignature = errors.New("sai chữ ký")
+	// ErrIgnored: webhook hợp lệ nhưng không liên quan tới kết quả thanh toán.
+	ErrIgnored = errors.New("sự kiện không cần xử lý")
+)
+
+type Provider interface {
+	Info() Info
+	CreatePayment(ctx context.Context, cfg Config, req PaymentRequest) (Payment, error)
+	// ParseWebhook phải kiểm tra chữ ký trước khi trả kết quả.
+	ParseWebhook(cfg Config, req WebhookRequest) (Result, error)
+	WebhookReply(o Outcome) Reply
+	// Query chỉ trả StatusFailed khi cổng nói rõ thanh toán thất bại;
+	// lỗi mạng, lỗi request hay mã lạ phải trả error hoặc StatusPending.
+	Query(ctx context.Context, cfg Config, q QueryRequest) (Result, error)
+}
+
+type Info struct {
+	Code, Name string
+	Currencies []string
+	Fields     []Field
+}
+
+// Field mô tả một trường cấu hình riêng của cổng.
+type Field struct {
+	Key, Label, Help, Default string
+	Secret, Required          bool
+}
+
+// Config là cấu hình đã giải mã của một kênh. Mọi cách in đều bị che.
+type Config struct{ values map[string]string }
+
+func NewConfig(v map[string]string) Config  { return Config{values: v} }
+func (c Config) Get(key string) string      { return c.values[key] }
+func (Config) Format(f fmt.State, _ rune)   { f.Write([]byte("[REDACTED]")) }
+func (Config) MarshalJSON() ([]byte, error) { return []byte(`"[REDACTED]"`), nil }
+
+type PaymentRequest struct {
+	Ref, AccountRef, Description, ClientIP string
+	Amount                                 int64
+	Currency                               string
+	ReturnURL, NotifyURL                   string
+	CreatedAt, ExpiresAt                   time.Time
+}
+
+type Payment struct {
+	PayURL, QRData, ProviderOrderID string
+}
+
+type QueryRequest struct {
+	Ref, ProviderOrderID string
+	Amount               int64
+	Currency             string
+	CreatedAt            time.Time
+}
+
+type WebhookRequest struct {
+	Method string
+	Query  url.Values
+	Header http.Header
+	Body   []byte
+}
+
+type Status string
+
+const (
+	StatusPaid     Status = "paid"
+	StatusPending  Status = "pending"
+	StatusFailed   Status = "failed"
+	StatusNotFound Status = "not_found"
+)
+
+type Result struct {
+	Ref, ProviderTxnID string
+	Status             Status
+	Amount             int64 // đơn vị nhỏ nhất
+	Currency           string
+	RawCode            string
+}
+
+// Outcome là kết quả xử lý, để mỗi cổng trả lời webhook theo chuẩn riêng.
+type Outcome string
+
+const (
+	OutcomeOK               Outcome = "ok"
+	OutcomeDuplicate        Outcome = "duplicate"
+	OutcomeIgnored          Outcome = "ignored"
+	OutcomeNotFound         Outcome = "not_found"
+	OutcomeAmountMismatch   Outcome = "amount_mismatch"
+	OutcomeInvalidSignature Outcome = "invalid_signature"
+	OutcomeBadRequest       Outcome = "bad_request"
+	OutcomeError            Outcome = "error" // lỗi tạm thời, cổng nên gửi lại
+)
+
+type Reply struct {
+	Status      int
+	ContentType string
+	Body        string
+}
+
+// Registry giữ các cổng đã đăng ký theo mã.
+type Registry map[string]Provider
+
+func NewRegistry(ps ...Provider) Registry {
+	r := Registry{}
+	for _, p := range ps {
+		code := p.Info().Code
+		if _, dup := r[code]; dup {
+			panic("cổng đăng ký trùng: " + code)
+		}
+		r[code] = p
+	}
+	return r
+}
+
+// SplitConfig kiểm tra cấu hình nhập vào theo khai báo của cổng, điền mặc định
+// và tách phần công khai khỏi phần bí mật.
+func (i Info) SplitConfig(in map[string]string) (settings, secrets map[string]string, err error) {
+	settings, secrets = map[string]string{}, map[string]string{}
+	for k := range in {
+		if !slices.ContainsFunc(i.Fields, func(f Field) bool { return f.Key == k }) {
+			return nil, nil, fmt.Errorf("cổng %s không có trường %q", i.Code, k)
+		}
+	}
+	for _, f := range i.Fields {
+		v := strings.TrimSpace(in[f.Key])
+		if v == "" {
+			v = f.Default
+		}
+		switch {
+		case v == "" && f.Required:
+			return nil, nil, fmt.Errorf("thiếu trường bắt buộc %q", f.Key)
+		case v == "":
+		case f.Secret:
+			secrets[f.Key] = v
+		default:
+			settings[f.Key] = v
+		}
+	}
+	return settings, secrets, nil
+}

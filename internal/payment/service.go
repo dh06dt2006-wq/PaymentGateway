@@ -1,0 +1,53 @@
+// Package payment chứa nghiệp vụ lõi: tạo topup, xử lý webhook và quyết toán.
+package payment
+
+import (
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+)
+
+// Error là lỗi nghiệp vụ có thể trả nguyên văn cho người gọi API.
+type Error struct{ Code, Message string }
+
+func (e *Error) Error() string { return e.Message }
+
+func errf(code, format string, a ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+const (
+	CodeInvalid    = "invalid_request"
+	CodeNotFound   = "not_found"
+	CodeConflict   = "request_id_conflict"
+	CodeOutOfRange = "amount_out_of_range"
+	CodeDisabled   = "channel_disabled"
+	CodeProvider   = "provider_error"
+)
+
+const (
+	// maxAmount nằm trong khoảng số nguyên JSON biểu diễn chính xác.
+	maxAmount       = 1_000_000_000_000_000
+	paymentTTL      = 15 * time.Minute
+	providerTimeout = 15 * time.Second
+)
+
+// vnTime là giờ Việt Nam; cố định UTC+7 nên không cần tzdata.
+var vnTime = time.FixedZone("ICT", 7*3600)
+
+type Service struct {
+	db        *pgxpool.Pool
+	providers gateway.Registry
+	keys      *secret.Keyring
+	publicURL string
+	log       *slog.Logger
+}
+
+func New(db *pgxpool.Pool, providers gateway.Registry, keys *secret.Keyring, publicURL string, log *slog.Logger) *Service {
+	return &Service{db: db, providers: providers, keys: keys, publicURL: publicURL, log: log}
+}

@@ -1,0 +1,237 @@
+package payment
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+)
+
+func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO transaction_events (transaction_id, from_status, to_status, source, note)
+		VALUES ($1,$2,$3,$4,$5)`, id, from, to, source, note)
+	return err
+}
+
+// settle là đường DUY NHẤT cộng tiền. Webhook và bộ quét đều gọi hàm này.
+// Tìm theo cả channelID nên key của kênh này không xác nhận được giao dịch kênh khác.
+func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result, source string) (out gateway.Outcome, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var id, merchantID, amount int64
+		var status, account, currency string
+		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, account_ref, amount, currency FROM transactions
+			WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &account, &amount, &currency)
+		if errors.Is(err, pgx.ErrNoRows) {
+			out = gateway.OutcomeNotFound
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case status == "paid":
+			out = gateway.OutcomeDuplicate
+			return nil
+		case status == "review": // chờ người duyệt
+			out = gateway.OutcomeAmountMismatch
+			return nil
+		case r.Status == gateway.StatusFailed && status == "pending":
+			out = gateway.OutcomeOK
+			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason=$2, provider_txn_id=$3,
+				updated_at=now() WHERE id=$1`, id, "provider:"+r.RawCode, r.ProviderTxnID); err != nil {
+				return err
+			}
+			return addEvent(ctx, tx, id, status, "failed", source, "mã cổng "+r.RawCode)
+		case r.Status != gateway.StatusPaid:
+			out = gateway.OutcomeOK
+			return nil
+		case r.Amount != amount || r.Currency != currency:
+			out = gateway.OutcomeAmountMismatch
+			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='review', failure_reason='amount_mismatch',
+				paid_amount=$2, provider_txn_id=$3, updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID); err != nil {
+				return err
+			}
+			return addEvent(ctx, tx, id, status, "review", source,
+				fmt.Sprintf("yêu cầu %d %s, cổng báo %d %s", amount, currency, r.Amount, r.Currency))
+		}
+
+		out = gateway.OutcomeOK
+		if _, err := tx.Exec(ctx, `UPDATE transactions SET status='paid', failure_reason='', paid_amount=$2,
+			provider_txn_id=$3, paid_at=now(), updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID); err != nil {
+			return err
+		}
+		var walletID, balance int64
+		if err := tx.QueryRow(ctx, `INSERT INTO wallets (merchant_id, account_ref, currency, balance) VALUES ($1,$2,$3,$4)
+			ON CONFLICT (merchant_id, account_ref, currency)
+			DO UPDATE SET balance = wallets.balance + EXCLUDED.balance, updated_at = now()
+			RETURNING id, balance`, merchantID, account, currency, r.Amount).Scan(&walletID, &balance); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO ledger_entries (merchant_id, wallet_id, transaction_id, amount, balance_after)
+			VALUES ($1,$2,$3,$4,$5)`, merchantID, walletID, id, r.Amount, balance); err != nil {
+			return err
+		}
+		return addEvent(ctx, tx, id, status, "paid", source, "")
+	})
+	if err != nil {
+		return gateway.OutcomeError, err
+	}
+	return out, nil
+}
+
+// HandleWebhook xử lý một lần cổng gọi vào và trả lời theo chuẩn của cổng đó.
+func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gateway.WebhookRequest) gateway.Reply {
+	ch, err := s.channel(ctx, `uid=$1`, channelUID)
+	if IsCode(err, CodeNotFound) {
+		return gateway.Reply{Status: http.StatusNotFound, ContentType: "text/plain", Body: "not found"}
+	}
+	var p gateway.Provider
+	var cfg gateway.Config
+	if err == nil {
+		p, cfg, err = s.open(ch)
+	}
+	if err != nil {
+		s.log.Error("không mở được kênh cho webhook", "channel", channelUID, "err", err)
+		return gateway.Reply{Status: http.StatusInternalServerError, ContentType: "text/plain", Body: "error"}
+	}
+
+	res, err := p.ParseWebhook(cfg, req)
+	var out gateway.Outcome
+	switch {
+	case errors.Is(err, gateway.ErrInvalidSignature):
+		out = gateway.OutcomeInvalidSignature
+	case errors.Is(err, gateway.ErrIgnored):
+		out = gateway.OutcomeIgnored
+	case err != nil:
+		out = gateway.OutcomeBadRequest
+	default:
+		if out, err = s.settle(ctx, ch.ID, res, "webhook"); err != nil {
+			s.log.Error("quyết toán lỗi", "ref", res.Ref, "err", err)
+		}
+	}
+
+	payload := req.Query.Encode()
+	if len(req.Body) > 0 {
+		payload = string(req.Body)
+	}
+	limit := 64 << 10
+	if out == gateway.OutcomeInvalidSignature {
+		limit = 2 << 10 // chưa xác thực: không cho kẻ lạ làm phình database
+	}
+	payload = strings.ReplaceAll(strings.ToValidUTF8(payload[:min(len(payload), limit)], "?"), "\x00", "?")
+	if _, err := s.db.Exec(ctx, `INSERT INTO webhook_events (channel_id, ref, payload, outcome) VALUES ($1,$2,$3,$4)`,
+		ch.ID, res.Ref, payload, string(out)); err != nil {
+		s.log.Error("không lưu được nhật ký webhook", "ref", res.Ref, "err", err)
+	}
+	return p.WebhookReply(out)
+}
+
+// PollPolicy điều khiển bộ quét giao dịch chờ.
+type PollPolicy struct {
+	MinAge, Interval time.Duration // tuổi tối thiểu, khoảng cách giữa hai lần hỏi
+	ExpireGrace      time.Duration // chờ thêm sau hạn khi cổng báo chưa thanh toán
+	ErrorGrace       time.Duration // chờ thêm sau hạn khi cổng liên tục lỗi
+	Batch            int
+}
+
+var DefaultPollPolicy = PollPolicy{MinAge: 2 * time.Minute, Interval: 5 * time.Minute,
+	ExpireGrace: 15 * time.Minute, ErrorGrace: 24 * time.Hour, Batch: 50}
+
+// PollPending hỏi lại cổng các giao dịch chờ, để mất webhook không làm mất tiền.
+func (s *Service) PollPending(ctx context.Context, pol PollPolicy) (int, error) {
+	// Đặt last_checked_at ngay lúc nhận việc để các bản chạy song song không trùng nhau.
+	rows, err := s.db.Query(ctx, `UPDATE transactions SET last_checked_at=now() WHERE id IN (
+		SELECT id FROM transactions WHERE status='pending'
+		AND created_at <= now() - make_interval(secs => $1)
+		AND (last_checked_at IS NULL OR last_checked_at <= now() - make_interval(secs => $2))
+		ORDER BY last_checked_at NULLS FIRST, id LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING id`,
+		pol.MinAge.Seconds(), pol.Interval.Seconds(), pol.Batch)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return len(ids), ctx.Err()
+		}
+		t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.id=$1`, id))
+		if err != nil {
+			return len(ids), err
+		}
+		grace := pol.ExpireGrace
+		if err := s.sync(ctx, t, "poll"); err != nil {
+			s.log.Warn("hỏi lại cổng lỗi", "ref", t.Ref, "err", err)
+			grace = pol.ErrorGrace
+		}
+		if time.Since(t.ExpiresAt) >= grace {
+			if err := s.expire(ctx, id); err != nil {
+				return len(ids), err
+			}
+		}
+	}
+	return len(ids), nil
+}
+
+func (s *Service) expire(ctx context.Context, id int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE transactions SET status='expired', updated_at=now() WHERE id=$1 AND status='pending'`, id)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return addEvent(ctx, tx, id, "pending", "expired", "poll", "")
+	})
+}
+
+// sync hỏi cổng kết quả một giao dịch rồi quyết toán.
+func (s *Service) sync(ctx context.Context, t Transaction, source string) error {
+	ch, err := s.channel(ctx, `id=$1`, t.ChannelID)
+	if err != nil {
+		return err
+	}
+	p, cfg, err := s.open(ch)
+	if err != nil {
+		return err
+	}
+	qctx, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	r, err := p.Query(qctx, cfg, gateway.QueryRequest{Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
+		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt})
+	if err != nil {
+		return err
+	}
+	if r.Ref != t.Ref {
+		return fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)
+	}
+	_, err = s.settle(ctx, t.ChannelID, r, source)
+	return err
+}
+
+// OnReturn được gọi khi khách quay về từ cổng: hỏi lại cổng (tối đa 5 giây một
+// lần cho mỗi giao dịch) rồi trả trạng thái mới nhất.
+func (s *Service) OnReturn(ctx context.Context, ref string) (Transaction, error) {
+	tag, err := s.db.Exec(ctx, `UPDATE transactions SET last_checked_at=now() WHERE ref=$1 AND status='pending'
+		AND (last_checked_at IS NULL OR last_checked_at < now() - interval '5 seconds')`, ref)
+	if err != nil {
+		return Transaction{}, err
+	}
+	t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.ref=$1`, ref))
+	if err != nil || tag.RowsAffected() == 0 {
+		return t, err
+	}
+	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if err := s.sync(sctx, t, "return"); err != nil {
+		s.log.Warn("hỏi lại cổng khi khách quay về lỗi", "ref", ref, "err", err)
+		return t, nil
+	}
+	return scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.ref=$1`, ref))
+}

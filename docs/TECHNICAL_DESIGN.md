@@ -1,6 +1,6 @@
 # PaymentGateway – Thiết kế kỹ thuật
 
-Trạng thái: **bản nháp chờ duyệt** · Cập nhật: 2026-12-25 · Yêu cầu: [SPEC.md](SPEC.md)
+Trạng thái: **đã chốt, đang triển khai** · Cập nhật: 2026-12-25 · Yêu cầu: [SPEC.md](SPEC.md)
 
 ## 1. Tổng quan
 
@@ -32,13 +32,13 @@ flowchart LR
 | Migration | File SQL nhúng, chạy khi khởi động, có advisory lock | An toàn khi chạy nhiều bản |
 
 ```text
-cmd/server/            main, lệnh rotate-keys và create-admin
+cmd/server/            main và các lệnh quản trị
 internal/config/       đọc biến môi trường
 internal/secret/       mã hoá, keyring
 internal/gateway/      interface, registry
 internal/gateway/{vnpay,momo,zalopay,payos,stripe,mock}/
-internal/store/        truy vấn, migrations/
-internal/payment/      tạo topup, xử lý webhook, quyết toán, sổ cái
+internal/store/        kết nối, migration (file SQL nhúng)
+internal/payment/      nghiệp vụ lõi và truy vấn: topup, webhook, quyết toán, sổ cái
 internal/recon/        so khớp API, đọc file CSV
 internal/jobs/         quét giao dịch, gửi webhook, đối soát hằng ngày
 internal/web/          API, webhook, giao diện quản trị
@@ -117,6 +117,11 @@ Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công
 
 ```mermaid
 erDiagram
+  merchants ||--o{ channels : ""
+  merchants ||--o{ api_keys : ""
+  merchants ||--o{ wallets : ""
+  merchants ||--o{ merchant_users : ""
+  admin_users ||--o{ merchant_users : ""
   channels ||--o{ transactions : ""
   channels ||--o{ recon_runs : ""
   channels ||--o{ webhook_events : ""
@@ -130,17 +135,22 @@ erDiagram
 
 | Bảng | Cột chính | Ràng buộc quan trọng |
 |---|---|---|
-| `channels` | code, provider, name, currency, enabled, min/max_amount, settings (jsonb), secrets (jsonb bản mã) | `code` unique, không đổi sau khi tạo |
-| `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(api_key_id, request_id)`; `amount > 0` |
+| `merchants` | code, name, enabled, webhook_url, webhook_secret (bản mã) | `code` unique |
+| `channels` | uid, code, provider, name, currency, enabled, min/max_amount, settings (jsonb), secrets (jsonb bản mã) | `uid` ngẫu nhiên, unique, không đổi; unique `(merchant_id, code)` |
+| `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(merchant_id, request_id)`; `amount > 0` |
 | `transaction_events` | transaction_id, từ/đến trạng thái, nguồn, người thực hiện, ghi chú | chỉ thêm |
-| `wallets` | account_ref, currency, balance | unique `(account_ref, currency)` |
+| `wallets` | account_ref, currency, balance | unique `(merchant_id, account_ref, currency)` |
 | `ledger_entries` | wallet_id, transaction_id, amount, balance_after | **unique `transaction_id`**; chỉ thêm |
 | `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
 | `outbox` | transaction_id, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
 | `recon_runs` | channel_id, nguồn, từ/đến, trạng thái, số khớp/lệch, tổng tiền | unique `(channel_id, từ, đến)` cho lần chạy tự động |
 | `recon_items` | run_id, transaction_id, loại, giá trị hai phía, đã xử lý, ghi chú | chỉ lưu dòng chênh lệch |
-| `api_keys` | name, key_hash (SHA-256), webhook_url, webhook_secret (bản mã), revoked_at | key chỉ hiện một lần lúc tạo |
-| `admin_users`, `audit_logs` | vai trò, mật khẩu băm (bcrypt) / hành động, đối tượng, trường đã đổi | |
+| `api_keys` | name, key_hash (SHA-256), revoked_at | key chỉ hiện một lần lúc tạo |
+| `admin_users` | email, mật khẩu băm (bcrypt), is_platform_admin | |
+| `merchant_users` | merchant_id, user_id, vai trò | unique `(merchant_id, user_id)` |
+| `audit_logs` | hành động, đối tượng, trường đã đổi | chỉ thêm |
+
+**Cách ly merchant.** Mọi bảng nghiệp vụ có `merchant_id`. Khoá ngoại là khoá kép `(merchant_id, id)`, nên database từ chối giao dịch của merchant A trỏ tới kênh hay ví của merchant B kể cả khi code sai. Mọi hàm truy vấn cho API bắt buộc nhận `merchant_id`, lấy từ API key chứ không từ dữ liệu người gọi.
 
 `ref` là 15 chữ số: `yymmdd` theo giờ Việt Nam + 9 số ngẫu nhiên. Dạng này vừa với `orderCode` kiểu số của payOS, tiền tố ngày của ZaloPay, và không bị Excel làm tròn. Trùng mã thì sinh lại.
 
@@ -218,14 +228,14 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 | GET | `/api/v1/transactions` | Danh sách, lọc, phân trang bằng cursor |
 | GET | `/api/v1/channels` | Các kênh đang bật (không có cấu hình) |
 | GET | `/api/v1/wallets/{account_ref}` | Số dư |
-| GET, POST | `/webhooks/{channel_code}` | Cổng gọi vào |
+| GET, POST | `/webhooks/{channel_uid}` | Cổng gọi vào |
 | GET | `/return/{ref}` | Khách quay về |
 | GET | `/healthz` | Kiểm tra sống |
 
 ```http
 POST /api/v1/topups
 { "request_id": "order-1001", "account_ref": "user-42", "channel": "momo-main",
-  "amount": 100000, "description": "Nap tien", "return_url": "https://shop.example/kq" }
+  "amount": 100000, "client_ip": "203.0.113.7", "description": "Nap tien", "return_url": "https://shop.example/kq" }
 
 201 Created
 { "ref": "261225483920174", "status": "pending", "amount": 100000, "currency": "VND",
@@ -241,7 +251,7 @@ Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400
 **Mã hoá key**
 
 - AES-256-GCM, nonce ngẫu nhiên cho mỗi lần ghi. Bản mã dạng `v1:<key_id>:<base64>`.
-- Dữ liệu xác thực kèm (AAD) là `channel_code + field`; chép bản mã sang kênh hoặc trường khác sẽ giải mã lỗi.
+- Dữ liệu xác thực kèm (AAD) là `channel_uid + field`; chép bản mã sang kênh hoặc trường khác sẽ giải mã lỗi.
 - `MASTER_KEYS="k2:<base64>,k1:<base64>"`: khoá đầu để mã hoá, các khoá sau chỉ để giải mã.
 - Đổi khoá: thêm khoá mới lên đầu, khởi động lại, chạy `server rotate-keys`, rồi bỏ khoá cũ.
 - **Mất khoá chính là mất toàn bộ key đã lưu**; phải sao lưu khoá tách biệt với bản sao lưu database.
@@ -288,8 +298,8 @@ Mỗi lần chạy ở nền, có trạng thái `running / done / failed`.
 
 | Giai đoạn | Nội dung | Xong khi |
 |---|---|---|
-| M1 Lõi | Schema, mã hoá, registry, quyết toán, Mock, API | Tiêu chí nghiệm thu 1–5 đạt với Mock |
+| M1 Lõi | Schema nhiều merchant, mã hoá, registry, quyết toán, bộ quét, Mock, API, lệnh quản trị | Tiêu chí nghiệm thu 1–5 và 7 đạt với Mock |
 | M2 Cổng | VNPay, MoMo, ZaloPay, payOS, Stripe | Test chữ ký và adapter đạt |
-| M3 Quản trị | Đăng nhập, cấu hình kênh, giao dịch, API key, nhật ký | Cấu hình được một kênh hoàn toàn qua giao diện |
+| M3 Quản trị | Đăng nhập, merchant và phân quyền, cấu hình kênh, giao dịch, duyệt lệch tiền, API key, nhật ký | Cấu hình được một kênh hoàn toàn qua giao diện |
 | M4 Đối soát | API, file CSV, chạy hằng ngày | Tiêu chí 6 đạt |
-| M5 Sẵn sàng chạy | Webhook gửi đi, Docker, tài liệu vận hành, sandbox | Tiêu chí 7 đạt |
+| M5 Sẵn sàng chạy | Webhook gửi đi, Docker, tài liệu vận hành, sandbox | Tiêu chí 8 đạt |

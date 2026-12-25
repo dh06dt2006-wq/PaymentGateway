@@ -1,0 +1,147 @@
+// Command server chạy PaymentGateway và các lệnh quản trị.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/web"
+)
+
+const usage = `Cách dùng: server [lệnh]
+  serve            chạy dịch vụ (mặc định)
+  create-merchant  -code -name
+  create-api-key   -merchant -name
+  create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
+  rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS`
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "lỗi:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cmd, args := "serve", os.Args[1:]
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	merchant := fs.String("merchant", "", "mã merchant")
+	code := fs.String("code", "", "mã")
+	name := fs.String("name", "", "tên hiển thị")
+	provider := fs.String("provider", "", "mã cổng")
+	currency := fs.String("currency", "VND", "tiền tệ")
+	minAmount := fs.Int64("min", 1000, "số tiền tối thiểu, đơn vị nhỏ nhất")
+	maxAmount := fs.Int64("max", 50_000_000, "số tiền tối đa, đơn vị nhỏ nhất")
+	switch cmd {
+	case "serve", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
+	default:
+		return errors.New(usage)
+	}
+	fs.Parse(args)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var providers []gateway.Provider // cổng mới: thêm một dòng ở đây
+	var mockPay http.Handler
+	if cfg.EnableMock {
+		m := mock.New(cfg.PublicURL)
+		providers = append(providers, m)
+		mockPay = m
+	}
+	svc := payment.New(db, gateway.NewRegistry(providers...), cfg.Keys, cfg.PublicURL, log)
+
+	var merchantID int64
+	if cmd == "create-api-key" || cmd == "create-channel" {
+		if merchantID, err = svc.MerchantID(ctx, *merchant); err != nil {
+			return err
+		}
+	}
+	switch cmd {
+	case "create-merchant":
+		if _, err := svc.CreateMerchant(ctx, *code, *name); err != nil {
+			return err
+		}
+		fmt.Println("đã tạo merchant", *code)
+	case "create-api-key":
+		key, err := svc.CreateAPIKey(ctx, merchantID, *name)
+		if err != nil {
+			return err
+		}
+		fmt.Println(key)
+		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, key này không xem lại được.")
+	case "create-channel":
+		var values map[string]string
+		if err := json.NewDecoder(os.Stdin).Decode(&values); err != nil {
+			return fmt.Errorf("cấu hình trên stdin phải là JSON {\"trường\":\"giá trị\"}: %w", err)
+		}
+		ch, err := svc.CreateChannel(ctx, merchantID, payment.NewChannel{Code: *code, Provider: *provider, Name: *name,
+			Currency: *currency, MinAmount: *minAmount, MaxAmount: *maxAmount, Config: values})
+		if err != nil {
+			return err
+		}
+		fmt.Println("webhook URL:", svc.WebhookURL(ch))
+	case "rotate-keys":
+		n, err := svc.RotateKeys(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("đã mã hoá lại %d kênh\n", n)
+	case "serve":
+		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, mockPay), svc, log)
+	}
+	return nil
+}
+
+func serve(ctx context.Context, addr string, h http.Handler, svc *payment.Service, log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
+	var wg sync.WaitGroup
+	wg.Go(func() { jobs.Run(ctx, svc, log) })
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("đang chạy", "addr", addr)
+
+	var err error
+	select {
+	case err = <-errc:
+	case <-ctx.Done():
+		sctx, scancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer scancel()
+		err = srv.Shutdown(sctx)
+	}
+	cancel()
+	wg.Wait()
+	return err
+}
