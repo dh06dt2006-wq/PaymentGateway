@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 )
 
 const pollEvery = 30 * time.Second
 
 // Run chặn cho tới khi ctx bị huỷ.
-func Run(ctx context.Context, svc *payment.Service, log *slog.Logger) {
+func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt time.Duration, log *slog.Logger) {
 	t := time.NewTicker(pollEvery)
 	defer t.Stop()
 	for {
@@ -25,6 +26,9 @@ func Run(ctx context.Context, svc *payment.Service, log *slog.Logger) {
 			if err != nil || n < payment.DefaultPollPolicy.Batch {
 				break
 			}
+		}
+		if err := rec.Tick(ctx, time.Now(), reconAt); err != nil && ctx.Err() == nil {
+			log.Error("lịch đối soát lỗi", "err", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -24,6 +24,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/web"
 )
@@ -130,19 +131,24 @@ func run() error {
 		fmt.Println("mật khẩu:", pw)
 		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.PublicURL+"/admin/")
 	case "serve":
-		ui := admin.Handler(db, svc, account.New(db), strings.HasPrefix(cfg.PublicURL, "https://"), log)
-		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay), svc, log)
+		ctx, cancel := context.WithCancel(ctx)
+		rec := recon.New(ctx, db, svc, log)
+		defer rec.Wait() // chạy sau cancel, trước khi đóng database
+		defer cancel()
+		ui := admin.Handler(db, svc, account.New(db), rec, strings.HasPrefix(cfg.PublicURL, "https://"), log)
+		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay),
+			func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) }, log)
 	}
 	return nil
 }
 
-func serve(ctx context.Context, addr string, h http.Handler, svc *payment.Service, log *slog.Logger) error {
+func serve(ctx context.Context, addr string, h http.Handler, background func(context.Context), log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
 	var wg sync.WaitGroup
-	wg.Go(func() { jobs.Run(ctx, svc, log) })
+	wg.Go(func() { background(ctx) })
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("đang chạy", "addr", addr)

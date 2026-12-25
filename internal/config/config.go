@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
@@ -17,6 +18,7 @@ type Config struct {
 	PublicURL   string
 	ListenAddr  string
 	EnableMock  bool
+	ReconAt     time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
 
 func Load() (Config, error) {
@@ -31,6 +33,18 @@ func Load() (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("thiếu DATABASE_URL")
+	}
+	c.ReconAt = time.Hour
+	switch v := os.Getenv("RECON_DAILY_AT"); v {
+	case "":
+	case "off":
+		c.ReconAt = -1
+	default:
+		t, err := time.Parse("15:04", v)
+		if err != nil {
+			return c, errors.New("RECON_DAILY_AT phải có dạng HH:MM hoặc off")
+		}
+		c.ReconAt = time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
 	}
 	var err error
 	if c.Keys, err = secret.ParseKeyring(os.Getenv("MASTER_KEYS")); err != nil {

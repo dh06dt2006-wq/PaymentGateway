@@ -17,6 +17,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 )
 
 //go:embed templates/*.html templates/style.css
@@ -28,6 +29,7 @@ type ui struct {
 	db     *pgxpool.Pool
 	svc    *payment.Service
 	acc    *account.Service
+	rec    *recon.Service
 	secure bool
 	log    *slog.Logger
 	pages  map[string]*template.Template
@@ -49,12 +51,12 @@ func (p page) Can(role string) bool {
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
 	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.",
-	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
-func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, secure bool, log *slog.Logger) http.Handler {
-	u := &ui{db: db, svc: svc, acc: acc, secure: secure, log: log, pages: map[string]*template.Template{}}
+func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *recon.Service, secure bool, log *slog.Logger) http.Handler {
+	u := &ui{db: db, svc: svc, acc: acc, rec: rec, secure: secure, log: log, pages: map[string]*template.Template{}}
 	layout := template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	names, _ := files.ReadDir("templates")
 	for _, f := range names {
@@ -90,6 +92,12 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, secur
 	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
 	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
+	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)
+	m("POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI)
+	m("POST "+uploadPattern, account.Operator, u.reconUpload)
+	m("GET /admin/m/{m}/recon/{id}", account.Viewer, u.reconRun)
+	m("POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart)
+	m("POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve)
 	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
 	m("GET /admin/m/{m}/channels/new", account.Admin, u.newChannel)
 	m("POST /admin/m/{m}/channels/new", account.Admin, u.newChannel)
@@ -110,7 +118,11 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, secur
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		limit := int64(64 << 10)
+		if _, pattern := mux.Handler(r); pattern == "POST "+uploadPattern {
+			limit = maxUpload
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	}))
 }
@@ -187,7 +199,10 @@ func (u *ui) notFound(w http.ResponseWriter, r *http.Request, p page) {
 func userError(err error) (string, bool) {
 	var ae account.Error
 	var pe *payment.Error
+	var re recon.Error
 	switch {
+	case errors.As(err, &re):
+		return string(re), true
 	case errors.As(err, &ae):
 		return string(ae), true
 	case errors.As(err, &pe):
@@ -321,19 +336,24 @@ func toString(v any) string {
 }
 
 var statusNames = map[string]string{"pending": "Chờ thanh toán", "paid": "Thành công", "failed": "Thất bại",
-	"expired": "Hết hạn", "review": "Cần kiểm tra"}
+	"expired": "Hết hạn", "review": "Cần kiểm tra", "not_found": "Không có"}
 
 var funcs = template.FuncMap{
-	"money":  money,
-	"deref":  func(p *int64) int64 { return *p },
-	"time":   func(t time.Time) string { return t.In(vnTime).Format("02/01/2006 15:04:05") },
-	"status": label(statusNames),
-	"role":   label(map[string]string{"viewer": "Người xem", "operator": "Vận hành", "admin": "Quản trị"}),
-	"reason": label(map[string]string{"create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
+	"money":     money,
+	"deref":     func(p *int64) int64 { return *p },
+	"deref_s":   func(p *string) string { return *p },
+	"time":      func(t time.Time) string { return t.In(vnTime).Format("02/01/2006 15:04:05") },
+	"status":    label(statusNames),
+	"role":      label(map[string]string{"viewer": "Người xem", "operator": "Vận hành", "admin": "Quản trị"}),
+	"reason":    label(map[string]string{"create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
+	"date":      func(t time.Time) string { return t.In(vnTime).Format("02/01/2006") },
+	"runstatus": label(map[string]string{"draft": "Chờ chọn cột", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
+	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
+		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
-		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá",
+		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

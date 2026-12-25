@@ -19,6 +19,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
@@ -31,6 +32,7 @@ type env struct {
 	db   *pgxpool.Pool
 	svc  *payment.Service
 	acc  *account.Service
+	rec  *recon.Service
 	mock *mock.Provider
 	url  string
 	ids  map[string]int64
@@ -53,7 +55,10 @@ func setup(t *testing.T) *env {
 	e.mock = mock.New("http://x")
 	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), k, "http://x", log)
 	e.acc = account.New(e.db)
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, false, log))
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.rec = recon.New(ctx, e.db, e.svc, log)
+	t.Cleanup(func() { cancel(); e.rec.Wait() })
+	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, false, log))
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
 	for _, code := range []string{"a", "b"} {

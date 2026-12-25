@@ -9,7 +9,7 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
 - [ ] **M2 Cổng**: VNPay, MoMo, ZaloPay, payOS, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
-- [ ] **M4 Đối soát**: qua API và file CSV
+- [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [ ] **M5 Sẵn sàng chạy**: webhook gửi đi, Docker, sandbox thật
 
 Hiện chỉ có cổng giả lập, **chưa nhận được tiền thật**.
@@ -54,6 +54,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | `PUBLIC_URL` | ✓ | URL công khai để cổng gọi webhook |
 | `LISTEN_ADDR` | | Mặc định `:8080` |
 | `APP_ENV` | | `production` bắt buộc HTTPS và cấm cổng giả lập |
+| `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập |
 
 **Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
@@ -64,10 +65,16 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 |---|---|
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản; toàn quyền mọi merchant |
 | Quản trị | Cấu hình kênh, API key, thành viên, duyệt lệch tiền, xem nhật ký |
-| Vận hành | Xem giao dịch, đồng bộ với cổng |
-| Người xem | Xem và xuất giao dịch |
+| Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát |
+| Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
 
 Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP kết nối, trong bộ nhớ của từng tiến trình. Sau reverse proxy, mọi người dùng chung IP của proxy nên giới hạn thực tế chỉ theo email.
+
+## Đối soát
+
+- **Qua API**: hỏi cổng từng giao dịch trong kỳ. Lượt hằng ngày chạy cho **ngày hôm qua**; nếu máy chủ dừng nhiều ngày, các ngày cũ hơn phải chạy tay.
+- **Qua file**: tải CSV (UTF-8, tối đa 10 MB), kiểm tra cột được đoán sẵn và giá trị trạng thái nghĩa là thành công, rồi chạy. Kỳ được chọn phải đúng với kỳ của file.
+- Đối soát chỉ báo chênh lệch, không tự sửa số dư. File gốc được lưu cùng lượt đối soát.
 
 ## Kiểm thử
 

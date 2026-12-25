@@ -239,3 +239,13 @@ func IsCode(err error, code string) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Code == code
 }
+
+// FindForRecon trả giao dịch của kênh có mã trong file, cộng với mọi giao dịch đã cộng tiền trong kỳ.
+func (s *Service) FindForRecon(ctx context.Context, channelID int64, refs, providerIDs []string, from, to time.Time) ([]Transaction, error) {
+	rows, err := s.db.Query(ctx, txSelect+`WHERE t.channel_id=$1 AND (t.ref = ANY($2) OR (t.provider_txn_id <> '' AND t.provider_txn_id = ANY($3))
+		OR (t.status='paid' AND t.paid_at >= $4 AND t.paid_at < $5)) ORDER BY t.id`, channelID, refs, providerIDs, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
+}

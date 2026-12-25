@@ -1,0 +1,28 @@
+{{define "title"}}Đối soát{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/recon" .Merchant.Code}}{{$d := .Data}}
+<h1>Đối soát</h1>
+{{if $d.Runs}}<div class="scroll"><table>
+<thead><tr><th>Lượt</th><th>Kỳ</th><th>Kênh</th><th>Cách chạy</th><th class="right">Khớp</th><th class="right">Chênh lệch</th><th>Trạng thái</th></tr></thead>
+<tbody>{{range $d.Runs}}<tr>
+  <td><a href="{{$b}}/{{.ID}}">{{.ID}}</a></td><td class="nowrap">{{date .From}}{{if ne (date .From) (date .LastDay)}} – {{date .LastDay}}{{end}}</td><td>{{.ChannelCode}}</td>
+  <td>{{if eq .Source "file"}}File{{else}}API{{end}}, {{.CreatedBy}}</td><td class="right">{{.Matched}}</td>
+  <td class="right">{{.Issues}}{{if .Open}} <span class="badge review">{{.Open}} chưa xử lý</span>{{end}}</td>
+  <td><span class="badge {{.Status}}">{{runstatus .Status}}</span></td></tr>{{end}}</tbody>
+</table></div>{{if $d.Next}}<p><a href="?before={{$d.Next}}">Cũ hơn</a></p>{{end}}
+{{else}}<p class="empty">Chưa có lượt đối soát nào.</p>{{end}}
+{{if .Can "operator"}}{{if $d.Channels}}
+<div class="two">
+<section><h2>Đối soát qua API</h2>
+<form method="post" action="{{$b}}/api" class="stack">{{template "target" $d}}<div><button>Chạy đối soát</button></div></form>
+<p class="hint">Hỏi cổng từng giao dịch mà hệ thống đang có. Không phát hiện được khoản tiền hệ thống chưa từng biết.</p></section>
+<section><h2>Đối soát qua file</h2>
+<form method="post" action="{{$b}}/file" enctype="multipart/form-data" class="stack">{{template "target" $d}}
+<label>File CSV của cổng <input type="file" name="file" accept=".csv,text/csv" required><small>UTF-8, tối đa 10 MB.</small></label><div><button>Tải lên và chọn cột</button></div></form>
+<p class="hint">So sánh hai chiều. Chọn kỳ đúng với kỳ của file, nếu không các giao dịch ngoài file sẽ bị báo thiếu.</p></section>
+</div>
+{{else}}<p class="empty">Cần có kênh thanh toán trước khi đối soát.</p>{{end}}{{end}}
+{{end}}
+{{define "target"}}{{$d := .}}
+<label>Kênh <select name="channel">{{range .Channels}}<option value="{{.Code}}" {{if eq $d.Channel .Code}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}</select></label>
+<div class="pair"><label>Từ ngày <input type="date" name="from" value="{{.From}}" required></label><label>Đến hết ngày <input type="date" name="to" value="{{.To}}" required></label></div>{{end}}

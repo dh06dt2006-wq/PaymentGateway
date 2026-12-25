@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title" .}} – PaymentGateway</title>
-<link rel="stylesheet" href="/admin/style.css">
+{{block "head" .}}{{end}}<link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
 {{if .User.ID}}
@@ -18,6 +18,7 @@
 <nav class="tabs" aria-label="Điều hướng">
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
+  <a href="{{$b}}/recon" {{if eq .Nav "recon"}}aria-current="page"{{end}}>Đối soát</a>
   {{if .Can "admin"}}
   <a href="{{$b}}/channels" {{if eq .Nav "channels"}}aria-current="page"{{end}}>Kênh thanh toán</a>
   <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>

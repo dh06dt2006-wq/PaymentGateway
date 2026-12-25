@@ -200,25 +200,31 @@ func (s *Service) expire(ctx context.Context, id int64) error {
 	})
 }
 
-// sync hỏi cổng kết quả một giao dịch rồi quyết toán.
-func (s *Service) sync(ctx context.Context, t Transaction, source string) error {
+// QueryProvider hỏi cổng kết quả một giao dịch, không thay đổi gì.
+func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.Result, err error) {
 	ch, err := s.channel(ctx, `id=$1`, t.ChannelID)
 	if err != nil {
-		return err
+		return r, err
 	}
 	p, cfg, err := s.open(ch)
 	if err != nil {
-		return err
+		return r, err
 	}
 	qctx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	r, err := p.Query(qctx, cfg, gateway.QueryRequest{Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
+	r, err = p.Query(qctx, cfg, gateway.QueryRequest{Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
 		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt})
+	if err == nil && r.Ref != t.Ref {
+		err = fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)
+	}
+	return r, err
+}
+
+// sync hỏi cổng kết quả một giao dịch rồi quyết toán.
+func (s *Service) sync(ctx context.Context, t Transaction, source string) error {
+	r, err := s.QueryProvider(ctx, t)
 	if err != nil {
 		return err
-	}
-	if r.Ref != t.Ref {
-		return fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)
 	}
 	_, err = s.settle(ctx, t.ChannelID, r, source)
 	return err

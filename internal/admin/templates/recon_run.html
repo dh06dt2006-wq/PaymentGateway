@@ -1,0 +1,44 @@
+{{define "title"}}Đối soát lượt {{.Data.Run.ID}}{{end}}
+{{define "head"}}{{if eq .Data.Run.Status "running"}}<meta http-equiv="refresh" content="3">{{end}}{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}{{$r := $d.Run}}{{$op := .Can "operator"}}
+<p><a href="{{$b}}/recon">Tất cả lượt đối soát</a></p>
+<h1>Đối soát {{date $r.From}}{{if ne (date $r.From) (date $r.LastDay)}} – {{date $r.LastDay}}{{end}} <span class="badge {{$r.Status}}">{{runstatus $r.Status}}</span></h1>
+<p>Kênh {{$r.ChannelCode}}, {{if eq $r.Source "file"}}file {{$r.FileName}}{{else}}qua API{{end}}. Chạy bởi {{$r.CreatedBy}} lúc {{time $r.CreatedAt}}.</p>
+
+{{if eq $r.Status "draft"}}
+<h2>Vài dòng đầu của file</h2>
+<div class="scroll"><table><thead><tr>{{range $d.Header}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range $d.Preview}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>
+{{if $op}}<h2>Chọn cột</h2>
+<form method="post" action="{{$b}}/recon/{{$r.ID}}/start" class="stack">
+{{range $d.Columns}}{{$i := .Index}}<label>{{.Label}} <select name="{{.Name}}">{{if or .Optional (lt $i 0)}}<option value="-1">{{if .Optional}}Không có{{else}}Chọn cột{{end}}</option>{{end}}{{range $j, $h := $d.Header}}<option value="{{$j}}" {{if eq $i $j}}selected{{end}}>{{$h}}</option>{{end}}</select>{{if eq .Name "status"}}<small>Không có cột trạng thái nghĩa là mọi dòng trong file đều đã thanh toán.</small>{{end}}</label>{{end}}
+<label>Giá trị trạng thái nghĩa là thành công <input name="success" value="{{$d.Success}}"><small>Cách nhau bằng dấu phẩy, không phân biệt hoa thường.{{if $d.Statuses}} Trong file có: {{range $i, $s := $d.Statuses}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}.{{end}}</small></label>
+<div><button>Chạy đối soát</button></div>
+</form>{{end}}
+{{else}}
+{{if eq $r.Status "running"}}<p class="note">Đang đối soát, đã khớp {{$r.Matched}} giao dịch. Trang tự làm mới.</p>{{end}}
+{{if $r.Error}}<p class="note bad">{{$r.Error}} Kết quả bên dưới chưa đầy đủ.</p>{{end}}
+{{if ne $r.Status "running"}}<dl>
+  <dt>Giao dịch khớp</dt><dd>{{$r.Matched}}</dd>
+  <dt>Chênh lệch</dt><dd>{{$r.Issues}}{{if $r.Open}} ({{$r.Open}} chưa xử lý){{end}}</dd>
+  {{if eq $r.Source "file"}}<dt>Dòng không thành công</dt><dd>{{$r.Skipped}} dòng trong file được bỏ qua</dd>{{end}}
+  <dt>Hệ thống đã cộng</dt><dd>{{money $r.LocalAmount $r.Currency}}</dd>
+  <dt>Cổng đã thu</dt><dd>{{money $r.ProviderAmount $r.Currency}}</dd>
+  <dt>Hiệu số</dt><dd><strong>{{money $r.Diff $r.Currency}}</strong></dd>
+</dl>{{end}}
+{{if $d.Items}}
+<h2>Chênh lệch</h2>
+<p class="hint">Đối soát không tự sửa số dư. Với giao dịch cổng đã thu mà chưa cộng, mở giao dịch và bấm “Đồng bộ với cổng”.</p>
+<div class="scroll"><table>
+<thead><tr><th>Loại</th><th>Mã</th><th>Hệ thống</th><th>Cổng</th><th>Xử lý</th></tr></thead>
+<tbody>{{range $d.Items}}<tr>
+  <td class="nowrap"><strong>{{kind .Kind}}</strong>{{if .Line}}<br><small>Dòng {{.Line}}</small>{{end}}{{if .Note}}<br><small>{{.Note}}</small>{{end}}</td>
+  <td>{{if .StatusNow}}<a href="{{$b}}/t/{{.Ref}}"><code>{{.Ref}}</code></a>{{else if .Ref}}<code>{{.Ref}}</code>{{end}}{{if .ProviderRef}}<br><small>Cổng: {{.ProviderRef}}</small>{{end}}</td>
+  <td class="nowrap">{{if .LocalStatus}}{{status .LocalStatus}}{{if .LocalAmount}}<br>{{money (deref .LocalAmount) $r.Currency}}{{end}}{{if .StatusNow}}{{$now := deref_s .StatusNow}}{{if ne $now .LocalStatus}}<br><small>Hiện tại: {{status $now}}</small>{{end}}{{end}}{{else}}Không có{{end}}</td>
+  <td class="nowrap">{{if .ProviderAmount}}{{money (deref .ProviderAmount) $r.Currency}}{{if .ProviderStatus}}<br><small>{{status .ProviderStatus}}</small>{{end}}{{else if eq .Kind "missing_provider"}}Không có{{else}}Không rõ{{end}}</td>
+  <td>{{if .ResolvedAt}}{{.ResolvedNote}}<br><small>{{.ResolvedBy}}, {{time .ResolvedAt}}</small>{{else if and $op (eq $r.Status "done")}}<form method="post" action="{{$b}}/recon/{{$r.ID}}/items/{{.ID}}" class="stack"><input name="note" maxlength="1000" placeholder="Đã xử lý thế nào?" aria-label="Ghi chú xử lý" required><div><button class="plain">Đánh dấu đã xử lý</button></div></form>{{else}}Chưa xử lý{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{if $d.Next}}<p><a href="?after={{$d.Next}}">Trang sau</a></p>{{end}}
+{{else if eq $r.Status "done"}}<p class="note ok">Không có chênh lệch.</p>{{end}}
+{{end}}
+{{end}}

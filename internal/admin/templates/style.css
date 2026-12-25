@@ -38,7 +38,7 @@ code, pre { font: .92em/1.5 ui-monospace, monospace; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--flat-bg); padding: .8rem; border-radius: 6px; }
 details { margin: .4rem 0; } summary { cursor: pointer; }
 .badge { display: inline-block; font-size: .85rem; font-weight: 500; line-height: 1.5; padding: 0 .55rem; border-radius: 4px; white-space: nowrap; background: var(--flat-bg); }
-.badge.paid { color: var(--good); background: var(--good-bg); }
+.badge.paid, .badge.done { color: var(--good); background: var(--good-bg); }
 .badge.failed { color: var(--bad); background: var(--bad-bg); }
 .badge.review { color: var(--warn); background: var(--warn-bg); }
 .note { background: var(--flat-bg); border-radius: 6px; padding: .75rem 1rem; margin: 0 0 1.2rem; }
@@ -58,6 +58,9 @@ input:not([type=checkbox]), select, .row button { height: 2.45rem; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: end; }
 .row label { min-width: 13rem; } .filter label { min-width: 9.5rem; } .filter { margin-bottom: 1.2rem; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 2rem; }
+.two h2 { margin-top: 1.5rem; }
+td form.stack { gap: .4rem; min-width: 14rem; }
 label.check { display: flex; align-items: center; gap: .5rem; padding: .48rem 0; }
 fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 1rem; display: grid; gap: 1rem; margin: 0; min-width: 0; }
 legend { padding: 0 .4rem; font-weight: 600; }

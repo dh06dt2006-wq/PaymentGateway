@@ -217,7 +217,7 @@ stateDiagram-v2
 | Quét giao dịch `pending` | 30 giây | Lấy giao dịch tạo trên 2 phút, mỗi giao dịch hỏi lại tối đa 5 phút/lần |
 | Chuyển hết hạn | Cùng bộ quét | Chỉ khi quá hạn 15 phút **và** cổng trả lời là chưa thanh toán; nếu cổng luôn lỗi thì chờ 24 giờ |
 | Gửi webhook về hệ thống | 5 giây | Giãn cách tăng dần, tối đa 10 lần, sau đó báo đỏ trên giao diện |
-| Đối soát API | 01:00 giờ Việt Nam | Mỗi kênh đang bật, dữ liệu ngày hôm trước |
+| Đối soát API | 01:00 giờ Việt Nam | Mỗi kênh có giao dịch hôm trước, kể cả kênh đã tắt; lỗi thì thử lại, tối đa 3 lượt |
 
 Các tác vụ nhận việc bằng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều bản không bị trùng.
 
@@ -276,7 +276,9 @@ Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400
 
 **Qua file**: tự nhận dấu phân cách và BOM; đoán cột theo tên, người dùng chỉnh lại được. Khớp theo `ref` trước, sau đó `provider_txn_id`. Bỏ tiền tố `yymmdd_` của ZaloPay. Số tiền phân tích theo tiền tệ (`100.000`, `100,000` đều là 100000 VND); dòng mơ hồ báo lỗi thay vì đoán. Cuối cùng, giao dịch `paid` trong kỳ mà file không có được ghi là thiếu phía cổng.
 
-Mỗi lần chạy ở nền, có trạng thái `running / done / failed`.
+Dòng không đọc được vẫn được liệt kê là "không đọc được dòng", không bị bỏ qua im lặng. Nhiều dòng của cùng một đơn chỉ tính là trùng khi có từ hai dòng **thành công** trở lên. Sau khi hỏi cổng, giao dịch được đọc lại từ database trước khi so sánh, để khoản vừa được cộng không bị báo lệch nhầm.
+
+Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / failed`. Mỗi kênh chỉ chạy một lượt cùng lúc (ràng buộc unique). Lượt đang chạy ghi nhịp tim; quá 5 phút không có nhịp thì bị đánh dấu lỗi.
 
 ## 8. Cấu hình triển khai
 
@@ -286,7 +288,7 @@ Mỗi lần chạy ở nền, có trạng thái `running / done / failed`.
 | `MASTER_KEYS` | Khoá mã hoá chính |
 | `PUBLIC_URL` | URL công khai, dùng tạo webhook và return URL |
 | `LISTEN_ADDR`, `APP_ENV`, `ENABLE_MOCK` | Vận hành |
-| `RECON_DAILY_AT` | Giờ đối soát tự động; rỗng là tắt |
+| `RECON_DAILY_AT` | Giờ đối soát tự động, mặc định `01:00`; `off` là tắt |
 
 Đi kèm Dockerfile, `docker-compose.yml` cho dev và log JSON.
 
