@@ -1,0 +1,295 @@
+# PaymentGateway – Thiết kế kỹ thuật
+
+Trạng thái: **bản nháp chờ duyệt** · Cập nhật: 2026-12-25 · Yêu cầu: [SPEC.md](SPEC.md)
+
+## 1. Tổng quan
+
+```mermaid
+flowchart LR
+  SYS[Hệ thống của bạn] -->|API key| API
+  ADM[Admin] -->|Trình duyệt| UI
+  subgraph APP[PaymentGateway – một binary Go]
+    API[API /api/v1] --> SVC[Dịch vụ topup & quyết toán]
+    UI[Giao diện quản trị] --> SVC
+    HOOK[Webhook /webhooks/kênh] --> SVC
+    JOB[Tác vụ nền] --> SVC
+    SVC --> REG[Registry + adapter cổng]
+    SVC --> SEC[Mã hoá key]
+  end
+  SVC --> DB[(PostgreSQL)]
+  REG <--> GW[VNPay · MoMo · ZaloPay · payOS · Stripe]
+  GW --> HOOK
+  JOB -->|Webhook có chữ ký| SYS
+```
+
+| Thành phần | Lựa chọn | Lý do |
+|---|---|---|
+| Kiến trúc | Một khối (monolith), chia module | Cộng tiền cần giao dịch database; tách service chỉ thêm rủi ro |
+| HTTP | `net/http` chuẩn | Router của Go đã đủ dùng |
+| Database | PostgreSQL 16, `pgx/v5`, SQL viết tay | Khoá dòng, ràng buộc unique, `SKIP LOCKED` |
+| Hàng đợi | Bảng trong PostgreSQL | Không cần thêm Redis/Kafka; ghi cùng giao dịch với số dư |
+| Giao diện | `html/template` nhúng trong binary | Không cần build frontend riêng |
+| Migration | File SQL nhúng, chạy khi khởi động, có advisory lock | An toàn khi chạy nhiều bản |
+
+```text
+cmd/server/            main, lệnh rotate-keys và create-admin
+internal/config/       đọc biến môi trường
+internal/secret/       mã hoá, keyring
+internal/gateway/      interface, registry
+internal/gateway/{vnpay,momo,zalopay,payos,stripe,mock}/
+internal/store/        truy vấn, migrations/
+internal/payment/      tạo topup, xử lý webhook, quyết toán, sổ cái
+internal/recon/        so khớp API, đọc file CSV
+internal/jobs/         quét giao dịch, gửi webhook, đối soát hằng ngày
+internal/web/          API, webhook, giao diện quản trị
+```
+
+## 2. Interface cổng thanh toán
+
+```go
+type Provider interface {
+    Info() Info // mã, tên, tiền tệ hỗ trợ, danh sách trường cấu hình
+    CreatePayment(ctx context.Context, cfg Config, req PaymentRequest) (Payment, error)
+    ParseWebhook(cfg Config, req WebhookRequest) (Result, error) // phải kiểm tra chữ ký
+    WebhookReply(outcome Outcome) Reply                          // mỗi cổng đòi định dạng riêng
+    Query(ctx context.Context, cfg Config, q QueryRequest) (Result, error)
+}
+
+type Field struct {
+    Key, Label, Help, Default string
+    Secret, Required          bool
+}
+
+type Result struct {
+    Ref           string // mã giao dịch nội bộ
+    ProviderTxnID string
+    Status        Status // paid | pending | failed | not_found
+    Amount        int64  // đơn vị nhỏ nhất
+    Currency      string
+    RawCode       string
+}
+```
+
+`Info().Fields` điều khiển cả form cấu hình, kiểm tra dữ liệu và việc trường nào phải mã hoá. **Thêm cổng mới** gồm: viết một package, thêm một dòng đăng ký trong registry, thêm test chữ ký. Không cần migration hay sửa giao diện.
+
+Quy tắc cho adapter:
+
+- `Query` chỉ trả `failed` khi cổng nói rõ thanh toán thất bại. Lỗi mạng, sai chữ ký request, mã lạ phải trả `error` hoặc `pending`.
+- So sánh chữ ký bằng hàm thời gian hằng định (`hmac.Equal`).
+- Kết nối ra ngoài có timeout, giới hạn kích thước phản hồi.
+
+### 2.1 Đặc tả từng cổng
+
+| Cổng | Trường cấu hình (🔒 = mã hoá) | Chữ ký | Mã đơn gửi cổng |
+|---|---|---|---|
+| VNPay 2.1.0 | `tmn_code`, 🔒`hash_secret`, `pay_url`, `api_url` | HMAC-SHA512, tham số sắp xếp, URL-encode | `vnp_TxnRef = ref` |
+| MoMo v2 | `partner_code`, 🔒`access_key`, 🔒`secret_key`, `endpoint` | HMAC-SHA256, chuỗi `key=value` theo thứ tự cố định | `orderId = ref` |
+| ZaloPay v2 | `app_id`, 🔒`key1`, 🔒`key2`, `endpoint` | HMAC-SHA256, nối bằng `\|`; key1 cho request, key2 cho callback | `app_trans_id = yymmdd_ref` |
+| payOS | `client_id`, 🔒`api_key`, 🔒`checksum_key`, `endpoint` | HMAC-SHA256, khoá sắp xếp alphabet, `null` thành rỗng | `orderCode = ref` (số nguyên) |
+| Stripe | 🔒`secret_key`, 🔒`webhook_secret` | HMAC-SHA256 trên `t.payload`, lệch giờ tối đa 5 phút | `client_reference_id = ref` |
+
+Chuỗi ký chi tiết:
+
+| Cổng | Thao tác | Dữ liệu ký |
+|---|---|---|
+| VNPay | querydr request | `RequestId\|Version\|Command\|TmnCode\|TxnRef\|TransactionDate\|CreateDate\|IpAddr\|OrderInfo` |
+| VNPay | querydr response | `ResponseId\|Command\|ResponseCode\|Message\|TmnCode\|TxnRef\|Amount\|BankCode\|PayDate\|TransactionNo\|TransactionType\|TransactionStatus\|OrderInfo\|PromotionCode\|PromotionAmount` |
+| MoMo | create | `accessKey, amount, extraData, ipnUrl, orderId, orderInfo, partnerCode, redirectUrl, requestId, requestType` |
+| MoMo | IPN | `accessKey, amount, extraData, message, orderId, orderInfo, orderType, partnerCode, payType, requestId, responseTime, resultCode, transId` |
+| MoMo | query | `accessKey, orderId, partnerCode, requestId` |
+| ZaloPay | create | `app_id\|app_trans_id\|app_user\|amount\|app_time\|embed_data\|item` |
+| ZaloPay | query | `app_id\|app_trans_id\|key1` |
+| payOS | create | `amount, cancelUrl, description, orderCode, returnUrl` |
+
+Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công khi cả `ResponseCode` lẫn `TransactionStatus` bằng `00`. Chữ ký phản hồi query của VNPay phải được kiểm tra trước khi dùng.
+
+**Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
+
+| Nội dung | Nguồn |
+|---|---|
+| Chữ ký payOS, các trạng thái link | SDK Go chính thức `payos-lib-golang/v2` v2.0.2 |
+| Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
+| Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
+| Chữ ký VNPay | `vnpay` 2.5.2 (npm, bên thứ ba) |
+| Bảng `resultCode` MoMo, `sub_return_code` ZaloPay, `TransactionStatus` VNPay; toàn bộ mục Stripe; URL production | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
+
+## 3. Mô hình dữ liệu
+
+```mermaid
+erDiagram
+  channels ||--o{ transactions : ""
+  channels ||--o{ recon_runs : ""
+  channels ||--o{ webhook_events : ""
+  api_keys ||--o{ transactions : ""
+  transactions ||--o| ledger_entries : ""
+  transactions ||--o{ transaction_events : ""
+  transactions ||--o{ outbox : ""
+  wallets ||--o{ ledger_entries : ""
+  recon_runs ||--o{ recon_items : ""
+```
+
+| Bảng | Cột chính | Ràng buộc quan trọng |
+|---|---|---|
+| `channels` | code, provider, name, currency, enabled, min/max_amount, settings (jsonb), secrets (jsonb bản mã) | `code` unique, không đổi sau khi tạo |
+| `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(api_key_id, request_id)`; `amount > 0` |
+| `transaction_events` | transaction_id, từ/đến trạng thái, nguồn, người thực hiện, ghi chú | chỉ thêm |
+| `wallets` | account_ref, currency, balance | unique `(account_ref, currency)` |
+| `ledger_entries` | wallet_id, transaction_id, amount, balance_after | **unique `transaction_id`**; chỉ thêm |
+| `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
+| `outbox` | transaction_id, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
+| `recon_runs` | channel_id, nguồn, từ/đến, trạng thái, số khớp/lệch, tổng tiền | unique `(channel_id, từ, đến)` cho lần chạy tự động |
+| `recon_items` | run_id, transaction_id, loại, giá trị hai phía, đã xử lý, ghi chú | chỉ lưu dòng chênh lệch |
+| `api_keys` | name, key_hash (SHA-256), webhook_url, webhook_secret (bản mã), revoked_at | key chỉ hiện một lần lúc tạo |
+| `admin_users`, `audit_logs` | vai trò, mật khẩu băm (bcrypt) / hành động, đối tượng, trường đã đổi | |
+
+`ref` là 15 chữ số: `yymmdd` theo giờ Việt Nam + 9 số ngẫu nhiên. Dạng này vừa với `orderCode` kiểu số của payOS, tiền tố ngày của ZaloPay, và không bị Excel làm tròn. Trùng mã thì sinh lại.
+
+## 4. Luồng chính
+
+### 4.1 Nạp tiền
+
+```mermaid
+sequenceDiagram
+  participant S as Hệ thống của bạn
+  participant P as PaymentGateway
+  participant G as Cổng
+  S->>P: POST /api/v1/topups
+  P->>P: Lưu giao dịch pending
+  P->>G: CreatePayment
+  G-->>P: pay_url / QR
+  P-->>S: ref, pay_url
+  Note over S,G: Khách thanh toán trên trang của cổng
+  G->>P: Webhook có chữ ký
+  P->>P: Quyết toán (4.2)
+  P-->>G: Phản hồi theo chuẩn cổng
+  P->>S: Webhook kết quả (outbox)
+```
+
+Giao dịch được lưu **trước** khi gọi cổng, nên webhook đến sớm hay lỗi giữa chừng vẫn có bản ghi để khớp. Khi khách quay về `/return/{ref}`, dịch vụ hỏi lại cổng rồi chuyển hướng về `return_url`; tham số trên URL quay về không được dùng để cộng tiền.
+
+### 4.2 Quyết toán – đường duy nhất cộng tiền
+
+Webhook, bộ quét, nút Đồng bộ đều gọi chung một hàm, chạy trong một giao dịch database:
+
+1. `SELECT … FOR UPDATE` giao dịch theo `(channel_id, ref)`. Điều kiện kênh ngăn dùng key của kênh này xác nhận giao dịch của kênh khác.
+2. Đã `paid`: dừng, trả "trùng".
+3. Kết quả không phải `paid`: cập nhật trạng thái nếu hợp lệ, dừng.
+4. Sai số tiền hoặc tiền tệ: chuyển `review`, dừng.
+5. Cập nhật `paid`, tăng `wallets.balance`, thêm `ledger_entries`, `transaction_events`, `outbox`.
+6. Commit rồi mới phản hồi cổng.
+
+Khoá dòng xử lý trường hợp đồng thời; unique `ledger_entries.transaction_id` là lớp chặn cuối nếu code có lỗi. Admin duyệt giao dịch `review` cũng đi qua bước 5, với số tiền thực nhận.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  pending --> paid
+  pending --> failed
+  pending --> expired
+  pending --> review: lệch tiền
+  failed --> paid: cổng xác nhận muộn
+  expired --> paid: cổng xác nhận muộn
+  failed --> review: lệch tiền
+  expired --> review: lệch tiền
+  review --> paid: Admin duyệt
+  review --> failed: Admin từ chối
+  paid --> [*]
+```
+
+### 4.3 Tác vụ nền
+
+| Tác vụ | Chu kỳ | Cách chạy |
+|---|---|---|
+| Quét giao dịch `pending` | 30 giây | Lấy giao dịch tạo trên 2 phút, mỗi giao dịch hỏi lại tối đa 5 phút/lần |
+| Chuyển hết hạn | Cùng bộ quét | Chỉ khi quá hạn 15 phút **và** cổng trả lời là chưa thanh toán; nếu cổng luôn lỗi thì chờ 24 giờ |
+| Gửi webhook về hệ thống | 5 giây | Giãn cách tăng dần, tối đa 10 lần, sau đó báo đỏ trên giao diện |
+| Đối soát API | 01:00 giờ Việt Nam | Mỗi kênh đang bật, dữ liệu ngày hôm trước |
+
+Các tác vụ nhận việc bằng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều bản không bị trùng.
+
+## 5. API
+
+Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguyên theo đơn vị nhỏ nhất (VND: đồng, USD: cent).
+
+| Phương thức | Đường dẫn | Mục đích |
+|---|---|---|
+| POST | `/api/v1/topups` | Tạo topup |
+| GET | `/api/v1/topups/{ref}` | Xem một giao dịch |
+| GET | `/api/v1/transactions` | Danh sách, lọc, phân trang bằng cursor |
+| GET | `/api/v1/channels` | Các kênh đang bật (không có cấu hình) |
+| GET | `/api/v1/wallets/{account_ref}` | Số dư |
+| GET, POST | `/webhooks/{channel_code}` | Cổng gọi vào |
+| GET | `/return/{ref}` | Khách quay về |
+| GET | `/healthz` | Kiểm tra sống |
+
+```http
+POST /api/v1/topups
+{ "request_id": "order-1001", "account_ref": "user-42", "channel": "momo-main",
+  "amount": 100000, "description": "Nap tien", "return_url": "https://shop.example/kq" }
+
+201 Created
+{ "ref": "261225483920174", "status": "pending", "amount": 100000, "currency": "VND",
+  "pay_url": "https://…", "qr_data": null, "expires_at": "2026-12-25T10:15:00Z" }
+```
+
+Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400 sai dữ liệu, 401 sai key, 404 không có, 409 trùng `request_id` khác nội dung, 502 cổng lỗi.
+
+**Webhook gửi đi** mang header `X-Signature: t=<unix>,v1=<HMAC-SHA256(t + "." + body)>` và `X-Event-Id`. Có thể gửi lặp, nên phía nhận cần bỏ qua `X-Event-Id` đã xử lý.
+
+## 6. Bảo mật
+
+**Mã hoá key**
+
+- AES-256-GCM, nonce ngẫu nhiên cho mỗi lần ghi. Bản mã dạng `v1:<key_id>:<base64>`.
+- Dữ liệu xác thực kèm (AAD) là `channel_code + field`; chép bản mã sang kênh hoặc trường khác sẽ giải mã lỗi.
+- `MASTER_KEYS="k2:<base64>,k1:<base64>"`: khoá đầu để mã hoá, các khoá sau chỉ để giải mã.
+- Đổi khoá: thêm khoá mới lên đầu, khởi động lại, chạy `server rotate-keys`, rồi bỏ khoá cũ.
+- **Mất khoá chính là mất toàn bộ key đã lưu**; phải sao lưu khoá tách biệt với bản sao lưu database.
+
+| Rủi ro | Biện pháp |
+|---|---|
+| Giả webhook | Kiểm tra chữ ký, khớp kênh, khớp số tiền |
+| Phát lại webhook | Quyết toán idempotent |
+| Lộ key qua log | Kiểu dữ liệu bí mật tự che khi in; không log cấu hình |
+| Chiếm phiên quản trị | Cookie `HttpOnly`, `Secure`, `SameSite`; chống CSRF; giới hạn số lần đăng nhập |
+| SSRF qua `webhook_url` | Chỉ HTTPS, chặn IP nội bộ lúc kết nối, không theo redirect |
+| Cổng Mock lọt vào production | Chỉ đăng ký khi `ENABLE_MOCK=true`; từ chối khởi động nếu `APP_ENV=production` |
+| CSV chứa công thức | Vô hiệu hoá ô bắt đầu bằng `= + - @` khi xuất |
+
+## 7. Đối soát
+
+**Qua API**: lấy giao dịch có `coalesce(paid_at, created_at)` trong kỳ, gọi `Query` với tối đa 5 luồng, phân loại. Query lỗi được ghi là "không kiểm tra được", không tính là khớp.
+
+**Qua file**: tự nhận dấu phân cách và BOM; đoán cột theo tên, người dùng chỉnh lại được. Khớp theo `ref` trước, sau đó `provider_txn_id`. Bỏ tiền tố `yymmdd_` của ZaloPay. Số tiền phân tích theo tiền tệ (`100.000`, `100,000` đều là 100000 VND); dòng mơ hồ báo lỗi thay vì đoán. Cuối cùng, giao dịch `paid` trong kỳ mà file không có được ghi là thiếu phía cổng.
+
+Mỗi lần chạy ở nền, có trạng thái `running / done / failed`.
+
+## 8. Cấu hình triển khai
+
+| Biến | Ý nghĩa |
+|---|---|
+| `DATABASE_URL` | Kết nối PostgreSQL |
+| `MASTER_KEYS` | Khoá mã hoá chính |
+| `PUBLIC_URL` | URL công khai, dùng tạo webhook và return URL |
+| `LISTEN_ADDR`, `APP_ENV`, `ENABLE_MOCK` | Vận hành |
+| `RECON_DAILY_AT` | Giờ đối soát tự động; rỗng là tắt |
+
+Đi kèm Dockerfile, `docker-compose.yml` cho dev và log JSON.
+
+## 9. Kiểm thử
+
+- **Đơn vị**: vector chữ ký từng cổng, ánh xạ mã trạng thái, mã hoá và đổi khoá, phân tích số tiền, đọc CSV.
+- **Tích hợp với PostgreSQL thật**: webhook đồng thời, trùng `request_id`, lệch tiền, sai kênh, hết hạn rồi trả muộn.
+- **Adapter**: server giả lập cổng qua HTTP.
+- **Đầu cuối**: cổng Mock, từ tạo topup đến số dư và đối soát.
+- **Sandbox thật**: cần tài khoản merchant và mở mạng tới các cổng.
+
+## 10. Kế hoạch triển khai
+
+| Giai đoạn | Nội dung | Xong khi |
+|---|---|---|
+| M1 Lõi | Schema, mã hoá, registry, quyết toán, Mock, API | Tiêu chí nghiệm thu 1–5 đạt với Mock |
+| M2 Cổng | VNPay, MoMo, ZaloPay, payOS, Stripe | Test chữ ký và adapter đạt |
+| M3 Quản trị | Đăng nhập, cấu hình kênh, giao dịch, API key, nhật ký | Cấu hình được một kênh hoàn toàn qua giao diện |
+| M4 Đối soát | API, file CSV, chạy hằng ngày | Tiêu chí 6 đạt |
+| M5 Sẵn sàng chạy | Webhook gửi đi, Docker, tài liệu vận hành, sandbox | Tiêu chí 7 đạt |

@@ -1,0 +1,134 @@
+# PaymentGateway – Đặc tả chức năng (Spec)
+
+Trạng thái: **bản nháp chờ duyệt** · Cập nhật: 2026-12-25 · Thiết kế kỹ thuật: [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
+
+## 1. Mục tiêu
+
+Một dịch vụ viết bằng Go, đứng giữa hệ thống của bạn và các cổng thanh toán / ví điện tử. Hệ thống của bạn chỉ gọi **một API duy nhất** để nạp tiền (topup). Việc khác biệt giữa các cổng nằm trọn trong dịch vụ này.
+
+Nguyên tắc xuyên suốt:
+
+1. Tiền chỉ được cộng khi **cổng xác nhận**, qua webhook có chữ ký hợp lệ hoặc truy vấn trực tiếp. Không bao giờ dựa vào trình duyệt quay về.
+2. Một giao dịch được cộng tiền **tối đa một lần**, dù webhook lặp hay đến đồng thời.
+3. Key tích hợp không bao giờ nằm ở dạng rõ trong database, log hay giao diện.
+4. Thêm cổng mới không phải sửa phần lõi, database hay giao diện cấu hình.
+
+## 2. Phạm vi
+
+| Trong phạm vi | Ngoài phạm vi (giai đoạn này) |
+|---|---|
+| Nạp tiền qua nhiều cổng | Hoàn tiền (refund), chi hộ / rút tiền |
+| Số dư và sổ cái theo tài khoản | Trừ tiền / thanh toán bằng số dư |
+| Quản lý cấu hình cổng, key mã hoá | Lưu thẻ, thanh toán định kỳ |
+| Lịch sử giao dịch, đối soát | Hạch toán phí cổng, xuất hoá đơn |
+| Báo kết quả về hệ thống của bạn | Đa tenant (nhiều merchant độc lập) |
+
+Dịch vụ không nhận hay lưu số thẻ; người dùng luôn nhập thông tin trên trang của cổng.
+
+### Cổng tích hợp
+
+| Cổng | Loại | Tiền tệ | Giai đoạn |
+|---|---|---|---|
+| VNPay | ATM, thẻ quốc tế, VNPAY-QR | VND | 1 |
+| MoMo | Ví điện tử | VND | 1 |
+| ZaloPay | Ví điện tử | VND | 1 |
+| payOS | Chuyển khoản VietQR | VND | 1 |
+| Stripe Checkout | Thẻ quốc tế | VND, USD | 1 |
+| Mock | Giả lập, chỉ bật ở môi trường dev | VND | 1 |
+| PayPal, OnePay, ShopeePay, VNPT Money… | | | Sau, thêm theo nhu cầu |
+
+"Tất cả các cổng" được đáp ứng bằng kiến trúc plugin. Mỗi cổng mới vẫn cần một adapter và tài khoản merchant riêng.
+
+## 3. Vai trò
+
+| Vai trò | Quyền |
+|---|---|
+| **Hệ thống tích hợp** (API key) | Tạo topup, tra cứu giao dịch và số dư |
+| **Viewer** | Xem giao dịch, đối soát |
+| **Operator** | Viewer + đồng bộ giao dịch, chạy và xử lý đối soát |
+| **Admin** | Operator + cấu hình cổng, API key, người dùng, duyệt giao dịch lệch tiền |
+
+## 4. Yêu cầu chức năng
+
+### 4.1 Nạp tiền
+
+- **TOP-1** Hệ thống tích hợp gửi: mã yêu cầu, tài khoản nhận, số tiền, kênh thanh toán, URL quay về. Nhận lại link thanh toán và/hoặc dữ liệu QR.
+- **TOP-2** Gửi lại cùng mã yêu cầu trả về giao dịch cũ, không tạo mới. Cùng mã nhưng khác nội dung thì báo lỗi.
+- **TOP-3** Kiểm tra kênh đang bật và số tiền trong hạn mức min/max của kênh.
+- **TOP-4** Khi cổng xác nhận thành công và **đúng số tiền**, cộng số dư và ghi sổ cái trong cùng một thao tác.
+- **TOP-5** Số tiền cổng báo khác số tiền yêu cầu: không cộng, chuyển trạng thái **Cần kiểm tra**. Admin duyệt cộng theo số thực nhận hoặc từ chối, bắt buộc ghi lý do.
+- **TOP-6** Giao dịch chưa có kết quả được hỏi lại cổng định kỳ, nên mất webhook không làm mất tiền của khách.
+- **TOP-7** Quá hạn thì chuyển **Hết hạn**. Nếu sau đó cổng vẫn xác nhận đã thu tiền thì vẫn được cộng.
+- **TOP-8** Khi giao dịch có kết quả cuối, dịch vụ gửi webhook có chữ ký về hệ thống của bạn, tự gửi lại nếu lỗi.
+
+Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất bại**, **Hết hạn**, **Cần kiểm tra**. Thành công là trạng thái cuối, không đảo ngược.
+
+### 4.2 Quản lý cấu hình (settings)
+
+- **SET-1** Tạo nhiều **kênh** cho cùng một cổng, ví dụ `vnpay-main` và `vnpay-chi-nhanh-2`.
+- **SET-2** Form cấu hình tự sinh theo khai báo của từng cổng; mỗi cổng có bộ trường riêng.
+- **SET-3** Bật/tắt kênh, đặt tên hiển thị, tiền tệ, min/max. Kênh tắt không nhận topup mới nhưng vẫn xử lý webhook của giao dịch cũ.
+- **SET-4** Trường bí mật chỉ ghi, không đọc lại: giao diện chỉ hiện "Đã thiết lập". Để trống nghĩa là giữ giá trị cũ.
+- **SET-5** Màn hình kênh hiện sẵn URL webhook để dán vào trang quản trị của cổng.
+- **SET-6** Mọi thay đổi được ghi nhật ký: ai, lúc nào, trường nào. Không ghi giá trị bí mật.
+- **SET-7** Đổi khoá mã hoá chính (rotation) mà không phải nhập lại key các cổng.
+
+### 4.3 Lịch sử giao dịch
+
+- **TXN-1** Lọc theo thời gian, kênh, trạng thái, tài khoản, mã giao dịch nội bộ hoặc mã của cổng; có phân trang.
+- **TXN-2** Trang chi tiết: dòng thời gian trạng thái, bút toán sổ cái, webhook đã nhận, lần báo về hệ thống của bạn.
+- **TXN-3** Nút **Đồng bộ** hỏi lại cổng ngay lập tức.
+- **TXN-4** Xuất CSV theo bộ lọc.
+
+### 4.4 Đối soát
+
+- **REC-1** **Đối soát qua API**: chọn kênh và khoảng ngày, dịch vụ hỏi cổng từng giao dịch và so sánh. Tự chạy hằng ngày cho ngày hôm trước.
+- **REC-2** **Đối soát qua file**: tải lên file CSV của cổng, chọn cột tương ứng, so sánh hai chiều.
+- **REC-3** Phân loại chênh lệch:
+
+| Loại | Ý nghĩa | API | File |
+|---|---|:-:|:-:|
+| Lệch số tiền | Hai bên cùng có, khác số tiền | ✓ | ✓ |
+| Lệch trạng thái | Cổng đã thu nhưng hệ thống chưa cộng, hoặc ngược lại | ✓ | ✓ |
+| Thiếu phía cổng | Hệ thống đã cộng, cổng không có | ✓ | ✓ |
+| Thiếu phía hệ thống | Cổng đã thu, hệ thống không có giao dịch | – | ✓ |
+| Trùng dòng | Một giao dịch xuất hiện nhiều lần trong file | – | ✓ |
+
+- **REC-4** Báo cáo gồm số lượng khớp/lệch và tổng tiền hai phía.
+- **REC-5** Đối soát **không tự sửa số dư**. Người vận hành bấm **Đồng bộ** (cổng xác nhận mới cộng) hoặc đánh dấu đã xử lý kèm ghi chú.
+
+Đối soát qua API không thể thấy khoản tiền mà hệ thống chưa từng biết, vì phải có mã để hỏi. Do đó nên chạy thêm đối soát file theo kỳ quyết toán.
+
+## 5. Yêu cầu phi chức năng
+
+| Hạng mục | Yêu cầu |
+|---|---|
+| Tiền tệ | Số nguyên theo đơn vị nhỏ nhất; không dùng số thực |
+| Tính đúng | Tổng sổ cái của một tài khoản luôn bằng số dư |
+| Webhook | Chỉ báo thành công cho cổng sau khi đã ghi database |
+| Vận hành | Chạy được nhiều bản song song; một file chạy + PostgreSQL |
+| Bảo mật | HTTPS bắt buộc ở production; key mã hoá AES-256-GCM; mật khẩu băm |
+| Múi giờ | Lưu UTC; hiển thị và chốt ngày đối soát theo giờ Việt Nam |
+| Giao diện | Tiếng Việt |
+
+## 6. Tiêu chí nghiệm thu
+
+1. Gửi 50 webhook thành công đồng thời cho một giao dịch: số dư chỉ tăng một lần.
+2. Webhook sai chữ ký, hoặc đúng chữ ký nhưng của kênh khác: không thay đổi giao dịch.
+3. Webhook báo 10.000đ cho giao dịch 100.000đ: không cộng, vào "Cần kiểm tra".
+4. Không gửi webhook: bộ quét vẫn cộng tiền đúng sau khi cổng xác nhận.
+5. Dump database không chứa key ở dạng rõ; chép bản mã sang kênh khác thì không giải mã được.
+6. File đối soát mẫu có đủ 5 loại lệch: báo cáo nhận ra đúng cả 5.
+7. Mỗi cổng chạy thành công một giao dịch thật trên **sandbox** với tài khoản merchant của bạn.
+
+## 7. Điểm cần bạn quyết định
+
+Mỗi mục đã có phương án mặc định; tài liệu thiết kế đang viết theo các mặc định này.
+
+| # | Câu hỏi | Mặc định đề xuất | Nếu chọn khác |
+|---|---|---|---|
+| Q1 | Số dư nằm ở đâu? | Dịch vụ này giữ số dư và sổ cái, đồng thời báo webhook về hệ thống của bạn | Nếu hệ thống của bạn đã có ví: bỏ phần số dư, chỉ giữ giao dịch và webhook |
+| Q2 | Danh sách cổng giai đoạn 1? | VNPay, MoMo, ZaloPay, payOS, Stripe | Đổi hoặc thêm adapter |
+| Q3 | Khoá mã hoá chính để ở đâu? | Biến môi trường / secret của nền tảng triển khai | Vault hoặc cloud KMS: thêm một lớp kết nối |
+| Q4 | Một hay nhiều hệ thống dùng chung? | Một tổ chức, có thể có nhiều API key | Nhiều merchant tách biệt: phải thêm tenant ngay từ đầu, khó bổ sung về sau |
+| Q5 | Định dạng file đối soát? | CSV, tự chọn cột | Nếu cần đọc thẳng Excel: thêm bộ đọc `.xlsx` |
