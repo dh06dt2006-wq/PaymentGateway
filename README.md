@@ -7,12 +7,12 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 ## Tiến độ
 
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
-- [ ] **M2 Cổng**: VNPay, MoMo, ZaloPay, payOS, Stripe
+- [ ] **M2 Cổng**: payOS (viết theo SDK chính thức, chưa chạy với payOS thật); còn VNPay, MoMo, ZaloPay, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, sandbox thật (chờ M2)
 
-Hiện chỉ có cổng giả lập, **chưa nhận được tiền thật**.
+**Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng payOS.
 
 ## Chạy thử
 
@@ -86,6 +86,17 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
 
 Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP kết nối, trong bộ nhớ của từng tiến trình. Sau reverse proxy, mọi người dùng chung IP của proxy nên giới hạn thực tế chỉ theo email.
+
+## Nối payOS
+
+1. Trong trang quản trị payOS, tạo kênh thanh toán và lấy Client ID, API Key, Checksum Key.
+2. Trong app: **Kênh thanh toán** → chọn payOS → nhập ba giá trị trên.
+3. Mở lại kênh vừa tạo, chép **URL webhook** và dán vào kênh thanh toán ở trang payOS. payOS gọi thử ngay lúc lưu, nên `PUBLIC_URL` phải là địa chỉ HTTPS truy cập được từ Internet.
+4. Nạp thử một khoản nhỏ rồi kiểm tra số dư và tab **Đối soát**.
+
+- Nội dung chuyển khoản là 9 số cuối của mã giao dịch.
+- Khách chuyển thiếu thì giao dịch vào "Cần kiểm tra" với **tổng** đã nhận. Nếu khách chuyển bù, tổng được cập nhật; người duyệt nên bấm "Đồng bộ với cổng" trước khi duyệt.
+- Mỗi kênh payOS chỉ dùng cho một kênh trong app, vì payOS chỉ gọi về một URL.
 
 ## Webhook về hệ thống của merchant
 

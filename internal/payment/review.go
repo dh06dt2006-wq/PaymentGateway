@@ -15,7 +15,7 @@ import (
 
 // CanSync: giao dịch chưa chốt thì còn hỏi lại cổng được.
 func (t Transaction) CanSync() bool {
-	return t.Status == "pending" || t.Status == "expired" || (t.Status == "failed" && t.FailureReason != reasonRejected)
+	return t.Status == "pending" || t.Status == "expired" || t.Status == "review" || (t.Status == "failed" && t.FailureReason != reasonRejected)
 }
 
 // CanApprove: chỉ duyệt cộng khi cổng báo số tiền dương, đúng tiền tệ.
@@ -30,7 +30,7 @@ func (s *Service) SyncNow(ctx context.Context, by audit.Actor, merchantID int64,
 		return t, err
 	}
 	if !t.CanSync() {
-		return t, errf(CodeInvalid, "giao dịch đã chốt hoặc đang chờ duyệt")
+		return t, errf(CodeInvalid, "giao dịch đã chốt")
 	}
 	if err := audit.Write(ctx, s.db, by, merchantID, "transaction.sync", ref, ""); err != nil {
 		return t, err

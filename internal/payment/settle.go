@@ -54,10 +54,10 @@ func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, cur
 // Tìm theo cả channelID nên key của kênh này không xác nhận được giao dịch kênh khác.
 func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result, source string) (out gateway.Outcome, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var id, merchantID, amount int64
-		var status, reason, account, currency string
-		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, failure_reason, account_ref, amount, currency FROM transactions
-			WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency)
+		var id, merchantID, amount, paid int64
+		var status, reason, account, currency, paidCurrency string
+		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, failure_reason, account_ref, amount, currency,
+			coalesce(paid_amount,0), paid_currency FROM transactions WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency, &paid, &paidCurrency)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = gateway.OutcomeNotFound
 			return nil
@@ -69,9 +69,15 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 		case status == "paid" || reason == reasonRejected: // đã chốt, kể cả do người từ chối
 			out = gateway.OutcomeDuplicate
 			return nil
-		case status == "review": // chờ người duyệt
+		case status == "review": // chờ người duyệt; chỉ cập nhật khi cổng báo nhận thêm tiền
 			out = gateway.OutcomeAmountMismatch
-			return nil
+			if r.Status != gateway.StatusPaid || r.Currency != paidCurrency || r.Amount <= paid {
+				return nil
+			}
+			if _, err := tx.Exec(ctx, `UPDATE transactions SET paid_amount=$2, updated_at=now() WHERE id=$1`, id, r.Amount); err != nil {
+				return err
+			}
+			return addEvent(ctx, tx, id, status, "review", source, fmt.Sprintf("cổng báo tổng đã nhận %d %s, trước đó %d", r.Amount, r.Currency, paid))
 		case r.Status == gateway.StatusFailed && status == "pending":
 			out = gateway.OutcomeOK
 			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason=$2, provider_txn_id=$3,
@@ -108,6 +114,21 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 	return out, nil
 }
 
+// total thay số tiền của một lần chuyển khoản bằng tổng cổng đã nhận, khi hai số có thể khác nhau.
+func (s *Service) total(ctx context.Context, channelID int64, r gateway.Result) (gateway.Result, error) {
+	if !r.SingleTransfer {
+		return r, nil
+	}
+	t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.channel_id=$1 AND t.ref=$2`, channelID, r.Ref))
+	if IsCode(err, CodeNotFound) || (err == nil && (t.Status == "paid" || (t.Status != "review" && t.Amount == r.Amount))) {
+		return r, nil
+	}
+	if err != nil {
+		return r, err
+	}
+	return s.QueryProvider(ctx, t)
+}
+
 // HandleWebhook xử lý một lần cổng gọi vào và trả lời theo chuẩn của cổng đó.
 func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gateway.WebhookRequest) gateway.Reply {
 	ch, err := s.channel(ctx, `uid=$1`, channelUID)
@@ -134,9 +155,15 @@ func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gate
 	case err != nil:
 		out = gateway.OutcomeBadRequest
 	default:
-		if out, err = s.settle(ctx, ch.ID, res, "webhook"); err != nil {
-			s.log.Error("quyết toán lỗi", "ref", res.Ref, "err", err)
+		ref := res.Ref
+		if res, err = s.total(ctx, ch.ID, res); err == nil {
+			out, err = s.settle(ctx, ch.ID, res, "webhook")
 		}
+		if err != nil {
+			out = gateway.OutcomeError
+			s.log.Error("quyết toán lỗi", "ref", ref, "err", err)
+		}
+		res.Ref = ref
 	}
 
 	payload := req.Query.Encode()
@@ -144,7 +171,7 @@ func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gate
 		payload = string(req.Body)
 	}
 	limit := 64 << 10
-	if out == gateway.OutcomeInvalidSignature {
+	if out == gateway.OutcomeInvalidSignature || out == gateway.OutcomeBadRequest {
 		limit = 2 << 10 // chưa xác thực: không cho kẻ lạ làm phình database
 	}
 	payload = strings.ReplaceAll(strings.ToValidUTF8(payload[:min(len(payload), limit)], "?"), "\x00", "?")

@@ -23,6 +23,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/payos"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
@@ -84,7 +85,7 @@ func run() error {
 	}
 	defer db.Close()
 
-	var providers []gateway.Provider // cổng mới: thêm một dòng ở đây
+	providers := []gateway.Provider{payos.New()} // cổng mới: thêm một dòng ở đây
 	var mockPay http.Handler
 	if cfg.EnableMock {
 		m := mock.New(cfg.PublicURL)

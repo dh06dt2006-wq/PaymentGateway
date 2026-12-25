@@ -152,7 +152,7 @@ func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest
 	pcancel()
 	if perr != nil {
 		s.log.Error("tạo thanh toán lỗi", "ref", req.Ref, "provider", ch.Provider, "err", perr)
-		if err := s.markCreateFailed(ctx, id); err != nil {
+		if err := s.markCreateFailed(ctx, id, perr); err != nil {
 			return t, true, err
 		}
 		return t, true, errf(CodeProvider, "cổng thanh toán từ chối hoặc không phản hồi (ref %s)", req.Ref)
@@ -166,14 +166,22 @@ func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest
 	return t, true, err
 }
 
-func (s *Service) markCreateFailed(ctx context.Context, id int64) error {
+func (s *Service) markCreateFailed(ctx context.Context, id int64, cause error) error {
+	note := "không gọi được cổng"
+	if r, ok := errors.AsType[*gateway.Rejection](cause); ok {
+		note = r.Error()
+		if rs := []rune(note); len(rs) > 300 {
+			note = string(rs[:300])
+		}
+		note = strings.ReplaceAll(strings.ToValidUTF8(note, "?"), "\x00", "?")
+	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason='create_failed', updated_at=now()
 			WHERE id=$1 AND status='pending'`, id)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		return addEvent(ctx, tx, id, "pending", "failed", "create", "cổng không tạo được thanh toán")
+		return addEvent(ctx, tx, id, "pending", "failed", "create", note)
 	})
 }
 

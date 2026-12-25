@@ -88,7 +88,7 @@ Quy tắc cho adapter:
 | VNPay 2.1.0 | `tmn_code`, 🔒`hash_secret`, `pay_url`, `api_url` | HMAC-SHA512, tham số sắp xếp, URL-encode | `vnp_TxnRef = ref` |
 | MoMo v2 | `partner_code`, 🔒`access_key`, 🔒`secret_key`, `endpoint` | HMAC-SHA256, chuỗi `key=value` theo thứ tự cố định | `orderId = ref` |
 | ZaloPay v2 | `app_id`, 🔒`key1`, 🔒`key2`, `endpoint` | HMAC-SHA256, nối bằng `\|`; key1 cho request, key2 cho callback | `app_trans_id = yymmdd_ref` |
-| payOS | `client_id`, 🔒`api_key`, 🔒`checksum_key`, `endpoint` | HMAC-SHA256, khoá sắp xếp alphabet, `null` thành rỗng | `orderCode = ref` (số nguyên) |
+| payOS | `client_id`, 🔒`api_key`, 🔒`checksum_key` | HMAC-SHA256, khoá sắp xếp alphabet, `null` thành rỗng | `orderCode = ref` (số nguyên) |
 | Stripe | 🔒`secret_key`, 🔒`webhook_secret` | HMAC-SHA256 trên `t.payload`, lệch giờ tối đa 5 phút | `client_reference_id = ref` |
 
 Chuỗi ký chi tiết:
@@ -104,13 +104,16 @@ Chuỗi ký chi tiết:
 | ZaloPay | query | `app_id\|app_trans_id\|key1` |
 | payOS | create | `amount, cancelUrl, description, orderCode, returnUrl` |
 
+**payOS.** Webhook báo số tiền của *một lần chuyển khoản*, không phải tổng (`Result.SingleTransfer`). Nếu bằng đúng số yêu cầu thì cộng ngay; nếu khác, tổng `amountPaid` được hỏi lại qua API rồi mới quyết toán, không hỏi được thì trả 500 và giữ nguyên giao dịch. Link đã huỷ hoặc hết hạn mà `amountPaid > 0` vẫn được coi là có tiền vào. Webhook của mã không tồn tại trả 200, vì payOS gọi thử bằng đơn mẫu khi lưu URL. Địa chỉ API cố định trong mã nguồn nên merchant không trỏ sang nơi khác được.
+
 Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công khi cả `ResponseCode` lẫn `TransactionStatus` bằng `00`. Chữ ký phản hồi query của VNPay phải được kiểm tra trước khi dùng.
 
 **Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
 
 | Nội dung | Nguồn |
 |---|---|
-| Chữ ký payOS, các trạng thái link | SDK Go chính thức `payos-lib-golang/v2` v2.0.2 |
+| Chữ ký payOS, các trạng thái link, URL API | SDK Go chính thức `payos-lib-golang/v2` v2.0.2, gồm 26 mẫu webhook |
+| Ý nghĩa từng trạng thái payOS, giới hạn nội dung chuyển khoản, payOS có gửi lại webhook khi lỗi hay không | **Chưa kiểm chứng** với tài liệu chính thức |
 | Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
 | Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
 | Chữ ký VNPay | `vnpay` 2.5.2 (npm, bên thứ ba) |

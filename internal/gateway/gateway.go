@@ -18,6 +18,14 @@ var (
 	ErrIgnored = errors.New("sự kiện không cần xử lý")
 )
 
+// Rejection là lỗi do chính cổng trả về. Nội dung được hiện cho người quản trị
+// nên không được chứa bí mật.
+type Rejection struct{ Code, Message string }
+
+func (r *Rejection) Error() string {
+	return fmt.Sprintf("cổng từ chối, mã %s: %s", r.Code, r.Message)
+}
+
 type Provider interface {
 	Info() Info
 	CreatePayment(ctx context.Context, cfg Config, req PaymentRequest) (Payment, error)
@@ -90,6 +98,9 @@ type Result struct {
 	Amount             int64 // đơn vị nhỏ nhất
 	Currency           string
 	RawCode            string
+	// SingleTransfer: Amount chỉ là một lần chuyển khoản, chưa chắc là tổng đã
+	// nhận. Khi khác số tiền yêu cầu, tổng được hỏi lại bằng Query.
+	SingleTransfer bool
 }
 
 // Outcome là kết quả xử lý, để mỗi cổng trả lời webhook theo chuẩn riêng.
