@@ -38,6 +38,7 @@ func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler
 	mux.HandleFunc("GET /api/v1/channels", s.auth(s.listChannels))
 	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(s.getWallet))
 	mux.HandleFunc("POST /api/v1/wallets/{account}/debits", s.auth(s.debitWallet))
+	mux.HandleFunc("POST /api/v1/wallets/{account}/refunds", s.auth(s.refundDebit))
 	mux.HandleFunc("POST /api/v1/cards", s.auth(s.setupCard))
 	mux.HandleFunc("GET /api/v1/cards", s.auth(s.listCards))
 	mux.HandleFunc("GET /api/v1/cards/{id}", s.auth(s.getCard))
@@ -91,7 +92,7 @@ func (s *server) auth(next apiFunc) http.HandlerFunc {
 		switch pe.Code {
 		case payment.CodeNotFound:
 			status = http.StatusNotFound
-		case payment.CodeConflict, payment.CodeBalance:
+		case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds:
 			status = http.StatusConflict
 		case payment.CodeProvider:
 			status = http.StatusBadGateway

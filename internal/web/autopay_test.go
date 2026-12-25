@@ -131,6 +131,66 @@ func TestDebit(t *testing.T) {
 	}
 }
 
+func TestRefundDebit(t *testing.T) {
+	e := setup(t)
+	m, other := e.merchant("a"), e.merchant("b")
+	for _, c := range []*merchant{m, other} {
+		if code, out := c.call("POST", "/api/v1/topups", fmt.Sprintf(`{"request_id":"t1","account_ref":"u1","card_id":%q,"amount":100000}`, c.saveCard("u1", mock.CardOK))); code != 201 || out["status"] != "paid" {
+			t.Fatal(code, out)
+		}
+	}
+	refund := func(c *merchant, account, req, debit string, amount int64) (int, string) {
+		code, out := c.call("POST", "/api/v1/wallets/"+account+"/refunds", fmt.Sprintf(`{"request_id":%q,"debit_request_id":%q,"amount":%d}`, req, debit, amount))
+		return code, fmt.Sprint(out)
+	}
+	m.debit("d1", "u1", 60_000)
+	m.debit("d2", "u1", 10_000)
+	if code, out := refund(m, "u1", "r1", "d1", 20_000); code != 201 || !strings.Contains(out, "balance_after:50000") || !strings.Contains(out, "refunded_amount:20000") {
+		t.Error("hoàn một phần", code, out)
+	}
+	if code, out := refund(m, "u1", "r1", "d1", 20_000); code != 200 || !strings.Contains(out, "balance_after:50000") {
+		t.Error("gửi lại", code, out)
+	}
+	for _, c := range []struct {
+		name                string
+		m                   *merchant
+		account, req, debit string
+		amount              int64
+		code                int
+		want                string
+	}{
+		{"cùng mã khác số tiền", m, "u1", "r1", "d1", 1, 409, "conflict"},
+		{"cùng mã khác lần trừ", m, "u1", "r1", "d2", 10_000, 409, "conflict"},
+		{"quá số còn lại", m, "u1", "r2", "d1", 40_001, 409, "refund_exceeds_debit"},
+		{"lần trừ không có", m, "u1", "r2", "xx", 1, 404, "not_found"},
+		{"tài khoản khác", m, "u2", "r2", "d1", 1, 404, "not_found"},
+		{"merchant khác", other, "u1", "r2", "d1", 1, 404, "not_found"},
+		{"số âm", m, "u1", "r2", "d1", -1, 400, ""},
+		{"thiếu số tiền", m, "u1", "r2", "d1", 0, 400, ""},
+	} {
+		if code, out := refund(c.m, c.account, c.req, c.debit, c.amount); code != c.code || !strings.Contains(out, c.want) {
+			t.Error(c.name, code, out)
+		}
+	}
+	// 20 yêu cầu đồng thời, mỗi yêu cầu hai lần, chỉ còn hoàn được 4 lần 10.000.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		for range 2 {
+			wg.Go(func() { refund(m, "u1", fmt.Sprint("c", i), "d1", 10_000) })
+		}
+	}
+	wg.Wait()
+	if b := m.balance("u1"); b != 90_000 {
+		t.Error("số dư", b)
+	}
+	if code, out := m.debit("d1", "u1", 60_000); code != 200 || out["refunded_amount"] != 60000.0 {
+		t.Error("lần trừ phải cho biết đã hoàn hết", code, out)
+	}
+	if b := other.balance("u1"); b != 100_000 {
+		t.Error("đụng ví merchant khác", b)
+	}
+}
+
 func TestSavedCard(t *testing.T) {
 	e := setup(t)
 	m, other := e.merchant("a"), e.merchant("b")

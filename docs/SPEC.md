@@ -19,7 +19,7 @@ Nguyên tắc xuyên suốt:
 | Trong phạm vi | Ngoài phạm vi (giai đoạn này) |
 |---|---|
 | Nạp tiền qua nhiều cổng | Hoàn tiền (refund), chi hộ / rút tiền |
-| Số dư và sổ cái theo tài khoản | Hoàn lại một lần trừ số dư |
+| Số dư và sổ cái theo tài khoản, trừ và hoàn lại số dư | Rút tiền, chuyển số dư giữa tài khoản |
 | Quản lý cấu hình cổng, key mã hoá | Tự nạp qua VNPay, MoMo, ZaloPay |
 | Lưu thẻ ở phía cổng, nạp định kỳ, nạp theo ngưỡng, trừ số dư | |
 | Lịch sử giao dịch, đối soát | Hạch toán phí cổng, xuất hoá đơn |
@@ -122,6 +122,7 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 - **AUTO-6** Trừ thẻ lỗi thì thử lại sau 24 giờ; lỗi 3 lần liên tiếp hoặc lỗi không thể tự khỏi thì tạm dừng và báo merchant.
 - **AUTO-7** Gỡ thẻ có hiệu lực ngay, huỷ mọi lịch dùng thẻ và gỡ cả ở phía cổng.
 - **AUTO-8** Hệ thống tích hợp trừ số dư qua API; không bao giờ trừ quá số dư, cùng mã yêu cầu chỉ trừ một lần.
+- **AUTO-9** Hoàn lại được một phần hoặc toàn bộ một lần trừ. Tổng đã hoàn không vượt số đã trừ, cùng mã yêu cầu chỉ hoàn một lần. Tiền chỉ về số dư, không về thẻ.
 
 ## 5. Yêu cầu phi chức năng
 

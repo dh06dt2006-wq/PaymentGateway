@@ -164,8 +164,9 @@ erDiagram
 | `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(merchant_id, request_id)`; `amount > 0` |
 | `transaction_events` | transaction_id, từ/đến trạng thái, nguồn, người thực hiện, ghi chú | chỉ thêm |
 | `wallets` | account_ref, currency, balance | unique `(merchant_id, account_ref, currency)` |
-| `ledger_entries` | wallet_id, transaction_id hoặc debit_id, amount (âm khi trừ), balance_after | **unique `transaction_id`**, unique `debit_id`; chỉ thêm |
-| `wallet_debits` | account_ref, currency, amount, request_id | unique `(merchant_id, request_id)` |
+| `ledger_entries` | wallet_id, đúng một trong transaction_id, debit_id, refund_id, amount (âm khi trừ), balance_after | **unique `transaction_id`**, unique `debit_id`, unique `refund_id`; chỉ thêm |
+| `wallet_debits` | account_ref, currency, amount, refunded_amount, request_id | unique `(merchant_id, request_id)`; `refunded_amount <= amount` |
+| `debit_refunds` | debit_id, amount, request_id | unique `(merchant_id, request_id)` |
 | `cards` | account_ref, customer_id, method_id, brand, last4, hạn thẻ, trạng thái | không có số thẻ |
 | `autopays` | card_id, type, amount, threshold, every, next_run_at, seq, running, failures | unique `(merchant_id, request_id)`; mỗi ví một quy tắc ngưỡng |
 | `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
@@ -271,6 +272,7 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 | GET | `/api/v1/channels` | Các kênh đang bật (không có cấu hình) |
 | GET | `/api/v1/wallets/{account_ref}` | Số dư |
 | POST | `/api/v1/wallets/{account_ref}/debits` | Trừ số dư; `409 insufficient_balance` khi không đủ |
+| POST | `/api/v1/wallets/{account_ref}/refunds` | Hoàn lại một lần trừ; `409 refund_exceeds_debit` khi quá số còn hoàn được |
 | POST, GET | `/api/v1/cards` | Tạo trang lưu thẻ; danh sách thẻ của một tài khoản |
 | GET, DELETE | `/api/v1/cards/{id}` | Xem, gỡ thẻ |
 | POST, GET | `/api/v1/autopays` | Tạo, liệt kê lịch tự nạp |

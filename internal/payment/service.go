@@ -22,13 +22,14 @@ func errf(code, format string, a ...any) error {
 }
 
 const (
-	CodeInvalid    = "invalid_request"
-	CodeNotFound   = "not_found"
-	CodeConflict   = "request_id_conflict"
-	CodeOutOfRange = "amount_out_of_range"
-	CodeDisabled   = "channel_disabled"
-	CodeProvider   = "provider_error"
-	CodeBalance    = "insufficient_balance"
+	CodeInvalid       = "invalid_request"
+	CodeNotFound      = "not_found"
+	CodeConflict      = "request_id_conflict"
+	CodeOutOfRange    = "amount_out_of_range"
+	CodeDisabled      = "channel_disabled"
+	CodeProvider      = "provider_error"
+	CodeBalance       = "insufficient_balance"
+	CodeRefundExceeds = "refund_exceeds_debit"
 )
 
 const (

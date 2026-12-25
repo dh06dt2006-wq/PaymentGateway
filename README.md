@@ -159,8 +159,11 @@ curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","car
 curl $A/autopays -H "$H" -d '{"request_id":"auto-2","account_ref":"user-42","card_id":"card_…","type":"schedule","every":"month","amount":100000,"start_at":"2027-01-01T09:00:00+07:00"}'
 # 3. Trừ số dư khi khách tiêu tiền
 curl $A/wallets/user-42/debits -H "$H" -d '{"request_id":"mua-1","amount":30000,"currency":"VND"}'
+# 4. Hoàn lại một phần hoặc toàn bộ lần trừ đó
+curl $A/wallets/user-42/refunds -H "$H" -d '{"request_id":"hoan-1","debit_request_id":"mua-1","amount":10000}'
 ```
 
+- Hoàn lại được nhiều lần cho tới hết số đã trừ; `refunded_amount` trong phản hồi là tổng đã hoàn. Tiền chỉ cộng lại vào số dư, không trả về thẻ của khách.
 - Có thể trừ thẻ đã lưu ngay lập tức bằng cách thêm `card_id` vào `POST /topups`; kết quả nằm ở `status` của phản hồi.
 - `GET /cards?account_ref=`, `DELETE /cards/{id}` (huỷ luôn các lịch dùng thẻ đó), `GET /autopays?account_ref=`, `POST /autopays/{id}/pause`, `/resume`, `/cancel`. Muốn đổi số tiền hay ngưỡng thì huỷ rồi tạo lại.
 - Mọi thao tác trên lịch cũng làm được ở trang **Tự động nạp**; tạo, dừng, huỷ và gỡ thẻ cần quyền Quản trị.

@@ -35,7 +35,7 @@ func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note s
 
 const reasonRejected = "rejected"
 
-// credit là nơi DUY NHẤT tăng số dư, debit là nơi duy nhất giảm. Người gọi phải đang giữ khoá dòng giao dịch;
+// credit là nơi DUY NHẤT cộng tiền nạp. Trừ và hoàn lần trừ nằm ở debit.go. Người gọi phải đang giữ khoá dòng giao dịch;
 // unique ledger_entries.transaction_id chặn cộng lần hai.
 func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, currency string, amount int64) error {
 	var walletID, balance int64
