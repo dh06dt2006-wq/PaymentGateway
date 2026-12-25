@@ -1,0 +1,42 @@
+# Môi trường dev/thử nghiệm. Production: dùng PostgreSQL có sao lưu và đặt sau reverse proxy HTTPS.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: paymentgateway
+      POSTGRES_USER: paymentgateway
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?hãy tạo file .env từ .env.example}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paymentgateway"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://paymentgateway:${POSTGRES_PASSWORD:?}@db:5432/paymentgateway?sslmode=disable
+      MASTER_KEYS: ${MASTER_KEYS:?hãy tạo file .env từ .env.example}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      APP_ENV: ${APP_ENV:-}
+      ENABLE_MOCK: ${ENABLE_MOCK:-}
+      RECON_DAILY_AT: ${RECON_DAILY_AT:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+    ports:
+      - "127.0.0.1:8080:8080" # chỉ mở trên máy này; reverse proxy trỏ vào đây
+    read_only: true
+    tmpfs:
+      - /tmp # file đối soát lớn được ghi tạm ở đây khi tải lên
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+volumes:
+  db:

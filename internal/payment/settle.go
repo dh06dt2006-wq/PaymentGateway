@@ -11,12 +11,26 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 )
 
+// addEvent ghi diễn biến và, khi giao dịch có kết quả, xếp webhook gửi về merchant.
+// Gọi sau khi đã cập nhật dòng giao dịch, trong cùng transaction.
 func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO transaction_events (transaction_id, from_status, to_status, source, note)
-		VALUES ($1,$2,$3,$4,$5)`, id, from, to, source, note)
-	return err
+	if _, err := tx.Exec(ctx, `INSERT INTO transaction_events (transaction_id, from_status, to_status, source, note)
+		VALUES ($1,$2,$3,$4,$5)`, id, from, to, source, note); err != nil {
+		return err
+	}
+	if to == "review" { // chưa có kết quả, chờ người duyệt
+		return nil
+	}
+	t, err := scanTx(tx.QueryRow(ctx, txSelect+`WHERE t.id=$1`, id))
+	if err != nil {
+		return err
+	}
+	v := t.View()
+	v.PayURL, v.QRData = "", ""
+	return notify.Enqueue(ctx, tx, t.MerchantID, id, "topup."+to, v)
 }
 
 const reasonRejected = "rejected"

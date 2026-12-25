@@ -3,6 +3,7 @@
 {{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
 <h1>Giao dịch</h1>
 {{if $d.Summary.Review}}<p class="note warn"><a href="{{$b}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
+{{if $d.DeadHooks}}<p class="note bad"><a href="{{$b}}/webhook?dead=1">{{$d.DeadHooks}} webhook không gửi được</a> về hệ thống của bạn sau nhiều lần thử.</p>{{end}}
 <p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Balance .Currency}}</strong>{{end}}. Đang chờ: {{$d.Summary.Pending}}.</p>
 <form method="get" action="{{$b}}" class="row filter">
   <label>Tìm mã hoặc tài khoản <input name="q" value="{{$d.Q}}"></label>

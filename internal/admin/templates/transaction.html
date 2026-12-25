@@ -45,6 +45,11 @@
 {{range .Data.Ledger}}<tr><td class="nowrap">{{time .At}}</td><td class="right">{{money .Amount $t.Currency}}</td><td class="right">{{money .BalanceAfter $t.Currency}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}
 
-<h2>Webhook đã nhận</h2>
+<h2>Báo về hệ thống của bạn</h2>
+{{if .Data.Hooks}}<div class="scroll"><table><thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Kết quả</th><th class="right">Số lần gửi</th></tr></thead><tbody>
+{{range .Data.Hooks}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.Type}}</code></td><td><span class="badge {{.State}}">{{delivery .State}}</span>{{if and .LastError (not .DeliveredAt)}}<br><small>{{.LastError}}</small>{{end}}</td><td class="right">{{.Attempts}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">Chưa có tin nào.</p>{{end}}
+
+<h2>Webhook nhận từ cổng</h2>
 {{range .Data.Webhooks}}<details><summary>{{time .At}}, kết quả <code>{{.Outcome}}</code></summary><pre>{{.Payload}}</pre></details>{{else}}<p class="empty">Chưa nhận webhook nào.</p>{{end}}
 {{end}}

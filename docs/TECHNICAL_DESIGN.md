@@ -145,7 +145,7 @@ erDiagram
 | `wallets` | account_ref, currency, balance | unique `(merchant_id, account_ref, currency)` |
 | `ledger_entries` | wallet_id, transaction_id, amount, balance_after | **unique `transaction_id`**; chỉ thêm |
 | `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
-| `outbox` | transaction_id, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
+| `outbox` | merchant_id, transaction_id, event_id, type, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
 | `recon_runs` | channel_id, nguồn, từ/đến, trạng thái, số khớp/lệch, tổng tiền | unique `(channel_id, từ, đến)` cho lần chạy tự động |
 | `recon_items` | run_id, transaction_id, loại, giá trị hai phía, đã xử lý, ghi chú | chỉ lưu dòng chênh lệch |
 | `api_keys` | name, key_hash (SHA-256), revoked_at | key chỉ hiện một lần lúc tạo |
@@ -248,7 +248,7 @@ POST /api/v1/topups
 
 Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400 sai dữ liệu, 401 sai key, 404 không có, 409 trùng `request_id` khác nội dung, 502 cổng lỗi.
 
-**Webhook gửi đi** mang header `X-Signature: t=<unix>,v1=<HMAC-SHA256(t + "." + body)>` và `X-Event-Id`. Có thể gửi lặp, nên phía nhận cần bỏ qua `X-Event-Id` đã xử lý.
+**Webhook gửi đi** mang header `X-Signature: t=<unix>,v1=<HMAC-SHA256(t + "." + body)>` và `X-Event-Id`. Có thể gửi lặp, nên phía nhận cần bỏ qua `X-Event-Id` đã xử lý. Mỗi tin được gửi tối đa 10 lần với khoảng chờ tăng dần từ 30 giây đến 6 giờ (tổng khoảng 11 giờ), rồi chờ người bấm gửi lại. Giao dịch vào `review` chưa được báo cho tới khi duyệt xong.
 
 ## 6. Bảo mật
 
@@ -290,7 +290,7 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 | `LISTEN_ADDR`, `APP_ENV`, `ENABLE_MOCK` | Vận hành |
 | `RECON_DAILY_AT` | Giờ đối soát tự động, mặc định `01:00`; `off` là tắt |
 
-Đi kèm Dockerfile, `docker-compose.yml` cho dev và log JSON.
+Đi kèm Dockerfile, `compose.yaml` cho dev và log JSON.
 
 ## 9. Kiểm thử
 

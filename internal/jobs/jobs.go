@@ -6,11 +6,37 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 )
 
-const pollEvery = 30 * time.Second
+const (
+	pollEvery    = 30 * time.Second
+	deliverEvery = 5 * time.Second
+)
+
+// Deliver gửi webhook về merchant cho tới khi ctx bị huỷ.
+func Deliver(ctx context.Context, n *notify.Service, log *slog.Logger) {
+	t := time.NewTicker(deliverEvery)
+	defer t.Stop()
+	for {
+		for ctx.Err() == nil { // gửi hết tin tới hạn trước khi ngủ
+			c, err := n.Deliver(ctx)
+			if err != nil && ctx.Err() == nil {
+				log.Error("gửi webhook lỗi", "err", err)
+			}
+			if err != nil || c == 0 {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
 
 // Run chặn cho tới khi ctx bị huỷ.
 func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt time.Duration, log *slog.Logger) {

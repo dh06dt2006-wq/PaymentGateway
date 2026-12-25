@@ -18,6 +18,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
@@ -33,6 +34,8 @@ type env struct {
 	svc  *payment.Service
 	acc  *account.Service
 	rec  *recon.Service
+	hook *notify.Service
+	kr   *secret.Keyring
 	mock *mock.Provider
 	url  string
 	ids  map[string]int64
@@ -55,10 +58,12 @@ func setup(t *testing.T) *env {
 	e.mock = mock.New("http://x")
 	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), k, "http://x", log)
 	e.acc = account.New(e.db)
+	e.kr = k
+	e.hook = notify.New(e.db, k, true, log)
 	ctx, cancel := context.WithCancel(e.ctx)
 	e.rec = recon.New(ctx, e.db, e.svc, log)
 	t.Cleanup(func() { cancel(); e.rec.Wait() })
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, false, log))
+	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, false, log))
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
 	for _, code := range []string{"a", "b"} {
@@ -166,6 +171,11 @@ func TestRolesAndIsolation(t *testing.T) {
 		{"GET", "/admin/m/a/channels", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/channels/main/edit", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/keys", [3]int{403, 403, 200}},
+		{"GET", "/admin/m/a/webhook", [3]int{403, 200, 200}},
+		{"POST", "/admin/m/a/webhook/url", [3]int{403, 403, 200}},
+		{"POST", "/admin/m/a/webhook/ping", [3]int{403, 400, 400}}, // chưa đặt URL
+		{"POST", "/admin/m/a/webhook/secret", [3]int{403, 403, 200}},
+		{"POST", "/admin/m/b/webhook/url", [3]int{404, 404, 404}},
 		{"GET", "/admin/m/a/members", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/audit", [3]int{403, 403, 200}},
 		// Merchant khác, và trang nền tảng: coi như không tồn tại.

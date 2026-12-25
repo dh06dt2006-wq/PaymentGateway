@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
@@ -35,6 +37,7 @@ const usage = `Cách dùng: server [lệnh]
   create-merchant  -code -name
   create-api-key   -merchant -name
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
+  healthcheck      kiểm tra dịch vụ đang chạy trên máy này
   rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS`
 
 func main() {
@@ -48,6 +51,9 @@ func run() error {
 	cmd, args := "serve", os.Args[1:]
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
+	}
+	if cmd == "healthcheck" { // cho Docker: image không có shell hay curl
+		return healthcheck()
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	merchant := fs.String("merchant", "", "mã merchant")
@@ -122,7 +128,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("đã mã hoá lại %d kênh\n", n)
+		fmt.Printf("đã mã hoá lại %d kênh và khoá webhook\n", n)
 	case "create-admin":
 		pw, err := account.New(db).CreateUser(ctx, audit.CLI, *email, true)
 		if err != nil {
@@ -135,20 +141,26 @@ func run() error {
 		rec := recon.New(ctx, db, svc, log)
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()
-		ui := admin.Handler(db, svc, account.New(db), rec, strings.HasPrefix(cfg.PublicURL, "https://"), log)
+		hooks := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log)
+		ui := admin.Handler(db, svc, account.New(db), rec, hooks, strings.HasPrefix(cfg.PublicURL, "https://"), log)
 		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay),
-			func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) }, log)
+			[]func(context.Context){
+				func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) },
+				func(ctx context.Context) { jobs.Deliver(ctx, hooks, log) },
+			}, log)
 	}
 	return nil
 }
 
-func serve(ctx context.Context, addr string, h http.Handler, background func(context.Context), log *slog.Logger) error {
+func serve(ctx context.Context, addr string, h http.Handler, background []func(context.Context), log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
 	var wg sync.WaitGroup
-	wg.Go(func() { background(ctx) })
+	for _, f := range background {
+		wg.Go(func() { f(ctx) })
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("đang chạy", "addr", addr)
@@ -164,4 +176,21 @@ func serve(ctx context.Context, addr string, h http.Handler, background func(con
 	cancel()
 	wg.Wait()
 	return err
+}
+
+func healthcheck() error {
+	_, port, err := net.SplitHostPort(config.ListenAddr())
+	if err != nil {
+		return err
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	res, err := c.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New(res.Status)
+	}
+	return nil
 }

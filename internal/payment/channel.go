@@ -16,6 +16,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 )
 
 var codePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
@@ -263,7 +264,12 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 			}
 			changed++
 		}
-		return audit.Write(ctx, tx, by, 0, "keys.rotate", "channels", fmt.Sprintf("%d kênh", changed))
+		n, err := notify.RotateKeys(ctx, tx, s.keys)
+		if err != nil {
+			return err
+		}
+		changed += n
+		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d kênh và khoá webhook", changed))
 	})
 	return changed, err
 }

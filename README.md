@@ -10,13 +10,29 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 - [ ] **M2 Cổng**: VNPay, MoMo, ZaloPay, payOS, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
-- [ ] **M5 Sẵn sàng chạy**: webhook gửi đi, Docker, sandbox thật
+- [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, sandbox thật (chờ M2)
 
 Hiện chỉ có cổng giả lập, **chưa nhận được tiền thật**.
 
 ## Chạy thử
 
-Cần Go 1.27 và PostgreSQL 16. Schema tự tạo khi khởi động.
+Schema tự tạo khi khởi động.
+
+### Bằng Docker
+
+```sh
+cp .env.example .env          # rồi điền POSTGRES_PASSWORD và MASTER_KEYS theo hướng dẫn trong file
+docker compose up -d --build --wait
+docker compose exec app /server create-admin -email ban@example.com   # in mật khẩu một lần
+```
+
+Mở http://localhost:8080/admin/. Cổng 8080 chỉ mở trên máy chạy Docker. Khi đưa ra ngoài, đặt sau reverse proxy HTTPS, đặt `PUBLIC_URL=https://…`, `APP_ENV=production` và bỏ `ENABLE_MOCK`.
+
+`docker compose down` giữ dữ liệu; thêm `-v` là **xoá luôn database**.
+
+### Bằng Go
+
+Cần Go 1.27 và PostgreSQL 16.
 
 ```sh
 export DATABASE_URL='postgres://user:pass@localhost:5432/paymentgateway'
@@ -55,6 +71,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | `LISTEN_ADDR` | | Mặc định `:8080` |
 | `APP_ENV` | | `production` bắt buộc HTTPS và cấm cổng giả lập |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
+| `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập |
 
 **Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
@@ -64,11 +81,37 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | Vai trò | Được làm |
 |---|---|
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản; toàn quyền mọi merchant |
-| Quản trị | Cấu hình kênh, API key, thành viên, duyệt lệch tiền, xem nhật ký |
-| Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát |
+| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, xem nhật ký |
+| Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
 | Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
 
 Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP kết nối, trong bộ nhớ của từng tiến trình. Sau reverse proxy, mọi người dùng chung IP của proxy nên giới hạn thực tế chỉ theo email.
+
+## Webhook về hệ thống của merchant
+
+Đặt URL ở tab **Webhook**. Khoá ký hiện ra một lần. Dịch vụ gửi `POST` JSON khi giao dịch có kết quả:
+
+```json
+{"event_id":"evt_…","type":"topup.paid","created_at":"…","data":{"ref":"…","request_id":"order-1","account_ref":"user-42","status":"paid","amount":100000,"paid_amount":100000,"currency":"VND"}}
+```
+
+`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, và `ping` khi gửi thử. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
+
+Phía nhận cần:
+
+1. Kiểm tra `X-Signature` trên **nguyên văn** nội dung nhận được, trước khi đọc JSON.
+2. Bỏ qua `event_id` đã xử lý, vì một tin có thể tới nhiều lần.
+3. Không dựa vào thứ tự tin. `topup.paid` có thể tới sau `topup.expired` hoặc `topup.failed` nếu tiền về muộn; khi đó `paid` là kết quả đúng.
+4. Trả HTTP 2xx trong 10 giây. Trường hợp khác (kể cả redirect) tính là lỗi và được gửi lại, tối đa 10 lần trong khoảng 11 giờ. Sau đó tin nằm ở mục "không gửi được" để gửi lại bằng tay.
+
+```python
+import hashlib, hmac, time
+
+def verify(key: str, header: str, body: bytes) -> bool:
+    t, v1 = (p.split("=", 1)[1] for p in header.split(","))
+    want = hmac.new(key.encode(), t.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, v1) and abs(time.time() - int(t)) < 300
+```
 
 ## Đối soát
 

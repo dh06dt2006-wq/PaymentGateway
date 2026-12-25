@@ -1,0 +1,334 @@
+// Package notify gửi webhook có chữ ký về hệ thống của merchant.
+//
+// Sự kiện được ghi vào bảng outbox trong cùng transaction với thay đổi trạng
+// thái, nên không mất và không gửi khống. Mỗi sự kiện có thể tới nhiều lần.
+package notify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/safehttp"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+)
+
+const (
+	timeout     = 10 * time.Second
+	batch       = 50
+	perMerchant = 10 // một merchant chậm không chiếm hết lượt gửi
+	concurrency = 10
+	MaxAttempts = 10
+)
+
+// Khoảng chờ sau lần gửi thứ 1, 2, … tổng cộng khoảng 11 giờ. Mỗi khoảng phải
+// dài hơn timeout vì nó cũng là thời gian giữ chỗ khi đang gửi.
+var backoff = []float64{30, 60, 120, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 6 * 3600}
+
+type Error string
+
+func (e Error) Error() string { return string(e) }
+
+func aad(merchantID int64) string { return fmt.Sprintf("merchant:%d:webhook_secret", merchantID) }
+
+type Service struct {
+	db           *pgxpool.Pool
+	keys         *secret.Keyring
+	client       *http.Client
+	allowPrivate bool
+	log          *slog.Logger
+}
+
+// New: allowPrivate cho phép http và địa chỉ nội bộ, chỉ dùng khi mọi merchant đều tin cậy.
+func New(db *pgxpool.Pool, keys *secret.Keyring, allowPrivate bool, log *slog.Logger) *Service {
+	return &Service{db: db, keys: keys, client: safehttp.Client(timeout, allowPrivate), allowPrivate: allowPrivate, log: log}
+}
+
+type envelope struct {
+	EventID   string    `json:"event_id"`
+	Type      string    `json:"type"`
+	CreatedAt time.Time `json:"created_at"`
+	Data      any       `json:"data"`
+}
+
+// Enqueue ghi một sự kiện nếu merchant đã đặt URL. Phải gọi trong transaction của thay đổi.
+func Enqueue(ctx context.Context, tx pgx.Tx, merchantID, transactionID int64, typ string, data any) error {
+	id := "evt_" + rand.Text()
+	body, err := json.Marshal(envelope{id, typ, time.Now().UTC(), data})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO outbox (merchant_id, transaction_id, event_id, type, payload)
+		SELECT id, nullif($2::bigint,0), $3, $4, $5 FROM merchants WHERE id=$1 AND webhook_url <> ''`, merchantID, transactionID, id, typ, string(body))
+	return err
+}
+
+type Endpoint struct {
+	URL       string
+	HasSecret bool
+}
+
+func (s *Service) Endpoint(ctx context.Context, merchantID int64) (e Endpoint, err error) {
+	err = s.db.QueryRow(ctx, `SELECT webhook_url, webhook_secret <> '' FROM merchants WHERE id=$1`, merchantID).Scan(&e.URL, &e.HasSecret)
+	return e, err
+}
+
+func (s *Service) checkURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || len(raw) > 1000 || (u.Scheme != "https" && !(s.allowPrivate && u.Scheme == "http")) {
+		if s.allowPrivate {
+			return Error("URL phải là http(s) đầy đủ, không kèm tài khoản.")
+		}
+		return Error("URL phải là https đầy đủ, không kèm tài khoản.")
+	}
+	return nil
+}
+
+// SetURL đặt URL nhận webhook; rỗng là ngừng tạo sự kiện mới. Lần đầu sẽ sinh
+// khoá ký và trả về đúng một lần.
+func (s *Service) SetURL(ctx context.Context, by audit.Actor, merchantID int64, raw string) (newSecret string, err error) {
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if err := s.checkURL(raw); err != nil {
+			return "", err
+		}
+	}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var old, sec string
+		if err := tx.QueryRow(ctx, `SELECT webhook_url, webhook_secret FROM merchants WHERE id=$1 FOR UPDATE`, merchantID).Scan(&old, &sec); err != nil {
+			return err
+		}
+		if raw != "" && sec == "" {
+			newSecret = "whsec_" + rand.Text() + rand.Text()
+			sec = s.keys.Encrypt(newSecret, aad(merchantID))
+		}
+		if old == raw && newSecret == "" {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_url=$2, webhook_secret=$3 WHERE id=$1`, merchantID, raw, sec); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "webhook.update", "webhook", old+" → "+raw)
+	})
+	if err != nil {
+		return "", err
+	}
+	return newSecret, nil
+}
+
+// ReplaceSecret sinh khoá ký mới, có hiệu lực ngay cho cả tin đang chờ gửi lại.
+func (s *Service) ReplaceSecret(ctx context.Context, by audit.Actor, merchantID int64) (string, error) {
+	sec := "whsec_" + rand.Text() + rand.Text()
+	return sec, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2 WHERE id=$1`, merchantID, s.keys.Encrypt(sec, aad(merchantID))); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "webhook.replace_secret", "webhook", "")
+	})
+}
+
+// RotateKeys mã hoá lại khoá ký của mọi merchant bằng khoá chính đang hoạt động.
+func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, error) {
+	type row struct {
+		ID     int64
+		Secret string
+	}
+	rows, _ := tx.Query(ctx, `SELECT id, webhook_secret FROM merchants WHERE webhook_secret <> '' ORDER BY id FOR UPDATE`)
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range all {
+		if keys.IsCurrent(r.Secret) {
+			continue
+		}
+		plain, err := keys.Decrypt(r.Secret, aad(r.ID))
+		if err != nil {
+			return 0, fmt.Errorf("khoá webhook của merchant %d: %w", r.ID, err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2 WHERE id=$1`, r.ID, keys.Encrypt(plain, aad(r.ID))); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// Ping xếp một tin gửi thử.
+func (s *Service) Ping(ctx context.Context, by audit.Actor, merchantID int64) error {
+	e, err := s.Endpoint(ctx, merchantID)
+	if err != nil {
+		return err
+	}
+	if e.URL == "" {
+		return Error("Cần đặt URL trước khi gửi thử.")
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := Enqueue(ctx, tx, merchantID, 0, "ping", map[string]string{"message": "Tin gửi thử từ PaymentGateway"}); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "webhook.ping", "webhook", "")
+	})
+}
+
+// Retry đưa một tin chưa gửi được về đầu hàng đợi với đủ số lần thử.
+func (s *Service) Retry(ctx context.Context, by audit.Actor, merchantID, id int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var event string
+		err := tx.QueryRow(ctx, `UPDATE outbox SET attempts=0, next_attempt_at=now() WHERE merchant_id=$1 AND id=$2 AND delivered_at IS NULL
+			RETURNING event_id`, merchantID, id).Scan(&event)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Error("Tin này không còn hoặc đã gửi thành công.")
+		}
+		if err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "webhook.retry", event, "")
+	})
+}
+
+type Delivery struct {
+	ID            int64
+	EventID, Type string
+	Ref           *string
+	Attempts      int
+	NextAttemptAt time.Time
+	LastError     string
+	DeliveredAt   *time.Time
+	CreatedAt     time.Time
+}
+
+// State: delivered, dead (hết lượt thử) hoặc waiting.
+func (d Delivery) State() string {
+	switch {
+	case d.DeliveredAt != nil:
+		return "delivered"
+	case d.Attempts >= MaxAttempts:
+		return "dead"
+	}
+	return "waiting"
+}
+
+// List trả tin mới nhất trước; transactionID khác 0 thì chỉ của giao dịch đó.
+func (s *Service) List(ctx context.Context, merchantID, transactionID int64, onlyDead bool, before int64, limit int) ([]Delivery, error) {
+	rows, err := s.db.Query(ctx, `SELECT o.id, o.event_id, o.type, t.ref, o.attempts, o.next_attempt_at, o.last_error, o.delivered_at, o.created_at
+		FROM outbox o LEFT JOIN transactions t ON t.id = o.transaction_id
+		WHERE o.merchant_id=$1 AND ($2::bigint = 0 OR o.transaction_id = $2) AND (NOT $3 OR (o.delivered_at IS NULL AND o.attempts >= $4))
+		AND ($5::bigint = 0 OR o.id < $5) ORDER BY o.id DESC LIMIT $6`, merchantID, transactionID, onlyDead, MaxAttempts, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Delivery])
+}
+
+// DeadCount đếm tin đã hết lượt thử mà chưa gửi được.
+func (s *Service) DeadCount(ctx context.Context, merchantID int64) (n int, err error) {
+	err = s.db.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE merchant_id=$1 AND delivered_at IS NULL AND attempts >= $2`, merchantID, MaxAttempts).Scan(&n)
+	return n, err
+}
+
+type job struct {
+	ID, MerchantID  int64
+	EventID, Body   string
+	URL, SecretText string
+}
+
+// Deliver gửi một lô tin tới hạn, trả số tin đã nhận xử lý. Nhiều bản gọi song song được.
+func (s *Service) Deliver(ctx context.Context) (int, error) {
+	// Tăng attempts và dời next_attempt_at ngay lúc nhận: tiến trình chết giữa chừng thì tin tự quay lại.
+	rows, err := s.db.Query(ctx, `WITH ranked AS (
+			SELECT o.id, o.next_attempt_at, row_number() OVER (PARTITION BY o.merchant_id ORDER BY o.next_attempt_at, o.id) AS rn
+			FROM outbox o JOIN merchants m ON m.id = o.merchant_id AND m.webhook_url <> ''
+			WHERE o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at <= now()
+		), picked AS (
+			SELECT o.id FROM outbox o WHERE o.id IN (SELECT id FROM ranked WHERE rn <= $2 ORDER BY next_attempt_at, id LIMIT $3)
+			AND o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at <= now() FOR UPDATE SKIP LOCKED
+		)
+		UPDATE outbox o SET attempts = o.attempts + 1, next_attempt_at = now() + make_interval(secs => ($4::float8[])[o.attempts + 1])
+		FROM picked p, merchants m WHERE o.id = p.id AND m.id = o.merchant_id
+		RETURNING o.id, o.merchant_id, o.event_id, o.payload, m.webhook_url, m.webhook_secret`, MaxAttempts, perMerchant, batch, backoff)
+	if err != nil {
+		return 0, err
+	}
+	jobs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
+	if err != nil {
+		return 0, err
+	}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			msg := s.send(ctx, j)
+			// Ghi kết quả kể cả khi máy chủ đang dừng, để không gửi lặp thừa.
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := s.db.Exec(wctx, `UPDATE outbox SET last_error=$2, delivered_at = CASE WHEN $2 = '' THEN now() ELSE delivered_at END WHERE id=$1`, j.ID, msg); err != nil {
+				s.log.Error("không ghi được kết quả gửi webhook", "event", j.EventID, "err", err)
+			}
+		})
+	}
+	wg.Wait()
+	return len(jobs), nil
+}
+
+// Sign trả giá trị header X-Signature.
+func Sign(key string, t time.Time, body string) string {
+	ts := strconv.FormatInt(t.Unix(), 10)
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(ts + "." + body))
+	return "t=" + ts + ",v1=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// send trả chuỗi rỗng khi thành công, ngược lại là lý do hiện cho merchant.
+func (s *Service) send(ctx context.Context, j job) string {
+	key, err := s.keys.Decrypt(j.SecretText, aad(j.MerchantID))
+	if err != nil {
+		s.log.Error("không giải mã được khoá webhook", "merchant", j.MerchantID, "err", err)
+		return "lỗi cấu hình khoá ký"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.URL, strings.NewReader(j.Body))
+	if err != nil {
+		return "URL không hợp lệ"
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "PaymentGateway-Webhook/1")
+	req.Header.Set("X-Event-Id", j.EventID)
+	req.Header.Set("X-Signature", Sign(key, time.Now(), j.Body))
+	res, err := s.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		switch {
+		case errors.Is(err, safehttp.ErrBlocked):
+			return "URL trỏ tới địa chỉ nội bộ nên bị chặn"
+		case errors.As(err, &ue) && ue.Timeout():
+			return "quá thời gian chờ"
+		}
+		s.log.Warn("gửi webhook lỗi", "event", j.EventID, "err", err)
+		return "không kết nối được"
+	}
+	defer res.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10)) // đọc hết để dùng lại kết nối; không lưu nội dung
+	if res.StatusCode/100 != 2 {
+		return "máy chủ trả HTTP " + strconv.Itoa(res.StatusCode)
+	}
+	return ""
+}

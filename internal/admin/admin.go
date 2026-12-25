@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 )
@@ -30,6 +31,7 @@ type ui struct {
 	svc    *payment.Service
 	acc    *account.Service
 	rec    *recon.Service
+	hooks  *notify.Service
 	secure bool
 	log    *slog.Logger
 	pages  map[string]*template.Template
@@ -51,12 +53,12 @@ func (p page) Can(role string) bool {
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
 	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.",
-	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
-func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *recon.Service, secure bool, log *slog.Logger) http.Handler {
-	u := &ui{db: db, svc: svc, acc: acc, rec: rec, secure: secure, log: log, pages: map[string]*template.Template{}}
+func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *recon.Service, hooks *notify.Service, secure bool, log *slog.Logger) http.Handler {
+	u := &ui{db: db, svc: svc, acc: acc, rec: rec, hooks: hooks, secure: secure, log: log, pages: map[string]*template.Template{}}
 	layout := template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	names, _ := files.ReadDir("templates")
 	for _, f := range names {
@@ -98,6 +100,11 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/recon/{id}", account.Viewer, u.reconRun)
 	m("POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart)
 	m("POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve)
+	m("GET /admin/m/{m}/webhook", account.Operator, u.webhook)
+	m("POST /admin/m/{m}/webhook/url", account.Admin, u.webhookURL)
+	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.webhookSecret)
+	m("POST /admin/m/{m}/webhook/ping", account.Operator, u.webhookPing)
+	m("POST /admin/m/{m}/webhook/{id}/retry", account.Operator, u.webhookRetry)
 	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
 	m("GET /admin/m/{m}/channels/new", account.Admin, u.newChannel)
 	m("POST /admin/m/{m}/channels/new", account.Admin, u.newChannel)
@@ -200,7 +207,10 @@ func userError(err error) (string, bool) {
 	var ae account.Error
 	var pe *payment.Error
 	var re recon.Error
+	var ne notify.Error
 	switch {
+	case errors.As(err, &ne):
+		return string(ne), true
 	case errors.As(err, &re):
 		return string(re), true
 	case errors.As(err, &ae):
@@ -350,10 +360,12 @@ var funcs = template.FuncMap{
 	"runstatus": label(map[string]string{"draft": "Chờ chọn cột", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
 		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
+	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
-		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
+		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
+		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

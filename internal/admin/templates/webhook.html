@@ -1,0 +1,27 @@
+{{define "title"}}Webhook{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
+<h1>Webhook về hệ thống của bạn</h1>
+{{if $d.NewSecret}}<div class="note once"><strong>Khoá ký webhook</strong><code class="secret">{{$d.NewSecret}}</code>Chỉ hiện một lần. Hệ thống của bạn dùng khoá này để kiểm tra header <code>X-Signature</code>.</div>{{end}}
+{{if .Can "admin"}}
+<form method="post" action="{{$b}}/webhook/url" class="stack">
+  <label>URL nhận kết quả giao dịch <input type="url" name="url" value="{{$d.Input}}" placeholder="https://"><small>Để trống để ngừng gửi. Chỉ giao dịch có kết quả sau khi đặt URL mới được báo.</small></label>
+  <div><button>Lưu URL</button></div>
+</form>
+{{else}}<p>{{if $d.URL}}Đang gửi tới <code>{{$d.URL}}</code>{{else}}Chưa đặt URL. Cần người có quyền Quản trị thiết lập.{{end}}</p>{{end}}
+{{if $d.URL}}<div class="actions" id="tools">
+  <form method="post" action="{{$b}}/webhook/ping"><button class="plain">Gửi thử</button></form>
+  {{if .Can "admin"}}<form method="post" action="{{$b}}/webhook/secret"><button class="plain">Đổi khoá ký</button></form>{{end}}
+</div>{{if .Can "admin"}}<p class="hint">Khoá cũ ngừng dùng ngay khi đổi. Hãy cập nhật hệ thống của bạn trước khi có giao dịch mới.</p>{{end}}{{end}}
+
+<h2>Các tin đã gửi</h2>
+<p class="pager">{{if $d.Dead}}<strong>Chỉ tin không gửi được</strong><a href="{{$b}}/webhook">Xem tất cả</a>{{else}}<a href="{{$b}}/webhook?dead=1">Chỉ xem tin không gửi được</a>{{end}}</p>
+{{if $d.Items}}<div class="scroll"><table>
+<thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Giao dịch</th><th>Kết quả</th><th class="right">Số lần gửi</th><th></th></tr></thead>
+<tbody>{{range $d.Items}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.Type}}</code><br><small>{{.EventID}}</small></td>
+<td>{{if .Ref}}<a href="{{$b}}/t/{{deref_s .Ref}}"><code>{{deref_s .Ref}}</code></a>{{end}}</td>
+<td><span class="badge {{.State}}">{{delivery .State}}</span>{{if not .DeliveredAt}}{{if .LastError}}<br><small>{{.LastError}}</small>{{end}}{{if eq .State "waiting"}}{{if .Attempts}}<br><small>Thử lại lúc {{time .NextAttemptAt}}</small>{{end}}{{end}}{{end}}</td>
+<td class="right">{{.Attempts}}</td><td class="right">{{if not .DeliveredAt}}<form method="post" action="{{$b}}/webhook/{{.ID}}/retry"><button class="link">Gửi lại ngay</button></form>{{end}}</td></tr>{{end}}</tbody>
+</table></div>{{if $d.Next}}<p><a href="?{{if $d.Dead}}dead=1&amp;{{end}}before={{$d.Next}}">Cũ hơn</a></p>{{end}}
+{{else}}<p class="empty">Chưa có tin nào.</p>{{end}}
+{{end}}

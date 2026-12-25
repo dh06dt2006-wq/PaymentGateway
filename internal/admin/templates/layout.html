@@ -19,6 +19,7 @@
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
   <a href="{{$b}}/recon" {{if eq .Nav "recon"}}aria-current="page"{{end}}>Đối soát</a>
+  {{if .Can "operator"}}<a href="{{$b}}/webhook" {{if eq .Nav "webhook"}}aria-current="page"{{end}}>Webhook</a>{{end}}
   {{if .Can "admin"}}
   <a href="{{$b}}/channels" {{if eq .Nav "channels"}}aria-current="page"{{end}}>Kênh thanh toán</a>
   <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>

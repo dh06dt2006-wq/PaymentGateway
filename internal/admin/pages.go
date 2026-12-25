@@ -11,6 +11,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
 
@@ -154,6 +155,7 @@ func (u *ui) showAudit(w http.ResponseWriter, r *http.Request, p page, merchantI
 type txData struct {
 	Items          []payment.Transaction
 	Summary        payment.Summary
+	DeadHooks      int
 	Channels       []payment.Channel
 	Q, Status      string
 	Channel        string
@@ -195,6 +197,9 @@ func (u *ui) transactions(w http.ResponseWriter, r *http.Request, p page) {
 	}
 	if err == nil {
 		d.Summary, err = u.svc.Today(ctx, p.Merchant.ID)
+	}
+	if err == nil && p.Can("operator") {
+		d.DeadHooks, err = u.hooks.DeadCount(ctx, p.Merchant.ID)
 	}
 	if err != nil {
 		u.fail(w, r, p, err)
@@ -274,7 +279,8 @@ func (u *ui) exportCSV(w http.ResponseWriter, r *http.Request, p page) {
 type detailData struct {
 	T payment.Transaction
 	payment.Detail
-	Note string
+	Note  string
+	Hooks []notify.Delivery
 }
 
 func (u *ui) transaction(w http.ResponseWriter, r *http.Request, p page) { u.showTx(w, r, p, "") }
@@ -284,6 +290,9 @@ func (u *ui) showTx(w http.ResponseWriter, r *http.Request, p page, note string)
 	var err error
 	if d.T, err = u.svc.GetTransaction(r.Context(), p.Merchant.ID, r.PathValue("ref")); err == nil {
 		d.Detail, err = u.svc.TransactionDetail(r.Context(), d.T)
+	}
+	if err == nil {
+		d.Hooks, err = u.hooks.List(r.Context(), p.Merchant.ID, d.T.ID, false, 0, 50)
 	}
 	if err != nil {
 		u.fail(w, r, p, err)

@@ -103,30 +103,6 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 
 func invalid(msg string) error { return &payment.Error{Code: payment.CodeInvalid, Message: msg} }
 
-type txView struct {
-	Ref           string     `json:"ref"`
-	RequestID     string     `json:"request_id"`
-	AccountRef    string     `json:"account_ref"`
-	Channel       string     `json:"channel"`
-	Status        string     `json:"status"`
-	Amount        int64      `json:"amount"`
-	PaidAmount    *int64     `json:"paid_amount"`
-	Currency      string     `json:"currency"`
-	Description   string     `json:"description"`
-	FailureReason string     `json:"failure_reason,omitempty"`
-	ProviderTxnID string     `json:"provider_txn_id,omitempty"`
-	PayURL        string     `json:"pay_url,omitempty"`
-	QRData        string     `json:"qr_data,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
-	PaidAt        *time.Time `json:"paid_at"`
-}
-
-func view(t payment.Transaction) txView {
-	return txView{t.Ref, t.RequestID, t.AccountRef, t.ChannelCode, t.Status, t.Amount, t.PaidAmount, t.Currency,
-		t.Description, t.FailureReason, t.ProviderTxnID, t.PayURL, t.QRData, t.CreatedAt, t.ExpiresAt, t.PaidAt}
-}
-
 func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
 	var req payment.TopupRequest
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody))
@@ -142,7 +118,7 @@ func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.C
 	if created {
 		status = http.StatusCreated
 	}
-	return writeJSON(w, status, view(t))
+	return writeJSON(w, status, t.View())
 }
 
 func (s *server) getTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
@@ -150,7 +126,7 @@ func (s *server) getTopup(w http.ResponseWriter, r *http.Request, c payment.Call
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, view(t))
+	return writeJSON(w, http.StatusOK, t.View())
 }
 
 func (s *server) listTransactions(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
@@ -184,9 +160,9 @@ func (s *server) listTransactions(w http.ResponseWriter, r *http.Request, c paym
 		ts = ts[:limit]
 		next = &ts[limit-1].Ref
 	}
-	out := make([]txView, len(ts))
+	out := make([]payment.View, len(ts))
 	for i, t := range ts {
-		out[i] = view(t)
+		out[i] = t.View()
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"data": out, "next_after": next})
 }

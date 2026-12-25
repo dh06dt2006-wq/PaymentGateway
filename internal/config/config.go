@@ -18,18 +18,18 @@ type Config struct {
 	PublicURL   string
 	ListenAddr  string
 	EnableMock  bool
-	ReconAt     time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
+	// AllowPrivateWebhooks cho webhook gửi tới http và mạng nội bộ.
+	AllowPrivateWebhooks bool
+	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
 
 func Load() (Config, error) {
 	c := Config{
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		PublicURL:   strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
-		ListenAddr:  os.Getenv("LISTEN_ADDR"),
-		EnableMock:  os.Getenv("ENABLE_MOCK") == "true",
-	}
-	if c.ListenAddr == "" {
-		c.ListenAddr = ":8080"
+		DatabaseURL:          os.Getenv("DATABASE_URL"),
+		PublicURL:            strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+		ListenAddr:           ListenAddr(),
+		EnableMock:           os.Getenv("ENABLE_MOCK") == "true",
+		AllowPrivateWebhooks: os.Getenv("WEBHOOK_ALLOW_PRIVATE") == "true",
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("thiếu DATABASE_URL")
@@ -63,4 +63,11 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+func ListenAddr() string {
+	if v := os.Getenv("LISTEN_ADDR"); v != "" {
+		return v
+	}
+	return ":8080"
 }
