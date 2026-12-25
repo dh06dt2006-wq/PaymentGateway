@@ -117,9 +117,10 @@ Chuỗi ký chi tiết:
 | payOS: ý nghĩa `UNDERPAID/EXPIRED/FAILED`, mã lỗi khi đơn không tồn tại, có gửi lại webhook khi lỗi hay không | **Tài liệu không nêu.** Mã lạ được coi là lỗi và giữ nguyên giao dịch; mất webhook đã có bộ quét bù |
 | Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
 | Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
-| VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | `vnpay` 2.5.2 (npm, bên thứ ba); test so chữ ký với kết quả của gói này |
-| VNPay: IPN dừng khi nhận `00` hoặc `02`, mã khác gửi lại mỗi 5 phút, tối đa 10 lần | `pay-sandbox` 0.1.2 (npm, bên thứ ba) |
-| VNPay: URL production; toàn bộ mục trên so với tài liệu chính thức | **Chưa kiểm chứng.** `sandbox.vnpayment.vn` ngắt kết nối từ môi trường soạn thảo |
+| VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | Hai trang tài liệu chính thức "thanh-toan-pay" và "truy-van-hoan-tien" (bản in 25/12/2026); test so chữ ký với kết quả của `vnpay` 2.5.2 (npm) |
+| VNPay: IPN dừng khi nhận `00` hoặc `02`, mã khác hoặc quá thời gian chờ thì gửi lại mỗi 5 phút, tối đa 10 lần | Tài liệu chính thức |
+| VNPay: URL production | **Tài liệu không nêu.** Dùng URL VNPAY cấp khi nghiệm thu |
+| VNPay: tham số rỗng trong chữ ký IPN | **Chưa rõ.** Mã mẫu PHP chính thức ký cả tham số rỗng, app hiện bỏ tham số rỗng như gói `vnpay`; hai cách chỉ khác nhau khi VNPAY gửi tham số rỗng |
 | Bảng `resultCode` MoMo, `sub_return_code` ZaloPay; toàn bộ mục Stripe; URL production | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
 
 ## 3. Mô hình dữ liệu

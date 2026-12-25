@@ -7,7 +7,7 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 ## Tiến độ
 
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
-- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đối chiếu SDK bên thứ ba, chưa thử với sandbox); còn MoMo, ZaloPay, Stripe
+- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox); còn MoMo, ZaloPay, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, sandbox thật (chờ M2)
@@ -100,7 +100,7 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 
 ## Nối VNPAY
 
-1. Đăng ký tài khoản thử ở `https://sandbox.vnpayment.vn/devreg/`. VNPAY cấp TmnCode và HashSecret.
+1. Đăng ký tài khoản thử ở `https://pay.vnpaytest.vn/dev-registration`. VNPAY cấp TmnCode và HashSecret.
 2. Trong app: **Kênh thanh toán** → chọn VNPAY → nhập hai giá trị trên và hai URL. URL của môi trường thử có ghi sẵn dưới ô nhập; URL của môi trường thật do VNPAY cấp khi nghiệm thu.
 3. Mở lại kênh, chép **URL webhook** và khai báo làm **IPN URL** với VNPAY. Địa chỉ này phải là HTTPS truy cập được từ Internet.
 4. Nạp thử bằng thẻ test của VNPAY rồi kiểm tra số dư.
