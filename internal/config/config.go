@@ -18,6 +18,7 @@ type Config struct {
 	PublicURL   string
 	ListenAddr  string
 	EnableMock  bool
+	Production  bool
 	// AllowPrivateWebhooks cho webhook gửi tới http và mạng nội bộ.
 	AllowPrivateWebhooks bool
 	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
@@ -29,6 +30,7 @@ func Load() (Config, error) {
 		PublicURL:            strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
 		ListenAddr:           ListenAddr(),
 		EnableMock:           os.Getenv("ENABLE_MOCK") == "true",
+		Production:           os.Getenv("APP_ENV") == "production",
 		AllowPrivateWebhooks: os.Getenv("WEBHOOK_ALLOW_PRIVATE") == "true",
 	}
 	if c.DatabaseURL == "" {
@@ -54,7 +56,7 @@ func Load() (Config, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return c, errors.New("PUBLIC_URL phải là URL http(s) đầy đủ")
 	}
-	if os.Getenv("APP_ENV") == "production" {
+	if c.Production {
 		if c.EnableMock {
 			return c, errors.New("không được bật ENABLE_MOCK ở production")
 		}

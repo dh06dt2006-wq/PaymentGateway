@@ -73,3 +73,5 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   .row label { flex: 1 1 100%; } .filter label { flex: 1 1 40%; }
 }
 #tools { margin-top: 1rem; }
+small { overflow-wrap: anywhere; }
+fieldset { min-width: 0; }

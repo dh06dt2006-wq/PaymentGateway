@@ -7,12 +7,12 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 ## Tiến độ
 
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
-- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật); còn VNPay, MoMo, ZaloPay, Stripe
+- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đối chiếu SDK bên thứ ba, chưa thử với sandbox); còn MoMo, ZaloPay, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, sandbox thật (chờ M2)
 
-**Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng payOS.
+**Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
 
 ## Chạy thử
 
@@ -69,7 +69,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | `MASTER_KEYS` | ✓ | `id:base64(32 byte)`, cách nhau bằng dấu phẩy; khoá đầu dùng để mã hoá |
 | `PUBLIC_URL` | ✓ | URL công khai để cổng gọi webhook |
 | `LISTEN_ADDR` | | Mặc định `:8080` |
-| `APP_ENV` | | `production` bắt buộc HTTPS và cấm cổng giả lập |
+| `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ sandbox của VNPAY |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập |
@@ -97,6 +97,17 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 - Nội dung chuyển khoản là 9 số cuối của mã giao dịch.
 - Khách chuyển thiếu thì giao dịch vào "Cần kiểm tra" với **tổng** đã nhận. Nếu khách chuyển bù, tổng được cập nhật; người duyệt nên bấm "Đồng bộ với cổng" trước khi duyệt. Với tài khoản liên kết VietQR Pro, theo payOS, ngân hàng sẽ từ chối hoặc **hoàn tiền** khi khách chuyển sai số, nên phải kiểm tra tiền còn trong tài khoản rồi mới duyệt.
 - Mỗi kênh payOS chỉ dùng cho một kênh trong app, vì payOS chỉ gọi về một URL.
+
+## Nối VNPAY
+
+1. Đăng ký tài khoản thử ở `https://sandbox.vnpayment.vn/devreg/`. VNPAY cấp TmnCode và HashSecret.
+2. Trong app: **Kênh thanh toán** → chọn VNPAY → nhập hai giá trị trên và hai URL. URL của môi trường thử có ghi sẵn dưới ô nhập; URL của môi trường thật do VNPAY cấp khi nghiệm thu.
+3. Mở lại kênh, chép **URL webhook** và khai báo làm **IPN URL** với VNPAY. Địa chỉ này phải là HTTPS truy cập được từ Internet.
+4. Nạp thử bằng thẻ test của VNPAY rồi kiểm tra số dư.
+
+- Địa chỉ sandbox chỉ dùng được khi **không** đặt `APP_ENV=production`, để tiền thử không bị cộng như tiền thật. Hãy thử trên một bản cài riêng.
+- Mã `07` (ngân hàng đã trừ tiền nhưng VNPAY nghi ngờ gian lận): app không cộng tiền và để giao dịch chờ. Xử lý trong trang quản trị của VNPAY, sau đó mở giao dịch và bấm "Đồng bộ với cổng".
+- Khách không mở trang thanh toán thì VNPAY báo không có giao dịch; app để giao dịch tự hết hạn.
 
 ## Webhook về hệ thống của merchant
 

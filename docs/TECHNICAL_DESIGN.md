@@ -106,7 +106,7 @@ Chuỗi ký chi tiết:
 
 **payOS.** Webhook báo số tiền của *một lần chuyển khoản*, không phải tổng (`Result.SingleTransfer`). Nếu bằng đúng số yêu cầu thì cộng ngay; nếu khác, tổng `amountPaid` được hỏi lại qua API rồi mới quyết toán, không hỏi được thì trả 500 và giữ nguyên giao dịch. Link đã huỷ hoặc hết hạn mà `amountPaid > 0` vẫn được coi là có tiền vào. Webhook của mã không tồn tại trả 200, vì payOS gọi thử bằng đơn mẫu khi lưu URL. Địa chỉ API cố định trong mã nguồn nên merchant không trỏ sang nơi khác được.
 
-Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công khi cả `ResponseCode` lẫn `TransactionStatus` bằng `00`. Chữ ký phản hồi query của VNPay phải được kiểm tra trước khi dùng.
+**VNPay.** Số tiền nhân 100. Thành công khi cả `ResponseCode` lẫn `TransactionStatus` bằng `00`; thất bại khi `TransactionStatus = 02`; mã mâu thuẫn, `01`, `04`, `07` thì để chờ; mã hoàn tiền (`05`, `06`, `09`) hoặc mã lạ khi truy vấn là lỗi, giữ nguyên giao dịch. Chữ ký phản hồi truy vấn được kiểm tra trước khi dùng, trừ mã `91` (không có giao dịch) vì không kết luận gì về tiền. IPN luôn trả HTTP 200 với `RspCode`: `00` nhận, `02` đã xử lý, `01` không có giao dịch, `04` lệch tiền, `97` sai chữ ký, `99` lỗi khác. `pay_url`, `api_url` chỉ nhận HTTPS thuộc `vnpay.vn` hoặc `vnpayment.vn`; địa chỉ sandbox bị từ chối khi `APP_ENV=production`, kể cả với kênh đã lưu trước đó.
 
 **Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
 
@@ -117,8 +117,10 @@ Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công
 | payOS: ý nghĩa `UNDERPAID/EXPIRED/FAILED`, mã lỗi khi đơn không tồn tại, có gửi lại webhook khi lỗi hay không | **Tài liệu không nêu.** Mã lạ được coi là lỗi và giữ nguyên giao dịch; mất webhook đã có bộ quét bù |
 | Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
 | Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
-| Chữ ký VNPay | `vnpay` 2.5.2 (npm, bên thứ ba) |
-| Bảng `resultCode` MoMo, `sub_return_code` ZaloPay, `TransactionStatus` VNPay; toàn bộ mục Stripe; URL production | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
+| VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | `vnpay` 2.5.2 (npm, bên thứ ba); test so chữ ký với kết quả của gói này |
+| VNPay: IPN dừng khi nhận `00` hoặc `02`, mã khác gửi lại mỗi 5 phút, tối đa 10 lần | `pay-sandbox` 0.1.2 (npm, bên thứ ba) |
+| VNPay: URL production; toàn bộ mục trên so với tài liệu chính thức | **Chưa kiểm chứng.** `sandbox.vnpayment.vn` ngắt kết nối từ môi trường soạn thảo |
+| Bảng `resultCode` MoMo, `sub_return_code` ZaloPay; toàn bộ mục Stripe; URL production | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
 
 ## 3. Mô hình dữ liệu
 
