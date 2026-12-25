@@ -113,7 +113,8 @@ Lưu ý riêng: VNPay nhân số tiền với 100 và chỉ coi là thành công
 | Nội dung | Nguồn |
 |---|---|
 | Chữ ký payOS, các trạng thái link, URL API | SDK Go chính thức `payos-lib-golang/v2` v2.0.2, gồm 26 mẫu webhook |
-| Ý nghĩa từng trạng thái payOS, giới hạn nội dung chuyển khoản, payOS có gửi lại webhook khi lỗi hay không | **Chưa kiểm chứng** với tài liệu chính thức |
+| URL, trường, chữ ký, giới hạn 9 ký tự nội dung chuyển khoản, trạng thái `PENDING/PROCESSING/PAID/CANCELLED`, webhook cần trả 2XX của payOS | Tài liệu chính thức `payos.vn/docs`, gồm một webhook mẫu có chữ ký |
+| payOS: ý nghĩa `UNDERPAID/EXPIRED/FAILED`, mã lỗi khi đơn không tồn tại, có gửi lại webhook khi lỗi hay không | **Tài liệu không nêu.** Mã lạ được coi là lỗi và giữ nguyên giao dịch; mất webhook đã có bộ quét bù |
 | Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
 | Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
 | Chữ ký VNPay | `vnpay` 2.5.2 (npm, bên thứ ba) |

@@ -7,6 +7,7 @@
 {{if eq $t.Status "review"}}
 <section class="note warn">
   <p><strong>Yêu cầu {{money $t.Amount $t.Currency}}, cổng báo đã nhận {{if $t.PaidAmount}}{{money (deref $t.PaidAmount) $t.PaidCurrency}}{{end}}.</strong> Số dư chưa được cộng.</p>
+  <p>Trước khi duyệt, hãy kiểm tra tiền còn trong tài khoản nhận: ngân hàng hoặc cổng có thể đã hoàn lại cho khách khi sai số tiền.</p>
   {{if .Can "admin"}}
   <form method="post" action="{{$b}}/t/{{$t.Ref}}/review" class="stack">
     <label>Lý do <textarea name="note" rows="2" maxlength="1000" required>{{.Data.Note}}</textarea></label>

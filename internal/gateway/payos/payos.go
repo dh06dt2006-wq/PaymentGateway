@@ -1,6 +1,7 @@
 // Package payos nối cổng payOS (chuyển khoản VietQR).
 //
-// Giao thức theo SDK Go chính thức github.com/payOSHQ/payos-lib-golang/v2 v2.0.2.
+// Giao thức theo https://payos.vn/docs/api/ và SDK Go chính thức
+// github.com/payOSHQ/payos-lib-golang/v2 v2.0.2. payOS không có môi trường thử riêng.
 package payos
 
 import (
@@ -80,7 +81,7 @@ func (p *Provider) CreatePayment(ctx context.Context, cfg gateway.Config, r gate
 		return gateway.Payment{}, fmt.Errorf("mã %q không dùng làm orderCode được", r.Ref)
 	}
 	b := createBody{OrderCode: order, Amount: r.Amount, CancelURL: r.ReturnURL, ReturnURL: r.ReturnURL, ExpiredAt: r.ExpiresAt.Unix(),
-		// Nội dung chuyển khoản bị giới hạn rất ngắn, nên chỉ dùng 9 số cuối của mã giao dịch.
+		// Tài khoản ngân hàng không liên kết qua payOS bị giới hạn 9 ký tự, nên chỉ dùng 9 số cuối của mã giao dịch.
 		Description: r.Ref[max(0, len(r.Ref)-9):]}
 	b.Signature = mac(cfg.Get("checksum_key"), fmt.Sprintf("amount=%d&cancelUrl=%s&description=%s&orderCode=%d&returnUrl=%s",
 		b.Amount, b.CancelURL, b.Description, b.OrderCode, b.ReturnURL))
