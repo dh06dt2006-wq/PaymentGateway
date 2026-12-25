@@ -34,7 +34,7 @@ const (
 	// maxAmount nằm trong khoảng số nguyên JSON biểu diễn chính xác.
 	maxAmount       = 1_000_000_000_000_000
 	paymentTTL      = 15 * time.Minute
-	providerTimeout = 15 * time.Second
+	providerTimeout = 35 * time.Second // MoMo yêu cầu chờ ít nhất 30 giây
 )
 
 // vnTime là giờ Việt Nam; cố định UTC+7 nên không cần tzdata.

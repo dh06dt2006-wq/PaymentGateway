@@ -7,7 +7,7 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 ## Tiến độ
 
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
-- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox); còn MoMo, ZaloPay, Stripe
+- [ ] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo); còn ZaloPay, Stripe
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, sandbox thật (chờ M2)
@@ -69,7 +69,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | `MASTER_KEYS` | ✓ | `id:base64(32 byte)`, cách nhau bằng dấu phẩy; khoá đầu dùng để mã hoá |
 | `PUBLIC_URL` | ✓ | URL công khai để cổng gọi webhook |
 | `LISTEN_ADDR` | | Mặc định `:8080` |
-| `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ sandbox của VNPAY |
+| `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ thử của VNPAY và MoMo |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập |
@@ -108,6 +108,17 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 - Địa chỉ sandbox chỉ dùng được khi **không** đặt `APP_ENV=production`, để tiền thử không bị cộng như tiền thật. Hãy thử trên một bản cài riêng.
 - Mã `07` (ngân hàng đã trừ tiền nhưng VNPAY nghi ngờ gian lận): app không cộng tiền và để giao dịch chờ. Xử lý trong trang quản trị của VNPAY, sau đó mở giao dịch và bấm "Đồng bộ với cổng".
 - Khách không mở trang thanh toán thì VNPAY báo không có giao dịch; app để giao dịch tự hết hạn.
+
+## Nối MoMo
+
+1. Lấy **Partner Code**, **Access Key** và **Secret Key** trong trang MoMo dành cho doanh nghiệp.
+2. Trong app: **Kênh thanh toán** → chọn MoMo → nhập ba giá trị trên và địa chỉ API (có ghi sẵn dưới ô nhập).
+3. Không cần khai báo webhook: app gửi URL nhận kết quả kèm mỗi giao dịch. `PUBLIC_URL` phải là HTTPS truy cập được từ Internet.
+4. Nạp thử một khoản rồi kiểm tra số dư.
+
+- Địa chỉ thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
+- Đặt mức tối thiểu và tối đa của kênh theo hợp đồng với MoMo. Ngoài mức cho phép thì MoMo từ chối và lý do nằm trong chi tiết giao dịch.
+- Mã `9000` (MoMo giữ tiền nhưng chưa thu): app không cộng tiền. Mỗi giao dịch app đều yêu cầu MoMo thu ngay; nếu vẫn gặp mã này thì xử lý trong trang của MoMo rồi bấm "Đồng bộ với cổng".
 
 ## Webhook về hệ thống của merchant
 

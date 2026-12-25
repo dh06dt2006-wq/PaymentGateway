@@ -54,6 +54,10 @@ func TestIPN(t *testing.T) {
 			t.Errorf("%v: %s", err, bad)
 		}
 	}
+	empty := url.Values{"vnp_Amount": {"100"}, "vnp_BankTranNo": {""}, "vnp_ResponseCode": {"24"}, "vnp_TmnCode": {"TESTTMN1"}, "vnp_TransactionStatus": {"02"}, "vnp_TxnRef": {ref}}.Encode()
+	if r, err := parse(New(false), empty+"&vnp_SecureHash="+mac(key, empty)); err != nil || r.Status != gateway.StatusFailed {
+		t.Error("tham số rỗng ký theo mã mẫu của VNPAY", r, err)
+	}
 	if _, err := parse(New(false), "vnp_Amount=1&"+sdkIPN); err == nil {
 		t.Error("chấp nhận tham số lặp")
 	}

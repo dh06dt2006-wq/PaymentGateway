@@ -1,7 +1,7 @@
 // Package vnpay nối cổng VNPAY (PAY 2.1.0).
 //
-// Trang tài liệu của VNPAY không đọc được khi viết. Giao thức đối chiếu với gói
-// npm vnpay 2.5.2 và pay-sandbox; xem docs/TECHNICAL_DESIGN.md mục 2.1.
+// Giao thức theo hai trang tài liệu chính thức "thanh-toan-pay" và
+// "truy-van-hoan-tien"; xem docs/TECHNICAL_DESIGN.md mục 2.1.
 package vnpay
 
 import (
@@ -29,6 +29,7 @@ const (
 	dateLayout = "20060102150405"
 	// VNPAY tính tiền theo đơn vị nhỏ hơn đồng 100 lần.
 	scale       = 100
+	maxAmount   = 9_999_999_999 // vnp_Amount tối đa 12 chữ số, đã nhân 100
 	maxResponse = 1 << 20
 	sandboxHost = "sandbox.vnpayment.vn"
 )
@@ -95,6 +96,9 @@ func (p *Provider) CreatePayment(_ context.Context, cfg gateway.Config, r gatewa
 	if err := p.check(cfg); err != nil {
 		return gateway.Payment{}, err
 	}
+	if r.Amount > maxAmount {
+		return gateway.Payment{}, &gateway.Rejection{Code: "amount", Message: "số tiền vượt giới hạn của VNPAY"}
+	}
 	q := url.Values{
 		"vnp_Version": {version}, "vnp_Command": {"pay"}, "vnp_TmnCode": {cfg.Get("tmn_code")},
 		"vnp_Amount": {strconv.FormatInt(r.Amount*scale, 10)}, "vnp_CurrCode": {"VND"}, "vnp_Locale": {"vn"},
@@ -127,16 +131,21 @@ func amount(s string) (int64, error) {
 }
 
 func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (gateway.Result, error) {
-	signed := url.Values{}
+	signed, all := url.Values{}, url.Values{}
 	for k, v := range r.Query {
 		if len(v) != 1 {
 			return gateway.Result{}, fmt.Errorf("tham số lặp: %s", k)
 		}
-		if strings.HasPrefix(k, "vnp_") && k != "vnp_SecureHash" && k != "vnp_SecureHashType" && v[0] != "" {
-			signed[k] = v
+		if strings.HasPrefix(k, "vnp_") && k != "vnp_SecureHash" && k != "vnp_SecureHashType" {
+			all[k] = v
+			if v[0] != "" {
+				signed[k] = v
+			}
 		}
 	}
-	if !validMAC(cfg.Get("hash_secret"), signed.Encode(), r.Query.Get("vnp_SecureHash")) {
+	// Mã mẫu của VNPAY ký cả tham số rỗng, các thư viện khác thì bỏ: nhận cả hai.
+	key, got := cfg.Get("hash_secret"), r.Query.Get("vnp_SecureHash")
+	if !validMAC(key, signed.Encode(), got) && !validMAC(key, all.Encode(), got) {
 		return gateway.Result{}, gateway.ErrInvalidSignature
 	}
 	if err := p.check(cfg); err != nil {
