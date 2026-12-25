@@ -17,6 +17,8 @@ type View struct {
 	ProviderTxnID string     `json:"provider_txn_id,omitempty"`
 	PayURL        string     `json:"pay_url,omitempty"`
 	QRData        string     `json:"qr_data,omitempty"`
+	CardID        string     `json:"card_id,omitempty"`
+	AutopayID     string     `json:"autopay_id,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	ExpiresAt     time.Time  `json:"expires_at"`
 	PaidAt        *time.Time `json:"paid_at"`
@@ -24,5 +26,5 @@ type View struct {
 
 func (t Transaction) View() View {
 	return View{t.Ref, t.RequestID, t.AccountRef, t.ChannelCode, t.Status, t.Amount, t.PaidAmount, t.Currency,
-		t.Description, t.FailureReason, t.ProviderTxnID, t.PayURL, t.QRData, t.CreatedAt, t.ExpiresAt, t.PaidAt}
+		t.Description, t.FailureReason, t.ProviderTxnID, t.PayURL, t.QRData, t.CardUID, t.AutopayUID, t.CreatedAt, t.ExpiresAt, t.PaidAt}
 }

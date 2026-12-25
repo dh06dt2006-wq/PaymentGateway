@@ -27,6 +27,7 @@
   <dt>Mã yêu cầu</dt><dd>{{$t.RequestID}}</dd>
   <dt>Tài khoản nhận</dt><dd><a href="{{$b}}?q={{$t.AccountRef}}">{{$t.AccountRef}}</a></dd>
   <dt>Kênh</dt><dd>{{$t.ChannelCode}}</dd>
+  {{if $t.CardUID}}<dt>Cách trả</dt><dd>{{if $t.AutopayUID}}Tự động trừ thẻ đã lưu{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
   {{if $t.ProviderTxnID}}<dt>Mã phía cổng</dt><dd><code>{{$t.ProviderTxnID}}</code></dd>{{end}}
   {{if $t.Description}}<dt>Nội dung</dt><dd>{{$t.Description}}</dd>{{end}}
   {{if $t.FailureReason}}<dt>Lý do</dt><dd>{{reason $t.FailureReason}}</dd>{{end}}

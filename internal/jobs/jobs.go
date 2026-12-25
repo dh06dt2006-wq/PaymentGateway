@@ -14,6 +14,7 @@ import (
 const (
 	pollEvery    = 30 * time.Second
 	deliverEvery = 5 * time.Second
+	autopayEvery = 5 * time.Second
 )
 
 // Deliver gửi webhook về merchant cho tới khi ctx bị huỷ.
@@ -29,6 +30,22 @@ func Deliver(ctx context.Context, n *notify.Service, log *slog.Logger) {
 			if err != nil || c == 0 {
 				break
 			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Autopay chạy các lịch tự nạp cho tới khi ctx bị huỷ. Tách khỏi Run vì mỗi lần trừ thẻ có thể mất nửa phút.
+func Autopay(ctx context.Context, svc *payment.Service, log *slog.Logger) {
+	t := time.NewTicker(autopayEvery)
+	defer t.Stop()
+	for {
+		if _, err := svc.RunAutopays(ctx); err != nil && ctx.Err() == nil {
+			log.Error("tự nạp lỗi", "err", err)
 		}
 		select {
 		case <-ctx.Done():

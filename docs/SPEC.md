@@ -19,8 +19,9 @@ Nguyên tắc xuyên suốt:
 | Trong phạm vi | Ngoài phạm vi (giai đoạn này) |
 |---|---|
 | Nạp tiền qua nhiều cổng | Hoàn tiền (refund), chi hộ / rút tiền |
-| Số dư và sổ cái theo tài khoản | Trừ tiền / thanh toán bằng số dư |
-| Quản lý cấu hình cổng, key mã hoá | Lưu thẻ, thanh toán định kỳ |
+| Số dư và sổ cái theo tài khoản | Hoàn lại một lần trừ số dư |
+| Quản lý cấu hình cổng, key mã hoá | Tự nạp qua VNPay, MoMo, ZaloPay |
+| Lưu thẻ ở phía cổng, nạp định kỳ, nạp theo ngưỡng, trừ số dư | |
 | Lịch sử giao dịch, đối soát | Hạch toán phí cổng, xuất hoá đơn |
 | Nhiều merchant độc lập | Thu phí merchant, merchant tự đăng ký |
 | Báo kết quả về hệ thống của merchant | |
@@ -110,6 +111,17 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 - **REC-5** Đối soát **không tự sửa số dư**. Người vận hành bấm **Đồng bộ** (cổng xác nhận mới cộng) hoặc đánh dấu đã xử lý kèm ghi chú.
 
 Đối soát qua API không thể thấy khoản tiền mà hệ thống chưa từng biết, vì phải có mã để hỏi. Do đó nên chạy thêm đối soát file theo kỳ quyết toán.
+
+### 4.5 Tự động nạp
+
+- **AUTO-1** Khách lưu thẻ trên trang của cổng. Dịch vụ chỉ giữ mã tham chiếu, 4 số cuối và ngày hết hạn.
+- **AUTO-2** Thẻ chỉ dùng được cho đúng tài khoản và merchant đã lưu nó.
+- **AUTO-3** Nạp theo lịch: hằng ngày, tuần hoặc tháng. Lượt lỡ do ngừng dịch vụ không được trừ bù.
+- **AUTO-4** Nạp theo ngưỡng: số dư **dưới** ngưỡng thì nạp, có giới hạn số lần trong 24 giờ. Mỗi ví tối đa một quy tắc theo ngưỡng.
+- **AUTO-5** Không bắt đầu lượt mới khi lượt trước chưa rõ kết quả. Dịch vụ dừng giữa chừng rồi chạy lại không trừ thẻ hai lần.
+- **AUTO-6** Trừ thẻ lỗi thì thử lại sau 24 giờ; lỗi 3 lần liên tiếp hoặc lỗi không thể tự khỏi thì tạm dừng và báo merchant.
+- **AUTO-7** Gỡ thẻ có hiệu lực ngay, huỷ mọi lịch dùng thẻ và gỡ cả ở phía cổng.
+- **AUTO-8** Hệ thống tích hợp trừ số dư qua API; không bao giờ trừ quá số dư, cùng mã yêu cầu chỉ trừ một lần.
 
 ## 5. Yêu cầu phi chức năng
 

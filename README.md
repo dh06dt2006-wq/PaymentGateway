@@ -10,6 +10,7 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 - [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
+- [x] **M6 Tự động nạp**: lưu thẻ, nạp định kỳ, nạp khi số dư dưới ngưỡng, trừ số dư (hiện chỉ có Stripe, chưa thử với tài khoản thật)
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
@@ -133,7 +134,7 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 
 ## Nối Stripe
 
-1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions.
+1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions. Nếu dùng lưu thẻ và tự nạp thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
 2. Trong app: **Kênh thanh toán** → chọn Stripe, chọn tiền tệ (VND hoặc USD), nhập khoá, để trống **Webhook signing secret** rồi lưu. Kênh sẽ hiện **URL webhook**.
 3. Trong Stripe Workbench → **Webhooks**, thêm URL đó với bốn sự kiện: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`.
 4. Chép khoá `whsec_…` Stripe vừa cấp vào kênh. Trước bước này kênh từ chối mọi topup.
@@ -144,6 +145,29 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 - Trang thanh toán Stripe có hạn tối thiểu 30 phút, dài hơn hạn 15 phút của giao dịch trong app. Tiền trả sau khi giao dịch hết hạn vẫn được cộng.
 - Hoàn tiền và khiếu nại (chargeback) làm trong Stripe **không** tự trừ số dư. Nếu đã hoàn tiền cho một giao dịch chưa được cộng thì đừng bấm đồng bộ, vì Stripe vẫn báo phiên đó là đã trả.
 
+## Lưu thẻ, nạp định kỳ và nạp theo ngưỡng
+
+Hiện chỉ kênh **Stripe** (và cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn.
+
+```sh
+H="Authorization: Bearer $API_KEY"; A=localhost:8080/api/v1
+# 1. Lấy setup_url rồi chuyển khách tới đó nhập thẻ. Không trừ tiền.
+curl $A/cards -H "$H" -d '{"account_ref":"user-42","channel":"stripe-main","return_url":"https://shop.example/the"}'
+# 2a. Nạp 200.000 khi số dư xuống dưới 50.000, tối đa 3 lần trong 24 giờ
+curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","card_id":"card_…","type":"threshold","threshold":50000,"amount":200000,"max_per_day":3}'
+# 2b. Hoặc nạp 100.000 mỗi tháng (every: day, week, month)
+curl $A/autopays -H "$H" -d '{"request_id":"auto-2","account_ref":"user-42","card_id":"card_…","type":"schedule","every":"month","amount":100000,"start_at":"2027-01-01T09:00:00+07:00"}'
+# 3. Trừ số dư khi khách tiêu tiền
+curl $A/wallets/user-42/debits -H "$H" -d '{"request_id":"mua-1","amount":30000,"currency":"VND"}'
+```
+
+- Có thể trừ thẻ đã lưu ngay lập tức bằng cách thêm `card_id` vào `POST /topups`; kết quả nằm ở `status` của phản hồi.
+- `GET /cards?account_ref=`, `DELETE /cards/{id}` (huỷ luôn các lịch dùng thẻ đó), `GET /autopays?account_ref=`, `POST /autopays/{id}/pause`, `/resume`, `/cancel`. Muốn đổi số tiền hay ngưỡng thì huỷ rồi tạo lại.
+- Mọi thao tác trên lịch cũng làm được ở trang **Tự động nạp**; tạo, dừng, huỷ và gỡ thẻ cần quyền Quản trị.
+- Trừ thẻ lỗi thì thử lại sau 24 giờ. Lỗi 3 lần liên tiếp, thẻ hết hạn hoặc ngân hàng đòi xác thực thì lịch tạm dừng và gửi `autopay.paused`. Khi đó hãy mời khách lưu lại thẻ và tạo lịch mới.
+- **Bạn phải có sự đồng ý của khách** trước khi trừ thẻ tự động: nêu rõ số tiền, khi nào trừ và cách huỷ, và giữ lại bằng chứng. Stripe yêu cầu điều này.
+- Thẻ thử của Stripe: `4242 4242 4242 4242` trừ được; `4000 0027 6000 3184` luôn đòi xác thực nên lịch sẽ tạm dừng; `4000 0000 0000 0341` lưu được nhưng trừ thì bị từ chối.
+
 ## Webhook về hệ thống của merchant
 
 Đặt URL ở tab **Webhook**. Khoá ký hiện ra một lần. Dịch vụ gửi `POST` JSON khi giao dịch có kết quả:
@@ -152,7 +176,7 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 {"event_id":"evt_…","type":"topup.paid","created_at":"…","data":{"ref":"…","request_id":"order-1","account_ref":"user-42","status":"paid","amount":100000,"paid_amount":100000,"currency":"VND"}}
 ```
 
-`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, và `ping` khi gửi thử. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
+`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, `card.saved` khi khách lưu thẻ xong, `autopay.paused` khi lịch tự nạp bị dừng vì lỗi (hai loại này có `data` như API tương ứng), và `ping` khi gửi thử. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
 
 Phía nhận cần:
 

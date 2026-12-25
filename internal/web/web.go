@@ -37,6 +37,16 @@ func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler
 	mux.HandleFunc("GET /api/v1/transactions", s.auth(s.listTransactions))
 	mux.HandleFunc("GET /api/v1/channels", s.auth(s.listChannels))
 	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(s.getWallet))
+	mux.HandleFunc("POST /api/v1/wallets/{account}/debits", s.auth(s.debitWallet))
+	mux.HandleFunc("POST /api/v1/cards", s.auth(s.setupCard))
+	mux.HandleFunc("GET /api/v1/cards", s.auth(s.listCards))
+	mux.HandleFunc("GET /api/v1/cards/{id}", s.auth(s.getCard))
+	mux.HandleFunc("DELETE /api/v1/cards/{id}", s.auth(s.removeCard))
+	mux.HandleFunc("POST /api/v1/autopays", s.auth(s.createAutopay))
+	mux.HandleFunc("GET /api/v1/autopays", s.auth(s.listAutopays))
+	mux.HandleFunc("GET /api/v1/autopays/{id}", s.auth(s.getAutopay))
+	mux.HandleFunc("POST /api/v1/autopays/{id}/{action}", s.auth(s.setAutopay))
+	mux.HandleFunc("GET /return/card/{id}", s.cardReturned)
 	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("GET /return/{ref}", s.returned)
@@ -81,7 +91,7 @@ func (s *server) auth(next apiFunc) http.HandlerFunc {
 		switch pe.Code {
 		case payment.CodeNotFound:
 			status = http.StatusNotFound
-		case payment.CodeConflict:
+		case payment.CodeConflict, payment.CodeBalance:
 			status = http.StatusConflict
 		case payment.CodeProvider:
 			status = http.StatusBadGateway
@@ -103,22 +113,32 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 
 func invalid(msg string) error { return &payment.Error{Code: payment.CodeInvalid, Message: msg} }
 
-func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	var req payment.TopupRequest
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&req); err != nil {
+	if err := d.Decode(v); err != nil {
 		return invalid("JSON không hợp lệ: " + err.Error())
+	}
+	return nil
+}
+
+func createdStatus(created bool) int {
+	if created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
+}
+
+func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	var req payment.TopupRequest
+	if err := decode(w, r, &req); err != nil {
+		return err
 	}
 	t, created, err := s.svc.CreateTopup(r.Context(), c, req)
 	if err != nil {
 		return err
 	}
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
-	}
-	return writeJSON(w, status, t.View())
+	return writeJSON(w, createdStatus(created), t.View())
 }
 
 func (s *server) getTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
@@ -210,7 +230,7 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 var returnPage = template.Must(template.New("").Parse(`<!doctype html><html lang="vi"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>Kết quả thanh toán</title>
 <body style="font-family:system-ui;max-width:26rem;margin:3rem auto;padding:0 1rem">
-<h1>{{.Label}}</h1><p>Mã giao dịch {{.Ref}}</p>`))
+<h1>{{.Label}}</h1><p>Mã {{.ID}}</p>`))
 
 var statusLabels = map[string]string{"paid": "Nạp tiền thành công", "pending": "Đang chờ xác nhận",
 	"failed": "Thanh toán không thành công", "expired": "Giao dịch đã hết hạn", "review": "Giao dịch đang được kiểm tra"}
@@ -227,14 +247,19 @@ func (s *server) returned(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
 		return
 	}
-	if u, err := url.Parse(t.ReturnURL); err == nil && u.Host != "" {
+	back(w, r, t.ReturnURL, "ref", t.Ref, t.Status, statusLabels[t.Status])
+}
+
+// back đưa khách về trang của merchant, hoặc hiện kết quả nếu merchant không đặt URL.
+func back(w http.ResponseWriter, r *http.Request, returnURL, key, id, status, label string) {
+	if u, err := url.Parse(returnURL); err == nil && u.Host != "" {
 		q := u.Query()
-		q.Set("ref", t.Ref)
-		q.Set("status", t.Status)
+		q.Set(key, id)
+		q.Set("status", status)
 		u.RawQuery = q.Encode()
 		http.Redirect(w, r, u.String(), http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	returnPage.Execute(w, map[string]string{"Label": statusLabels[t.Status], "Ref": t.Ref})
+	returnPage.Execute(w, map[string]string{"Label": label, "ID": id})
 }

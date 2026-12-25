@@ -18,6 +18,7 @@
 <nav class="tabs" aria-label="Điều hướng">
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
+  <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Tự động nạp</a>
   <a href="{{$b}}/recon" {{if eq .Nav "recon"}}aria-current="page"{{end}}>Đối soát</a>
   {{if .Can "operator"}}<a href="{{$b}}/webhook" {{if eq .Nav "webhook"}}aria-current="page"{{end}}>Webhook</a>{{end}}
   {{if .Can "admin"}}

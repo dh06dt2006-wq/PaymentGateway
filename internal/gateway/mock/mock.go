@@ -32,6 +32,10 @@ type Provider struct {
 	client  *http.Client
 	mu      sync.Mutex
 	orders  map[string]*order
+	cards   map[string]*card
+
+	Charges int      // số lần bị gọi trừ thẻ, cho test
+	Removed []string // khách đã gỡ thẻ, cho test
 }
 
 func New(publicURL string) *Provider {
@@ -39,6 +43,7 @@ func New(publicURL string) *Provider {
 		payBase: publicURL + "/mock/pay/",
 		client:  &http.Client{Timeout: 10 * time.Second},
 		orders:  map[string]*order{},
+		cards:   map[string]*card{},
 	}
 }
 
@@ -62,14 +67,20 @@ type payload struct {
 	Status   gateway.Status `json:"status"`
 	Amount   int64          `json:"amount"`
 	Currency string         `json:"currency"`
+
+	CardSession string `json:"card_session,omitempty"`
 }
 
 // Sign tạo body và header webhook, dùng chung cho trang giả lập và test.
 func Sign(secret, ref string, status gateway.Status, amount int64, currency string) ([]byte, http.Header) {
-	body, _ := json.Marshal(payload{ref, "MOCKTXN-" + ref, status, amount, currency})
+	body, _ := json.Marshal(payload{Ref: ref, TxnID: "MOCKTXN-" + ref, Status: status, Amount: amount, Currency: currency})
+	return body, header(secret, body)
+}
+
+func header(secret string, body []byte) http.Header {
 	h := http.Header{"Content-Type": {"application/json"}}
 	h.Set(signatureHeader, mac(secret, body))
-	return body, h
+	return h
 }
 
 func mac(secret string, body []byte) string {
@@ -87,7 +98,7 @@ func (*Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (gat
 		return gateway.Result{}, err
 	}
 	return gateway.Result{Ref: b.Ref, ProviderTxnID: b.TxnID, Status: b.Status, Amount: b.Amount,
-		Currency: b.Currency, RawCode: string(b.Status)}, nil
+		Currency: b.Currency, RawCode: string(b.Status), CardSession: b.CardSession}, nil
 }
 
 func (*Provider) WebhookReply(o gateway.Outcome) gateway.Reply {
@@ -144,6 +155,12 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		cp = *o
 	}
+	if c := p.cards[ref]; c != nil {
+		saved := *c
+		p.mu.Unlock()
+		p.serveCard(w, r, ref, saved)
+		return
+	}
 	p.mu.Unlock()
 	if !ok {
 		http.NotFound(w, r)
@@ -178,7 +195,11 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (p *Provider) notify(ctx context.Context, o order, s gateway.Status, amount int64) error {
 	body, h := Sign(o.secret, o.req.Ref, s, amount, o.req.Currency)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.req.NotifyURL, bytes.NewReader(body))
+	return p.send(ctx, o.req.NotifyURL, body, h)
+}
+
+func (p *Provider) send(ctx context.Context, url string, body []byte, h http.Header) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

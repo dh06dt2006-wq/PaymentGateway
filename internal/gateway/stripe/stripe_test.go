@@ -59,7 +59,7 @@ func TestCreate(t *testing.T) {
 	if err != nil || pay != (gateway.Payment{PayURL: "https://checkout.stripe.com/c/pay/cs_test_a1#x", ProviderOrderID: "cs_test_a1"}) {
 		t.Fatal(pay, err)
 	}
-	if got.Method != "POST" || got.URL.String() != baseURL || got.Header.Get("Authorization") != "Bearer sk_test_abc" ||
+	if got.Method != "POST" || got.URL.String() != "https://api.stripe.com/v1/checkout/sessions" || got.Header.Get("Authorization") != "Bearer sk_test_abc" ||
 		got.Header.Get("Stripe-Version") != apiVersion || got.Header.Get("Idempotency-Key") != ref {
 		t.Error(got.Method, got.URL, got.Header)
 	}

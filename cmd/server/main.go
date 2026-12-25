@@ -151,6 +151,7 @@ func run() error {
 		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay),
 			[]func(context.Context){
 				func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) },
+				func(ctx context.Context) { jobs.Autopay(ctx, svc, log) },
 				func(ctx context.Context) { jobs.Deliver(ctx, hooks, log) },
 			}, log)
 	}

@@ -28,6 +28,7 @@ const (
 	CodeOutOfRange = "amount_out_of_range"
 	CodeDisabled   = "channel_disabled"
 	CodeProvider   = "provider_error"
+	CodeBalance    = "insufficient_balance"
 )
 
 const (

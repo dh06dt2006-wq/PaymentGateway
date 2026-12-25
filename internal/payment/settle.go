@@ -35,7 +35,7 @@ func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note s
 
 const reasonRejected = "rejected"
 
-// credit là nơi DUY NHẤT tăng số dư. Người gọi phải đang giữ khoá dòng giao dịch;
+// credit là nơi DUY NHẤT tăng số dư, debit là nơi duy nhất giảm. Người gọi phải đang giữ khoá dòng giao dịch;
 // unique ledger_entries.transaction_id chặn cộng lần hai.
 func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, currency string, amount int64) error {
 	var walletID, balance int64
@@ -156,6 +156,13 @@ func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gate
 		out = gateway.OutcomeBadRequest
 	default:
 		ref := res.Ref
+		if res.CardSession != "" {
+			if out, err = s.completeCard(ctx, ch.ID, ref, res.CardSession); err != nil {
+				out = gateway.OutcomeError
+				s.log.Error("lưu thẻ lỗi", "card", ref, "err", err)
+			}
+			break
+		}
 		if res, err = s.total(ctx, ch.ID, res); err == nil {
 			out, err = s.settle(ctx, ch.ID, res, "webhook")
 		}
@@ -254,7 +261,7 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 	qctx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
 	r, err = p.Query(qctx, cfg, gateway.QueryRequest{Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
-		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt})
+		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt, Card: t.card})
 	if err == nil && r.Ref != t.Ref {
 		err = fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)
 	}

@@ -134,7 +134,8 @@ Chuỗi ký chi tiết:
 | MoMo: `resultCode` 1002, 1003, 1004, 1007; URL production; `orderExpireTime` tính bằng phút; `refundTrans` | SDK bên thứ ba (`@longdoo/node-payment-gateway`, `@nodepay/momo`, `pay-sandbox`) |
 | MoMo: mức tiền tối đa, cách MoMo gửi lại IPN, phản hồi thật của API | **Chưa kiểm chứng.** Các nguồn ghi mức tối đa khác nhau; API thử trả 403 từ môi trường soạn thảo |
 | Stripe: trường, trạng thái, sự kiện, chữ ký, VND không có phần lẻ | Tài liệu chính thức `docs.stripe.com`; test so chữ ký với header do SDK chính thức `stripe` 23.4.0 (npm) tạo; `api.stripe.com` trả đúng dạng lỗi khi sai khoá |
-| Stripe: tạo phiên và thanh toán trọn vẹn; tài khoản nào nhận được VND | **Chưa kiểm chứng.** Cần tài khoản Stripe |
+| Stripe: lưu thẻ bằng phiên `setup`, trừ `off_session`, mã từ chối, 5xx là chưa rõ kết quả | Tài liệu chính thức `docs.stripe.com` |
+| Stripe: tạo phiên, thanh toán, lưu thẻ và trừ thẻ trọn vẹn; quyền tối thiểu của khoá `rk_`; tài khoản nào nhận được VND | **Chưa kiểm chứng.** Cần tài khoản Stripe |
 
 ## 3. Mô hình dữ liệu
 
@@ -163,7 +164,10 @@ erDiagram
 | `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(merchant_id, request_id)`; `amount > 0` |
 | `transaction_events` | transaction_id, từ/đến trạng thái, nguồn, người thực hiện, ghi chú | chỉ thêm |
 | `wallets` | account_ref, currency, balance | unique `(merchant_id, account_ref, currency)` |
-| `ledger_entries` | wallet_id, transaction_id, amount, balance_after | **unique `transaction_id`**; chỉ thêm |
+| `ledger_entries` | wallet_id, transaction_id hoặc debit_id, amount (âm khi trừ), balance_after | **unique `transaction_id`**, unique `debit_id`; chỉ thêm |
+| `wallet_debits` | account_ref, currency, amount, request_id | unique `(merchant_id, request_id)` |
+| `cards` | account_ref, customer_id, method_id, brand, last4, hạn thẻ, trạng thái | không có số thẻ |
+| `autopays` | card_id, type, amount, threshold, every, next_run_at, seq, running, failures | unique `(merchant_id, request_id)`; mỗi ví một quy tắc ngưỡng |
 | `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
 | `outbox` | merchant_id, transaction_id, event_id, type, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
 | `recon_runs` | channel_id, nguồn, từ/đến, trạng thái, số khớp/lệch, tổng tiền | unique `(channel_id, từ, đến)` cho lần chạy tự động |
@@ -237,9 +241,23 @@ stateDiagram-v2
 | Quét giao dịch `pending` | 30 giây | Lấy giao dịch tạo trên 2 phút, mỗi giao dịch hỏi lại tối đa 5 phút/lần |
 | Chuyển hết hạn | Cùng bộ quét | Chỉ khi quá hạn 15 phút **và** cổng trả lời là chưa thanh toán; nếu cổng luôn lỗi thì chờ 24 giờ |
 | Gửi webhook về hệ thống | 5 giây | Giãn cách tăng dần, tối đa 10 lần, sau đó báo đỏ trên giao diện |
+| Tự nạp | 5 giây | Nhận lượt tới hạn, trừ thẻ, theo dõi lượt đang chạy (4.4); gỡ ở phía cổng các thẻ đã xoá |
 | Đối soát API | 01:00 giờ Việt Nam | Mỗi kênh có giao dịch hôm trước, kể cả kênh đã tắt; lỗi thì thử lại, tối đa 3 lượt |
 
 Các tác vụ nhận việc bằng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều bản không bị trùng.
+
+### 4.4 Tự động nạp
+
+Cổng nào lưu được thẻ thì cài thêm interface `gateway.CardVault` (`SetupCard`, `CardResult`, `ChargeCard`, `RemoveCard`); hiện là Stripe và Mock.
+
+1. Nhận lượt: tăng `seq` và đặt `running` trong một câu lệnh, **trước** khi gọi cổng.
+2. Tạo topup với `request_id = autopay:<uid>:<seq>`. Unique `(merchant_id, request_id)` bảo đảm chạy lại hay chạy song song chỉ tạo một giao dịch. Tiền tố này bị cấm với API.
+3. `ChargeCard` trả kết quả ngay và đi qua hàm quyết toán ở 4.2. Lỗi `Rejection` là chắc chắn chưa trừ. Lỗi khác (mất mạng, HTTP 5xx) là **chưa rõ**: giao dịch giữ `pending`, bộ quét tra lại, và quy tắc không bắt đầu lượt mới.
+4. Giao dịch có kết quả thì đóng lượt và đặt `next_run_at`.
+
+Với Stripe, lượt chưa rõ được tra bằng danh sách PaymentIntent của Customer rồi khớp `metadata.ref`, không gửi lại lệnh trừ tiền. Mỗi thẻ có một Customer riêng. Webhook của phiên `setup` chỉ báo có thay đổi; dữ liệu thẻ luôn lấy từ API.
+
+Nếu cổng không trả lời suốt 24 giờ thì giao dịch chuyển `expired` và lượt tính là lỗi. Trường hợp hiếm này có thể dẫn tới hai lần trừ, và cả hai đều được cộng vào số dư.
 
 ## 5. API
 
@@ -252,6 +270,12 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 | GET | `/api/v1/transactions` | Danh sách, lọc, phân trang bằng cursor |
 | GET | `/api/v1/channels` | Các kênh đang bật (không có cấu hình) |
 | GET | `/api/v1/wallets/{account_ref}` | Số dư |
+| POST | `/api/v1/wallets/{account_ref}/debits` | Trừ số dư; `409 insufficient_balance` khi không đủ |
+| POST, GET | `/api/v1/cards` | Tạo trang lưu thẻ; danh sách thẻ của một tài khoản |
+| GET, DELETE | `/api/v1/cards/{id}` | Xem, gỡ thẻ |
+| POST, GET | `/api/v1/autopays` | Tạo, liệt kê lịch tự nạp |
+| GET | `/api/v1/autopays/{id}` | Xem một lịch |
+| POST | `/api/v1/autopays/{id}/{pause,resume,cancel}` | Dừng, chạy tiếp, huỷ |
 | GET, POST | `/webhooks/{channel_uid}` | Cổng gọi vào |
 | GET | `/return/{ref}` | Khách quay về |
 | GET | `/healthz` | Kiểm tra sống |

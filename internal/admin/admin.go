@@ -100,6 +100,10 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/recon/{id}", account.Viewer, u.reconRun)
 	m("POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart)
 	m("POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve)
+	m("GET /admin/m/{m}/autopay", account.Viewer, u.autopay)
+	m("POST /admin/m/{m}/autopay", account.Admin, u.createAutopay)
+	m("POST /admin/m/{m}/autopay/{id}/{action}", account.Admin, u.setAutopay)
+	m("POST /admin/m/{m}/autopay/cards/{id}/remove", account.Admin, u.removeCard)
 	m("GET /admin/m/{m}/webhook", account.Operator, u.webhook)
 	m("POST /admin/m/{m}/webhook/url", account.Admin, u.webhookURL)
 	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.webhookSecret)
@@ -360,11 +364,17 @@ var funcs = template.FuncMap{
 	"runstatus": label(map[string]string{"draft": "Chờ chọn cột", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
 		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
+	"every": label(map[string]string{"day": "Hằng ngày", "week": "Hằng tuần", "month": "Hằng tháng"}),
+	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
+		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
+		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
+		payment.CodeDisabled: "kênh đang tắt", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
+		"autopay.create": "Tạo lịch tự nạp", "autopay.pause": "Tạm dừng tự nạp", "autopay.resume": "Chạy tiếp tự nạp", "autopay.cancel": "Huỷ tự nạp", "card.remove": "Gỡ thẻ đã lưu",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),

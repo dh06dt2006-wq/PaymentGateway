@@ -1,0 +1,48 @@
+{{define "title"}}Tự động nạp{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/autopay" .Merchant.Code}}{{$d := .Data}}{{$admin := .Can "admin"}}
+<h1>Tự động nạp</h1>
+<form method="get" action="{{$b}}" class="row filter"><label>Tài khoản <input name="account" value="{{$d.Account}}"></label><button>Lọc</button></form>
+<h2>Lịch tự nạp</h2>
+{{if $d.Rules}}<div class="scroll"><table>
+<thead><tr><th>Tài khoản</th><th>Điều kiện</th><th class="right">Số tiền nạp</th><th>Thẻ</th><th>Tình trạng</th><th></th></tr></thead>
+<tbody>{{range $d.Rules}}<tr>
+  <td>{{.AccountRef}}</td>
+  <td class="nowrap">{{if eq .Type "threshold"}}Số dư dưới {{money .Threshold .Currency}}<br><small>tối đa {{.MaxPerDay}} lần trong 24 giờ</small>{{else}}{{every .Every}}{{if eq .Status "active"}}<br><small>lần tới {{time .NextRunAt}}</small>{{end}}{{end}}</td>
+  <td class="right nowrap">{{money .Amount .Currency}}</td>
+  <td class="nowrap">{{.Card.Brand}} •••• {{.Card.Last4}}</td>
+  <td>{{if eq .Status "active"}}Đang chạy{{if .Failures}}<br><small>{{.Failures}} lần lỗi liên tiếp, thử lại {{time .NextRunAt}}</small>{{end}}{{else}}Tạm dừng<br><small>{{pause .PausedReason}}</small>{{end}}</td>
+  <td class="right">{{if $admin}}<form method="post" action="{{$b}}/{{.UID}}/{{if eq .Status "active"}}pause{{else}}resume{{end}}"><button class="link">{{if eq .Status "active"}}Tạm dừng{{else}}Chạy tiếp{{end}}</button></form>
+    <form method="post" action="{{$b}}/{{.UID}}/cancel"><button class="link">Huỷ hẳn</button></form>{{end}}</td>
+</tr>{{end}}</tbody></table></div>{{else}}<p class="empty">Chưa có lịch tự nạp nào.</p>{{end}}
+
+<h2>Thẻ đã lưu</h2>
+{{if $d.Cards}}<div class="scroll"><table>
+<thead><tr><th>Tài khoản</th><th>Thẻ</th><th>Hết hạn</th><th>Kênh</th><th>Lưu lúc</th><th></th></tr></thead>
+<tbody>{{range $d.Cards}}<tr><td>{{.AccountRef}}</td><td class="nowrap">{{.Brand}} •••• {{.Last4}}</td><td>{{.ExpMonth}}/{{.ExpYear}}</td><td>{{.Channel}}</td><td class="nowrap">{{time .CreatedAt}}</td>
+<td class="right">{{if $admin}}<form method="post" action="{{$b}}/cards/{{.UID}}/remove"><button class="link">Gỡ thẻ</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>
+<p class="hint">Gỡ thẻ sẽ huỷ hẳn mọi lịch tự nạp dùng thẻ đó.</p>
+{{else}}<p class="empty">Chưa có thẻ nào. Khách lưu thẻ trên trang của cổng, qua API <code>POST /api/v1/cards</code>.</p>{{end}}
+
+{{if and $admin $d.Cards}}{{$f := $d.Form}}
+<h2>Thêm lịch tự nạp</h2>
+<p>Chỉ thêm khi khách đã đồng ý cho trừ thẻ tự động với đúng số tiền và điều kiện này.</p>
+<form method="post" action="{{$b}}" class="stack">
+  <input type="hidden" name="request_id" value="{{$f.RequestID}}">
+  <label>Thẻ <select name="card" required>{{range $d.Cards}}<option value="{{.UID}}" {{if eq .UID $f.CardID}}selected{{end}}>{{.AccountRef}}, {{.Brand}} •••• {{.Last4}} ({{.Currency}})</option>{{end}}</select></label>
+  <label>Số tiền mỗi lần nạp <input name="amount" value="{{$f.Amount}}" inputmode="numeric" pattern="[0-9]+" required><small>Số nguyên theo đơn vị nhỏ nhất: đồng với VND, cent với USD.</small></label>
+  <label>Khi nào nạp <select name="when">
+    <option value="threshold">Khi số dư xuống dưới ngưỡng</option>
+    <option value="day" {{if eq $f.When "day"}}selected{{end}}>Hằng ngày</option>
+    <option value="week" {{if eq $f.When "week"}}selected{{end}}>Hằng tuần</option>
+    <option value="month" {{if eq $f.When "month"}}selected{{end}}>Hằng tháng</option></select></label>
+  <fieldset><legend>Nếu nạp theo ngưỡng</legend>
+    <label>Ngưỡng số dư <input name="threshold" value="{{$f.Threshold}}" inputmode="numeric" pattern="[0-9]*"></label>
+    <label>Số lần tối đa trong 24 giờ <input name="max_per_day" value="{{$f.MaxPerDay}}" type="number" min="1" max="24"></label>
+  </fieldset>
+  <fieldset><legend>Nếu nạp theo lịch</legend>
+    <label>Lần đầu, giờ Việt Nam <input type="datetime-local" name="start" value="{{$f.Start}}"><small>Để trống là trừ thẻ lần đầu ngay sau khi lưu.</small></label>
+  </fieldset>
+  <div class="actions"><button>Thêm lịch tự nạp</button></div>
+</form>{{end}}
+{{end}}

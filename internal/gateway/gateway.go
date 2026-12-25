@@ -72,6 +72,7 @@ type Payment struct {
 
 type QueryRequest struct {
 	Ref, ProviderOrderID string
+	Card                 Card // khác rỗng: giao dịch trừ thẻ đã lưu
 	Amount               int64
 	Currency             string
 	CreatedAt            time.Time
@@ -102,6 +103,38 @@ type Result struct {
 	// SingleTransfer: Amount chỉ là một lần chuyển khoản, chưa chắc là tổng đã
 	// nhận. Khi khác số tiền yêu cầu, tổng được hỏi lại bằng Query.
 	SingleTransfer bool
+	// CardSession khác rỗng: webhook báo về phiên lưu thẻ của Ref, không phải một
+	// khoản thanh toán. Kết quả được hỏi lại bằng CardVault.CardResult.
+	CardSession string
+}
+
+// CardVault là phần cổng có thể hỗ trợ thêm: lưu thẻ ở phía cổng rồi trừ tiền khi
+// khách vắng mặt. Hệ thống này không bao giờ thấy số thẻ.
+type CardVault interface {
+	SetupCard(ctx context.Context, cfg Config, r CardSetup) (CardSession, error)
+	CardResult(ctx context.Context, cfg Config, sessionID string) (CardResult, error)
+	// ChargeCard trừ tiền ngay. Lỗi Rejection nghĩa là chắc chắn chưa trừ; lỗi khác
+	// là chưa rõ kết quả, và phải tra lại bằng Query chứ không được gọi lần nữa.
+	ChargeCard(ctx context.Context, cfg Config, r PaymentRequest, c Card) (providerOrderID string, res Result, err error)
+	RemoveCard(ctx context.Context, cfg Config, c Card) error // thẻ không còn cũng là thành công
+}
+
+type CardSetup struct {
+	Ref, ReturnURL, NotifyURL string
+	CreatedAt                 time.Time
+}
+
+type CardSession struct{ ID, URL string }
+
+// Card là mã tham chiếu do cổng cấp.
+type Card struct{ Customer, Method string }
+
+type CardResult struct {
+	Ref               string
+	Status            Status // paid: đã lưu; failed: phiên hết hạn
+	Card              Card
+	Brand, Last4      string
+	ExpMonth, ExpYear int
 }
 
 // Outcome là kết quả xử lý, để mỗi cổng trả lời webhook theo chuẩn riêng.

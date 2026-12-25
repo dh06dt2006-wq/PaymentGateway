@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -24,7 +25,7 @@ import (
 )
 
 const (
-	baseURL     = "https://api.stripe.com/v1/checkout/sessions"
+	baseURL     = "https://api.stripe.com/v1"
 	apiVersion  = "2026-12-16.endive"
 	tolerance   = 5 * time.Minute
 	minLifetime = 31 * time.Minute // Stripe đòi ít nhất 30 phút kể từ lúc họ nhận yêu cầu
@@ -34,6 +35,8 @@ const (
 var (
 	keyRE     = regexp.MustCompile(`^(sk|rk)_(test|live)_[A-Za-z0-9]+$`)
 	sessionRE = regexp.MustCompile(`^cs_(test|live)_[A-Za-z0-9]+$`)
+	intentRE  = regexp.MustCompile(`^pi_[A-Za-z0-9]+$`)
+	methodRE  = regexp.MustCompile(`^pm_[A-Za-z0-9]+$`)
 )
 
 type Provider struct {
@@ -58,7 +61,7 @@ func (p *Provider) Info() gateway.Info {
 		Code: "stripe", Name: "Stripe", Currencies: []string{"VND", "USD"},
 		Fields: []gateway.Field{
 			{Key: "secret_key", Label: "Secret key", Secret: true, Required: true, Check: p.checkKey,
-				Help: "Bắt đầu bằng sk_ hoặc rk_. Khoá rk_ cần quyền ghi Checkout Sessions."},
+				Help: "Bắt đầu bằng sk_ hoặc rk_. Khoá rk_ cần quyền ghi Checkout Sessions; để lưu thẻ và tự nạp, thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents."},
 			// Stripe chỉ cấp khoá này sau khi đã có URL webhook, tức là sau khi kênh được tạo.
 			{Key: "webhook_secret", Label: "Webhook signing secret", Secret: true, Check: checkWebhookSecret,
 				Help: "Bắt đầu bằng whsec_. Tạo kênh trước, khai báo URL webhook với Stripe rồi quay lại nhập. Chưa có khoá này thì kênh chưa nhận topup."},
@@ -97,6 +100,9 @@ type session struct {
 	PaymentIntent     string `json:"payment_intent"`
 	Livemode          bool   `json:"livemode"`
 	URL               string `json:"url"`
+	// Chỉ dùng khi lưu thẻ. RawMessage vì là chuỗi nếu không yêu cầu expand.
+	Customer    string          `json:"customer"`
+	SetupIntent json.RawMessage `json:"setup_intent"`
 }
 
 // result: chỉ payment_status=paid mới là đã có tiền. status=complete mà unpaid là
@@ -127,7 +133,7 @@ func (p *Provider) CreatePayment(ctx context.Context, cfg gateway.Config, r gate
 		expires = t
 	}
 	name := "Nap tien " + r.Ref
-	s, err := p.call(ctx, cfg, http.MethodPost, "", r.Ref, url.Values{
+	s, err := p.session(ctx, cfg, http.MethodPost, "", r.Ref, url.Values{
 		"mode":                                          {"payment"},
 		"client_reference_id":                           {r.Ref},
 		"line_items[0][quantity]":                       {"1"},
@@ -206,6 +212,9 @@ func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (g
 		return gateway.Result{}, err
 	}
 	// Tài khoản Stripe có thể dùng chung với hệ thống khác, kể cả thu định kỳ.
+	if s.Object == "checkout.session" && s.Mode == "setup" && strings.HasPrefix(s.ClientReferenceID, "card_") && sessionRE.MatchString(s.ID) {
+		return gateway.Result{Ref: s.ClientReferenceID, CardSession: s.ID}, nil
+	}
 	if s.Object != "checkout.session" || s.Mode != "payment" || s.ClientReferenceID == "" {
 		return gateway.Result{}, gateway.ErrIgnored
 	}
@@ -230,10 +239,13 @@ func (*Provider) WebhookReply(o gateway.Outcome) gateway.Reply {
 }
 
 func (p *Provider) Query(ctx context.Context, cfg gateway.Config, q gateway.QueryRequest) (gateway.Result, error) {
+	if q.Card.Customer != "" {
+		return p.queryCharge(ctx, cfg, q)
+	}
 	if !sessionRE.MatchString(q.ProviderOrderID) {
 		return gateway.Result{}, errors.New("giao dịch chưa có mã Checkout Session để hỏi Stripe")
 	}
-	s, err := p.call(ctx, cfg, http.MethodGet, "/"+q.ProviderOrderID, "", nil)
+	s, err := p.session(ctx, cfg, http.MethodGet, "/"+q.ProviderOrderID, "", nil)
 	if r, ok := errors.AsType[*gateway.Rejection](err); ok && r.Code == "resource_missing" {
 		return gateway.Result{Ref: q.Ref, Status: gateway.StatusNotFound, Currency: q.Currency, RawCode: r.Code}, nil
 	}
@@ -246,45 +258,72 @@ func (p *Provider) Query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 	return s.result()
 }
 
-func (p *Provider) call(ctx context.Context, cfg gateway.Config, method, path, idempotency string, form url.Values) (s session, err error) {
+func (p *Provider) session(ctx context.Context, cfg gateway.Config, method, path, idempotency string, form url.Values) (s session, err error) {
+	if err := p.call(ctx, cfg, method, "/checkout/sessions"+path, idempotency, form, &s); err != nil {
+		return session{}, err
+	}
+	if s.Object != "checkout.session" || !sessionRE.MatchString(s.ID) || s.Livemode != live(cfg.Get("secret_key")) {
+		return session{}, errInvalidBody
+	}
+	return s, nil
+}
+
+var errInvalidBody = errors.New("Stripe trả nội dung không hợp lệ")
+
+// call trả Rejection khi Stripe đã từ chối yêu cầu. Lỗi 5xx không phải Rejection vì
+// tài liệu yêu cầu coi là chưa rõ kết quả.
+func (p *Provider) call(ctx context.Context, cfg gateway.Config, method, path, idempotency string, form url.Values, out any) error {
 	key := cfg.Get("secret_key")
 	if err := p.checkKey(key); err != nil {
-		return s, err
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, strings.NewReader(form.Encode()))
+	target, payload := baseURL+path, form.Encode()
+	if method != http.MethodPost && payload != "" {
+		target, payload = target+"?"+payload, ""
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(payload))
 	if err != nil {
-		return s, err
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Stripe-Version", apiVersion)
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Idempotency-Key", idempotency)
+		if idempotency != "" {
+			req.Header.Set("Idempotency-Key", idempotency)
+		}
 	}
 	res, err := p.client.Do(req)
 	if err != nil {
-		return s, err
+		return err
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
 	if err != nil {
-		return s, err
+		return err
 	}
 	if res.StatusCode != http.StatusOK {
 		var e struct {
-			Error struct{ Type, Code, Message string }
+			Error struct {
+				Type, Code, Message string
+				DeclineCode         string        `json:"decline_code"`
+				PaymentIntent       paymentIntent `json:"payment_intent"`
+			}
 		}
-		if json.Unmarshal(body, &e) != nil || e.Error.Type == "" {
-			return s, fmt.Errorf("Stripe trả HTTP %d", res.StatusCode)
+		if res.StatusCode >= 500 || json.Unmarshal(body, &e) != nil || e.Error.Type == "" {
+			return fmt.Errorf("Stripe trả HTTP %d", res.StatusCode)
+		}
+		if e.Error.Type == "card_error" {
+			return &cardError{code: cmp.Or(e.Error.DeclineCode, e.Error.Code, "card_error"), intent: e.Error.PaymentIntent.ID}
 		}
 		code := e.Error.Code
 		if code == "" {
 			code = strconv.Itoa(res.StatusCode)
 		}
-		return s, &gateway.Rejection{Code: code, Message: e.Error.Message}
+		return &gateway.Rejection{Code: code, Message: e.Error.Message}
 	}
-	if err := json.Unmarshal(body, &s); err != nil || s.Object != "checkout.session" || !sessionRE.MatchString(s.ID) || s.Livemode != live(key) {
-		return session{}, errors.New("Stripe trả nội dung không hợp lệ")
+	if json.Unmarshal(body, out) != nil {
+		return errInvalidBody
 	}
-	return s, nil
+	return nil
 }

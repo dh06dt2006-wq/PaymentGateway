@@ -138,7 +138,7 @@ func (s *Service) Today(ctx context.Context, merchantID int64) (sum Summary, err
 		return sum, err
 	}
 	rows, _ := s.db.Query(ctx, `SELECT w.currency, sum(l.amount)::bigint, count(*) FROM ledger_entries l JOIN wallets w ON w.id = l.wallet_id
-		WHERE l.merchant_id=$1 AND l.created_at >= $2 GROUP BY w.currency ORDER BY w.currency`, merchantID, from)
+		WHERE l.merchant_id=$1 AND l.created_at >= $2 AND l.transaction_id IS NOT NULL GROUP BY w.currency ORDER BY w.currency`, merchantID, from)
 	var b Balance
 	var n int64
 	_, err = pgx.ForEachRow(rows, []any{&b.Currency, &b.Balance, &n}, func() error {
