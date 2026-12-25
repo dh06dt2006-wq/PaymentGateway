@@ -41,7 +41,10 @@ internal/store/        kết nối, migration (file SQL nhúng)
 internal/payment/      nghiệp vụ lõi và truy vấn: topup, webhook, quyết toán, sổ cái
 internal/recon/        so khớp API, đọc file CSV
 internal/jobs/         quét giao dịch, gửi webhook, đối soát hằng ngày
-internal/web/          API, webhook, giao diện quản trị
+internal/account/       tài khoản, phiên đăng nhập, vai trò theo merchant
+internal/audit/         nhật ký thao tác
+internal/admin/         giao diện quản trị (không dùng JavaScript)
+internal/web/           API, webhook, trang khách quay về
 ```
 
 ## 2. Interface cổng thanh toán
@@ -148,6 +151,7 @@ erDiagram
 | `api_keys` | name, key_hash (SHA-256), revoked_at | key chỉ hiện một lần lúc tạo |
 | `admin_users` | email, mật khẩu băm (bcrypt), is_platform_admin | |
 | `merchant_users` | merchant_id, user_id, vai trò | unique `(merchant_id, user_id)` |
+| `admin_sessions` | token_hash (SHA-256), user_id, expires_at | bị xoá khi khoá tài khoản hoặc đổi mật khẩu |
 | `audit_logs` | hành động, đối tượng, trường đã đổi | chỉ thêm |
 
 **Cách ly merchant.** Mọi bảng nghiệp vụ có `merchant_id`. Khoá ngoại là khoá kép `(merchant_id, id)`, nên database từ chối giao dịch của merchant A trỏ tới kênh hay ví của merchant B kể cả khi code sai. Mọi hàm truy vấn cho API bắt buộc nhận `merchant_id`, lấy từ API key chứ không từ dữ liệu người gọi.
@@ -202,7 +206,7 @@ stateDiagram-v2
   failed --> review: lệch tiền
   expired --> review: lệch tiền
   review --> paid: Admin duyệt
-  review --> failed: Admin từ chối
+  review --> failed: Admin từ chối (chốt hẳn)
   paid --> [*]
 ```
 
@@ -262,7 +266,7 @@ Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400
 | Phát lại webhook | Quyết toán idempotent |
 | Lộ key qua log | Kiểu dữ liệu bí mật tự che khi in; không log cấu hình |
 | Chiếm phiên quản trị | Cookie `HttpOnly`, `Secure`, `SameSite`; chống CSRF; giới hạn số lần đăng nhập |
-| SSRF qua `webhook_url` | Chỉ HTTPS, chặn IP nội bộ lúc kết nối, không theo redirect |
+| SSRF qua `webhook_url` và URL API trong cấu hình kênh | Chỉ HTTPS, chặn IP nội bộ lúc kết nối, không theo redirect |
 | Cổng Mock lọt vào production | Chỉ đăng ký khi `ENABLE_MOCK=true`; từ chối khởi động nếu `APP_ENV=production` |
 | CSV chứa công thức | Vô hiệu hoá ô bắt đầu bằng `= + - @` khi xuất |
 
