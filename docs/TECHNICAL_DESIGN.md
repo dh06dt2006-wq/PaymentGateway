@@ -102,6 +102,7 @@ Chuỗi ký chi tiết:
 | MoMo | query | `accessKey, orderId, partnerCode, requestId` |
 | ZaloPay | create | `app_id\|app_trans_id\|app_user\|amount\|app_time\|embed_data\|item` |
 | ZaloPay | query | `app_id\|app_trans_id\|key1` |
+| ZaloPay | callback | nguyên chuỗi `data`, bằng `key2` |
 | payOS | create | `amount, cancelUrl, description, orderCode, returnUrl` |
 
 **payOS.** Webhook báo số tiền của *một lần chuyển khoản*, không phải tổng (`Result.SingleTransfer`). Nếu bằng đúng số yêu cầu thì cộng ngay; nếu khác, tổng `amountPaid` được hỏi lại qua API rồi mới quyết toán, không hỏi được thì trả 500 và giữ nguyên giao dịch. Link đã huỷ hoặc hết hạn mà `amountPaid > 0` vẫn được coi là có tiền vào. Webhook của mã không tồn tại trả 200, vì payOS gọi thử bằng đơn mẫu khi lưu URL. Địa chỉ API cố định trong mã nguồn nên merchant không trỏ sang nơi khác được.
@@ -109,6 +110,8 @@ Chuỗi ký chi tiết:
 **VNPay.** Số tiền nhân 100. Thành công khi cả `ResponseCode` lẫn `TransactionStatus` bằng `00`; thất bại khi `TransactionStatus = 02`; mã mâu thuẫn, `01`, `04`, `07` thì để chờ; mã hoàn tiền (`05`, `06`, `09`) hoặc mã lạ khi truy vấn là lỗi, giữ nguyên giao dịch. Chữ ký phản hồi truy vấn được kiểm tra trước khi dùng, trừ mã `91` (không có giao dịch) vì không kết luận gì về tiền. IPN luôn trả HTTP 200 với `RspCode`: `00` nhận, `02` đã xử lý, `01` không có giao dịch, `04` lệch tiền, `97` sai chữ ký, `99` lỗi khác. `pay_url`, `api_url` chỉ nhận HTTPS thuộc `vnpay.vn` hoặc `vnpayment.vn`; địa chỉ sandbox bị từ chối khi `APP_ENV=production`, kể cả với kênh đã lưu trước đó.
 
 **MoMo.** `resultCode` `0` là thành công; `1000`, `7000`, `7002` là đang chờ; `1001`–`1007` là thất bại. Mã khác, gồm `9000` (giữ tiền, chưa thu): IPN để chờ, truy vấn báo lỗi, giao dịch giữ nguyên. Khi truy vấn, `42` là không có giao dịch, và giao dịch đã có hoàn tiền thì không tự cộng. IPN trả 204; `500` khi lỗi tạm thời, `401` sai chữ ký, `400` nội dung hỏng, `404` không có giao dịch. Phản hồi tạo và truy vấn không được kiểm chữ ký, nên `endpoint` chỉ nhận đúng hai địa chỉ của MoMo qua HTTPS; địa chỉ thử bị từ chối khi `APP_ENV=production`. Thời gian chờ gọi cổng là 35 giây vì MoMo yêu cầu ít nhất 30 giây.
+
+**ZaloPay.** Callback chỉ có khi đã thu tiền; `type` không nằm trong phần được ký nên `data` phải có đúng `app_id`, số tiền và `zp_trans_id`. Truy vấn: `return_code` `1` là thành công, `3` là đang chờ. `return_code = 2` gồm cả lỗi của chính lệnh truy vấn (sai chữ ký, quá tải, bảo trì), nên phải xét `sub_return_code`: `-54` hết hạn là thất bại; `-101` là không có đơn; `-63`, `-217`, `-332`, `-333`, `-133x`, `-134x` là một lần trả không thành nên để chờ; mã khác báo lỗi và giữ nguyên giao dịch. Trả lời callback luôn HTTP 200 với `return_code`: `1` đã nhận, `0` xin gọi lại, `2` không hợp lệ. Phản hồi tạo và truy vấn không có chữ ký, nên `endpoint` chỉ nhận hai địa chỉ của ZaloPay. `app_user` là giá trị cố định, không gửi mã tài khoản của khách.
 
 **Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
 
@@ -118,7 +121,9 @@ Chuỗi ký chi tiết:
 | URL, trường, chữ ký, giới hạn 9 ký tự nội dung chuyển khoản, trạng thái `PENDING/PROCESSING/PAID/CANCELLED`, webhook cần trả 2XX của payOS | Tài liệu chính thức `payos.vn/docs`, gồm một webhook mẫu có chữ ký |
 | payOS: ý nghĩa `UNDERPAID/EXPIRED/FAILED`, mã lỗi khi đơn không tồn tại, có gửi lại webhook khi lỗi hay không | **Tài liệu không nêu.** Mã lạ được coi là lỗi và giữ nguyên giao dịch; mất webhook đã có bộ quét bù |
 | Chữ ký MoMo create, query, IPN | `momo-payment` 0.2.2 (npm, bên thứ ba); create và IPN khớp thêm mã mẫu của `momo-wallet` |
-| Chữ ký ZaloPay | `@zalopay-oss/zalopay-nodejs` 0.4.0 và `@vn-payment/zalopay` |
+| ZaloPay: trường, chữ ký, mã trạng thái, URL sandbox và production | Tài liệu chính thức `docs.zalopay.vn`, gồm một callback mẫu có chữ ký; sandbox trả đúng dạng phản hồi `-402` khi sai khoá |
+| ZaloPay: `return_code = 0` để xin gọi lại, tối đa 3 lần | Mã mẫu trong tài liệu chính thức; trang đặc tả chỉ nêu `1` và `2` |
+| ZaloPay: tạo đơn và thanh toán trọn vẹn; `amount` khi khách có khuyến mãi | **Chưa kiểm chứng.** Khoá demo công khai không còn dùng được. Lệch tiền thì giao dịch chuyển sang chờ duyệt |
 | VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | Hai trang tài liệu chính thức "thanh-toan-pay" và "truy-van-hoan-tien" (bản in 25/12/2026); test so chữ ký với kết quả của `vnpay` 2.5.2 (npm) |
 | VNPay: IPN dừng khi nhận `00` hoặc `02`, mã khác hoặc quá thời gian chờ thì gửi lại mỗi 5 phút, tối đa 10 lần | Tài liệu chính thức |
 | VNPay: URL production | **Tài liệu không nêu.** Dùng URL VNPAY cấp khi nghiệm thu |
@@ -126,7 +131,7 @@ Chuỗi ký chi tiết:
 | MoMo: `resultCode` 0, 1000, 1001, 1005, 1006, 7000, 7002, 42; IPN trả 204 trong 15 giây; chờ tối thiểu 30 giây | Trích đoạn tài liệu chính thức qua công cụ tìm kiếm, chưa đọc nguyên trang |
 | MoMo: `resultCode` 1002, 1003, 1004, 1007; URL production; `orderExpireTime` tính bằng phút; `refundTrans` | SDK bên thứ ba (`@longdoo/node-payment-gateway`, `@nodepay/momo`, `pay-sandbox`) |
 | MoMo: mức tiền tối đa, cách MoMo gửi lại IPN, phản hồi thật của API | **Chưa kiểm chứng.** Các nguồn ghi mức tối đa khác nhau; API thử trả 403 từ môi trường soạn thảo |
-| `sub_return_code` ZaloPay; toàn bộ mục Stripe; URL production của hai cổng này | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
+| Toàn bộ mục Stripe | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
 
 ## 3. Mô hình dữ liệu
 
