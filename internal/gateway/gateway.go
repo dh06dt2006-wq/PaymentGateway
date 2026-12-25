@@ -47,7 +47,7 @@ type Info struct {
 type Field struct {
 	Key, Label, Help, Default string
 	Secret, Required          bool
-	Check                     func(value string) error // không bắt buộc; không gọi với trường bí mật
+	Check                     func(value string) error // không bắt buộc; lỗi trả về không được chứa value, vì trường có thể là bí mật
 }
 
 // Config là cấu hình đã giải mã của một kênh. Mọi cách in đều bị che.
@@ -160,15 +160,17 @@ func (i Info) SplitConfig(in, saved map[string]string) (settings, secrets map[st
 		case v == "" && f.Required:
 			return nil, nil, fmt.Errorf("thiếu trường bắt buộc %q", f.Label)
 		case v == "":
-		case f.Secret:
-			secrets[f.Key] = v
 		default:
 			if f.Check != nil {
 				if err := f.Check(v); err != nil {
 					return nil, nil, fmt.Errorf("%s: %w", f.Label, err)
 				}
 			}
-			settings[f.Key] = v
+			if f.Secret {
+				secrets[f.Key] = v
+			} else {
+				settings[f.Key] = v
+			}
 		}
 	}
 	return settings, secrets, nil

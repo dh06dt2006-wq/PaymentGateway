@@ -113,6 +113,8 @@ Chuỗi ký chi tiết:
 
 **ZaloPay.** Callback chỉ có khi đã thu tiền; `type` không nằm trong phần được ký nên `data` phải có đúng `app_id`, số tiền và `zp_trans_id`. Truy vấn: `return_code` `1` là thành công, `3` là đang chờ. `return_code = 2` gồm cả lỗi của chính lệnh truy vấn (sai chữ ký, quá tải, bảo trì), nên phải xét `sub_return_code`: `-54` hết hạn là thất bại; `-101` là không có đơn; `-63`, `-217`, `-332`, `-333`, `-133x`, `-134x` là một lần trả không thành nên để chờ; mã khác báo lỗi và giữ nguyên giao dịch. Trả lời callback luôn HTTP 200 với `return_code`: `1` đã nhận, `0` xin gọi lại, `2` không hợp lệ. Phản hồi tạo và truy vấn không có chữ ký, nên `endpoint` chỉ nhận hai địa chỉ của ZaloPay. `app_user` là giá trị cố định, không gửi mã tài khoản của khách.
 
+**Stripe.** Dùng Checkout Sessions, cố định `Stripe-Version`, `Idempotency-Key = ref`, tắt Adaptive Pricing. Chỉ `payment_status = paid` là đã có tiền; `complete` mà `unpaid` là phương thức trả chậm nên để chờ `async_payment_succeeded` hoặc `async_payment_failed`; phiên `expired` là thất bại. Sự kiện khác, phiên thu định kỳ hoặc không có `client_reference_id` được bỏ qua với HTTP 200, vì tài khoản có thể dùng chung và mã ngoài 2xx khiến Stripe gửi lại tới ba ngày. `livemode` phải khớp loại khoá. `webhook_secret` không bắt buộc lúc tạo kênh vì Stripe chỉ cấp sau khi có URL, nhưng thiếu nó thì không tạo được giao dịch. Truy vấn bằng mã phiên đã lưu ở `provider_order_id`. Chưa phát hiện hoàn tiền: phiên đã hoàn vẫn là `paid`.
+
 **Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
 
 | Nội dung | Nguồn |
@@ -131,7 +133,8 @@ Chuỗi ký chi tiết:
 | MoMo: `resultCode` 0, 1000, 1001, 1005, 1006, 7000, 7002, 42; IPN trả 204 trong 15 giây; chờ tối thiểu 30 giây | Trích đoạn tài liệu chính thức qua công cụ tìm kiếm, chưa đọc nguyên trang |
 | MoMo: `resultCode` 1002, 1003, 1004, 1007; URL production; `orderExpireTime` tính bằng phút; `refundTrans` | SDK bên thứ ba (`@longdoo/node-payment-gateway`, `@nodepay/momo`, `pay-sandbox`) |
 | MoMo: mức tiền tối đa, cách MoMo gửi lại IPN, phản hồi thật của API | **Chưa kiểm chứng.** Các nguồn ghi mức tối đa khác nhau; API thử trả 403 từ môi trường soạn thảo |
-| Toàn bộ mục Stripe | **Chưa kiểm chứng.** Phải đối chiếu tài liệu chính thức trước khi viết phần ánh xạ mã |
+| Stripe: trường, trạng thái, sự kiện, chữ ký, VND không có phần lẻ | Tài liệu chính thức `docs.stripe.com`; test so chữ ký với header do SDK chính thức `stripe` 23.4.0 (npm) tạo; `api.stripe.com` trả đúng dạng lỗi khi sai khoá |
+| Stripe: tạo phiên và thanh toán trọn vẹn; tài khoản nào nhận được VND | **Chưa kiểm chứng.** Cần tài khoản Stripe |
 
 ## 3. Mô hình dữ liệu
 
