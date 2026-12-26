@@ -1,9 +1,11 @@
 # Kế hoạch: đưa PaymentGateway thành core dạng plugin cho bên thứ ba
 
-Trạng thái: **đề xuất, chưa viết code** · 2026-12-26 · Nền tảng hiện có: [SPEC.md](SPEC.md), [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
+Trạng thái: **đã chốt hướng cầu nối (mục 7), chưa viết code** · 2026-12-26 · Nền tảng hiện có: [SPEC.md](SPEC.md), [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
 
 ## 1. Kết luận
 
+- **App là cầu nối, không phải ví.** Tài khoản cổng và key đứng tên bên thứ ba. Khách trả tiền, tiền về thẳng tài khoản của bên thứ ba. App không nhận, giữ hay chuyển tiền, và không giữ số dư của khách.
+- **Có hỗ trợ quy đổi credit.** Bên thứ ba bán credit thì app tính và báo số credit tương ứng; số dư credit nằm ở hệ thống của bên thứ ba (mục 3).
 - **Một core, hai cách chạy.** Cùng một bản Go hiện tại, cùng API. *Private* là bên thứ ba tự chạy trên hạ tầng của họ. *Trung tâm* là bạn chạy một nơi cho nhiều bên.
 - **Không phụ thuộc ngôn ngữ nhờ HTTP, không phải nhờ thư viện.** Core là một dịch vụ riêng. Bên thứ ba chỉ cần gửi được HTTPS và tính được HMAC-SHA256.
 - **Plugin phải thật mỏng.** Nó chỉ tạo phiên thanh toán, chuyển khách đi và nhận kết quả. Nó không bao giờ giữ key của VNPay, MoMo, Stripe…
@@ -68,11 +70,30 @@ flowchart LR
 
 Bản đầu dùng chuyển trang. Cửa sổ bật lên hay iframe để sau: chúng đưa thêm script và nguy cơ clickjacking vào trang của bên thứ ba, và làm phạm vi PCI DSS rộng hơn.
 
-### Thay đổi lớn nhất ở core: thanh toán đơn hàng
+### Thay đổi lớn nhất ở core: thanh toán không qua ví
 
-Core hiện chỉ có **nạp số dư**: tiền xác nhận xong luôn cộng vào ví của `account_ref`. Đa số bên thứ ba cần **trả tiền cho một đơn hàng**, không cần ví. Cần thêm mục đích `order`: vẫn qua cùng hàm quyết toán, chống trùng, đối soát và xử lý lệch tiền, nhưng không tạo ví hay bút toán số dư. Mục đích `topup` giữ nguyên cho ứng dụng có ví.
+Core hiện chỉ có **nạp số dư**: tiền xác nhận xong luôn cộng vào ví của `account_ref`. Cần thay bằng **thanh toán**: mỗi khoản gắn với mã đơn hoặc mã khách của bên thứ ba, kết quả cuối là "đã trả" và một webhook. Vẫn dùng cùng hàm quyết toán, chống trùng, đối soát và xử lý lệch tiền, nhưng không tạo ví hay bút toán số dư.
 
-Thanh toán đơn hàng cũng kéo theo **hoàn tiền về cổng**, hiện chưa có. Bản đầu có thể để bên thứ ba hoàn trên trang của cổng, nhưng cần làm trước khi mở rộng.
+| Phần đã có | Xử lý |
+|---|---|
+| 5 cổng, quyết toán, bộ quét, đối soát, webhook, phân quyền, mã hoá key | Giữ nguyên, là lõi của hướng mới |
+| Lưu thẻ, trừ thẻ đã lưu, thanh toán định kỳ | Giữ, chuyển từ "nạp số dư" sang "thanh toán" |
+| Ví, trừ và hoàn số dư, trang Lịch sử số dư | Tắt mặc định. Chưa xoá cho tới khi được đồng ý |
+| Tự nạp khi số dư dưới ngưỡng | App không còn biết số dư. Bên thứ ba tự phát hiện sắp hết credit rồi gọi API trừ thẻ đã lưu |
+
+Cần thêm **hoàn tiền về cổng**, hiện chưa có. Bản đầu có thể để bên thứ ba hoàn trên trang của cổng, nhưng phải có trước khi mở rộng.
+
+### Quy đổi tiền thành credit
+
+Chỉ dành cho bên thứ ba có bán credit, tắt mặc định.
+
+1. Bên thứ ba đặt quy tắc: tên đơn vị, tỉ lệ, mức thưởng theo số tiền hoặc các gói cố định, thời gian áp dụng. Sửa quy tắc là tạo phiên bản mới. Bên nào đã tự tính credit thì gửi thẳng số credit khi tạo phiên và không cần quy tắc.
+2. `POST /api/v1/credit_quotes` trả số credit cho một số tiền, để hiển thị trước cho khách.
+3. Khi tạo phiên thanh toán, số credit và phiên bản quy tắc được **khoá lại**. Đổi tỉ lệ sau đó không ảnh hưởng khách đang trả tiền.
+4. Webhook `payment.paid` kèm số credit. Bên thứ ba cộng vào hệ thống của họ, dùng mã thanh toán để không cộng hai lần.
+5. Cộng xong, bên thứ ba gọi `POST /api/v1/payments/{id}/credit_ack`. Khoản đã trả tiền mà chưa được xác nhận cộng credit sẽ hiện cảnh báo, để không khách nào mất credit mà không ai biết.
+
+Tính bằng số nguyên, làm tròn xuống. Khách trả lệch tiền thì không báo credit; sau khi được duyệt, tính lại trên số tiền thực nhận theo đúng phiên bản quy tắc đã khoá.
 
 ## 4. Bảo mật
 
@@ -92,7 +113,7 @@ Key cổng mã hoá AES-256-GCM có gắn ngữ cảnh và đổi được khoá
 
 | # | Lỗ hổng hiện tại | Hậu quả | Cách làm | Cần cho |
 |---|---|---|---|---|
-| S1 | API key có toàn quyền | Lộ key ở website là trừ được số dư, trừ được thẻ đã lưu | Quyền theo khoá. Khoá plugin chỉ có `checkout:create` và `payment:read` | Cả hai |
+| S1 | API key có toàn quyền | Lộ key ở website là trừ được thẻ đã lưu của khách | Quyền theo khoá. Khoá plugin chỉ có `checkout:create` và `payment:read`; trừ thẻ đã lưu cần khoá riêng có hạn mức | Cả hai |
 | S2 | Khoá gửi nguyên trong mỗi request, không hết hạn | Lộ qua log hoặc proxy là dùng được mãi | Ký HMAC trên phương thức, đường dẫn, nội dung, thời điểm và nonce; tuỳ chọn giới hạn IP; khoá có hạn | Cả hai |
 | S3 | `return_url` nhận mọi địa chỉ, kể cả `http` | Mượn tên miền thanh toán để lừa khách sang trang giả | Danh sách tên miền được phép theo từng merchant, chỉ HTTPS | Cả hai |
 | S4 | API không giới hạn tần suất | Dò mã, tạo đơn rác, làm nghẽn các bên khác | Giới hạn theo khoá, merchant, IP; hạn mức số tiền mỗi ngày | Cả hai |
@@ -102,6 +123,7 @@ Key cổng mã hoá AES-256-GCM có gắn ngữ cảnh và đổi được khoá
 | S8 | Web công khai, quản trị và tác vụ nền chung một tiến trình | Lỗi ở trang công khai chạm tới mọi thứ | Tách ba tiến trình; quản trị ở tên miền riêng; chỉ tiến trình gọi cổng được mở khoá | Trung tâm |
 | S9 | Tách merchant chỉ dựa vào câu truy vấn | Quên một điều kiện là lộ chéo | Thêm Row-Level Security của PostgreSQL làm lớp chặn thứ hai; test tự quét mọi API bằng merchant khác | Trung tâm |
 | S10 | Bản phát hành chưa có chữ ký | Plugin hoặc image bị tráo | Ký image và gói plugin, SBOM, quét thư viện, build lặp lại được | Cả hai |
+| S11 | Quản trị nền tảng có toàn quyền trên mọi merchant | Người vận hành bản trung tâm đổi được key cổng, trong khi tài khoản đứng tên bên thứ ba | Người vận hành không xem hay sửa được cấu hình cổng. Cần hỗ trợ thì bên thứ ba cấp quyền tạm thời, có hạn và có nhật ký | Trung tâm |
 
 ### 4.4 Kết nối plugin với core trung tâm
 
@@ -126,8 +148,8 @@ Trong plugin, chủ website chỉ chỉnh thứ vô hại: tên hiển thị, tr
 
 Đây là điều tôi tìm được, không phải tư vấn pháp lý.
 
-- **Dòng tiền:** Nghị định 52/2024/NĐ-CP xếp cổng thanh toán, hỗ trợ thu hộ chi hộ và ví điện tử vào dịch vụ trung gian thanh toán, bên không phải ngân hàng cần giấy phép của Ngân hàng Nhà nước. Nghị định 436/2026/NĐ-CP (05/12/2026) vừa sửa đổi. Vì vậy kế hoạch này giả định **mỗi bên dùng key của chính họ và tiền về thẳng tài khoản của họ**. Mô hình đó vẫn cần luật sư xác nhận có thuộc diện cấp phép không.
-- **Số dư:** giữ số dư của khách thay cho nhiều bên có thể bị xem là ví điện tử. Đề xuất tắt `topup` ở bản trung tâm cho tới khi có ý kiến pháp lý.
+- **Vai trò cầu nối:** app không chạm vào tiền và không giữ số dư, nên không đi theo hướng ví điện tử hay thu hộ, chi hộ. Tuy vậy, Nghị định 52/2024/NĐ-CP còn xếp **cổng thanh toán** vào dịch vụ trung gian thanh toán cần giấy phép. Theo tôi nhớ, định nghĩa của dịch vụ này nói về *cung ứng hạ tầng kỹ thuật để kết nối*, tức là không giữ tiền chưa chắc đã được miễn. **Tôi chưa mở được nguyên văn để đối chiếu.** Nghị định 436/2026/NĐ-CP (05/12/2026) cũng vừa sửa đổi nghị định này. Cần hỏi luật sư đúng câu: "phần mềm kết nối tới cổng đã có giấy phép, bằng tài khoản đứng tên khách hàng, có phải là dịch vụ cổng thanh toán không". Bản private là bán phần mềm để bên thứ ba tự chạy nên có vẻ ít rủi ro hơn, nhưng cũng nên hỏi cùng lúc.
+- **Credit:** credit do bên thứ ba phát hành và quản lý. Đổi credit ngược lại thành tiền hoặc dùng chung giữa nhiều bên là chuyện khác hẳn về pháp lý, nên app không hỗ trợ.
 - **Dữ liệu cá nhân:** Luật 91/2025/QH15 có hiệu lực từ 01/01/2026. Bản trung tâm xử lý dữ liệu thay các bên, nên cần hợp đồng xử lý dữ liệu, thời hạn lưu, và quy trình báo vi phạm (các nguồn nêu mốc 72 giờ).
 - **PCI DSS:** khách luôn nhập thẻ trên trang của cổng. Website dùng iframe chịu thêm điều kiện về script; với chuyển trang, các nguồn chưa thống nhất. Cần đơn vị đánh giá xác nhận phạm vi cho cả bạn và bên thứ ba.
 
@@ -135,18 +157,18 @@ Nguồn: [Deloitte về Nghị định 52](https://www2.deloitte.com/content/dam
 
 ## 6. Lộ trình
 
-Mỗi giai đoạn chỉ bắt đầu khi giai đoạn trước đạt tiêu chí.
+P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ bắt đầu khi các giai đoạn trước đạt tiêu chí.
 
 | Giai đoạn | Làm gì | Xong khi |
 |---|---|---|
 | **P0 Cổng thật** | Thử sandbox, rồi một khoản tiền nhỏ, với ít nhất một cổng Việt Nam và Stripe | Trả tiền, webhook, tra cứu, đối soát đều chạy với cổng thật |
-| **P1 Hợp đồng và bảo mật nền** | Thanh toán đơn hàng, phiên thanh toán, trang chọn cổng, OpenAPI; S1 đến S6 | Khoá plugin không trừ được tiền hay thẻ; bộ kiểm thử chung chạy qua |
+| **P1 Hợp đồng và bảo mật nền** | Thanh toán không qua ví, phiên thanh toán, trang chọn cổng, quy đổi credit, OpenAPI; S1 đến S6 | Trả một đơn mà không sinh ví; credit khoá đúng tỉ lệ; khoá plugin không trừ được thẻ; bộ kiểm thử chung chạy qua |
 | **P2 Bản private** | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
 | **P3 SDK và plugin đầu tiên** | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
-| **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
+| **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
 | **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
 
-**P0 là điều kiện bắt buộc.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
+**P0 phải xong trước khi giao bản nào cho bên thứ ba.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
 
 ### Rủi ro chính
 
@@ -158,11 +180,13 @@ Mỗi giai đoạn chỉ bắt đầu khi giai đoạn trước đạt tiêu ch�
 | Bản trung tâm ngừng làm mọi bên ngừng | Chạy nhiều bản, database dự phòng, webhook xếp hàng gửi lại |
 | Thay đổi API làm hỏng plugin cũ | API có phiên bản, chỉ thêm không bớt trong `v1`, bộ kiểm thử chạy với plugin cũ |
 
-## 7. Quyết định cần chốt
+## 7. Quyết định
 
-| # | Câu hỏi | Đề xuất |
+| # | Nội dung | Trạng thái |
 |---|---|---|
-| D1 | Bên thứ ba trả tiền đơn hàng, nạp ví, hay cả hai? | Cả hai ở private; trung tâm chỉ đơn hàng |
-| D2 | Ở bản trung tâm, tiền về đâu? | Về thẳng tài khoản của từng bên |
-| D3 | Nền tảng nào được làm plugin đầu tiên? | WooCommerce, nếu chưa có khách cụ thể |
-| D4 | Làm cách nào trước? | Private trước, trung tâm sau |
+| D1 | App không làm ví, chỉ làm cầu nối thanh toán cho bên thứ ba | Đã chốt |
+| D2 | Key và tài khoản cổng đứng tên bên thứ ba, tiền về thẳng tài khoản của họ | Đã chốt |
+| D3 | Có API quy đổi tiền thành credit cho bên cần | Đã chốt |
+| D4 | Số dư credit do bên thứ ba giữ; app chỉ tính, khoá và báo | Suy ra từ D1, cần xác nhận |
+| D5 | Private trước, trung tâm sau | Đề xuất |
+| D6 | Plugin đầu tiên là WooCommerce, nếu chưa có khách cụ thể | Đề xuất |
