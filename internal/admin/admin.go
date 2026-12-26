@@ -95,6 +95,7 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
 	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
 	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
+	m("GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV)
 	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.refundForm)
 	m("POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.refund)
 	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)

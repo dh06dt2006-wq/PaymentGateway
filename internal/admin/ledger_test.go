@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/csv"
 	"fmt"
 	"strings"
 	"testing"
@@ -145,5 +146,74 @@ func TestAdminRefund(t *testing.T) {
 	other := strings.Replace(p, "/m/a/", "/m/b/", 1)
 	if code, _ := owner.post(other, "request_id", "r3", "amount", "1", "reason", "x"); code != 404 {
 		t.Error("hoàn được lần trừ của merchant khác", code)
+	}
+}
+
+func TestLedgerCSV(t *testing.T) {
+	e := setup(t)
+	const acct = "=cmd()"
+	for _, m := range []string{"a", "b"} {
+		e.pay(m, e.topup(m, "nap-"+m, 100_000), 100_000, "VND")
+	}
+	_, _, err := e.svc.DebitWallet(e.ctx, e.keys["a"], acct, payment.DebitRequest{RequestID: "-mua,1", Amount: 30_000, Currency: "VND", Description: "@SUM(\"x\")"})
+	e.must(err)
+	_, _, err = e.svc.RefundDebit(e.ctx, e.keys["a"], acct, payment.RefundRequest{RequestID: "hoan-1", DebitRequestID: "-mua,1", Amount: 10_000})
+	e.must(err)
+	b := e.login(account.Viewer)
+	const p = "/admin/m/a/ledger.csv"
+	read := func(path string) [][]string {
+		t.Helper()
+		code, body := b.get(path)
+		body, bom := strings.CutPrefix(body, "\ufeff")
+		rows, err := csv.NewReader(strings.NewReader(body)).ReadAll()
+		if code != 200 || !bom || err != nil {
+			t.Fatal(code, bom, err, body)
+		}
+		return rows[1:]
+	}
+	rows := read(p)
+	if len(rows) != 3 {
+		t.Fatal(rows)
+	}
+	for i, want := range []string{
+		"'=cmd()|refund|false|10000|80000|VND|hoan-1||'-mua,1||",
+		"'=cmd()|debit|false|-30000|70000|VND|'-mua,1|||10000|'@SUM(\"x\")",
+		"'=cmd()|topup|false|100000|100000|VND|nap-a|" + rows[2][8] + "|||",
+	} {
+		if got := strings.Join(rows[i][1:], "|"); got != want || !strings.HasSuffix(rows[i][0], "+07:00") {
+			t.Errorf("dòng %d: %s, muốn %s", i, got, want)
+		}
+	}
+	if rows[2][8] == "" {
+		t.Error("thiếu mã giao dịch")
+	}
+	if _, body := b.get("/admin/m/a/ledger?type=debit"); !strings.Contains(body, "/ledger.csv?type=debit\"") {
+		t.Error("link xuất không giữ bộ lọc")
+	}
+	if rows := read(p + "?type=debit&account=%3Dcmd%28%29"); len(rows) != 1 || rows[0][2] != "debit" {
+		t.Error(rows)
+	}
+	if rows := read(p + "?account=khac"); len(rows) != 0 {
+		t.Error(rows)
+	}
+	if code, _ := b.get(p + "?from=xx"); code != 400 {
+		t.Error("ngày sai", code)
+	}
+	if code, _ := b.get("/admin/m/b/ledger.csv"); code != 404 {
+		t.Error("xuất được của merchant khác", code)
+	}
+
+	// Nhiều hơn hai lô: đủ dòng, không trùng.
+	_, err = e.db.Exec(e.ctx, `WITH d AS (INSERT INTO wallet_debits (merchant_id, api_key_id, request_id, account_ref, currency, amount)
+			SELECT $1, $2, 'lo-' || i, $3, 'VND', 1 FROM generate_series(1,2500) i RETURNING id)
+		INSERT INTO ledger_entries (merchant_id, wallet_id, debit_id, amount, balance_after)
+			SELECT $1, w.id, d.id, -1, 0 FROM d, wallets w WHERE w.merchant_id=$1 AND w.account_ref=$3`, e.ids["a"], e.keys["a"].APIKeyID, acct)
+	e.must(err)
+	seen := map[string]bool{}
+	for _, r := range read(p) {
+		seen[r[7]] = true
+	}
+	if n := len(read(p)); n != 2503 || len(seen) != 2503 {
+		t.Error("số dòng", n, "không trùng", len(seen))
 	}
 }

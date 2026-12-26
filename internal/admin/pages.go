@@ -232,26 +232,44 @@ func cell(s string) string {
 	return s
 }
 
-func (u *ui) exportCSV(w http.ResponseWriter, r *http.Request, p page) {
-	f, err := filter(r.URL.Query())
-	if err != nil {
-		u.fail(w, r, p, err)
-		return
-	}
-	f.Limit, f.After = 1000, ""
-	items, err := u.svc.ListTransactions(r.Context(), p.Merchant.ID, f)
+// sendCSV gửi file theo từng lô; next trả more=false ở lô cuối.
+func (u *ui) sendCSV(w http.ResponseWriter, r *http.Request, p page, name string, header []string, next func() (rows [][]string, more bool, err error)) {
+	rows, more, err := next()
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="giao-dich-`+p.Merchant.Code+`.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`-`+p.Merchant.Code+`.csv"`)
 	w.Write([]byte("\ufeff")) // để Excel nhận UTF-8
 	c := csv.NewWriter(w)
-	c.Write([]string{"ref", "request_id", "account_ref", "channel", "status", "amount", "paid_amount", "currency",
-		"provider_txn_id", "description", "created_at", "paid_at"})
+	c.Write(header)
 	for {
+		c.WriteAll(rows)
+		if !more || c.Error() != nil {
+			return
+		}
+		rc.SetWriteDeadline(time.Now().Add(time.Minute)) // file dài: gia hạn theo từng lô
+		if rows, more, err = next(); err != nil {
+			u.log.Error("xuất CSV dở dang", "err", err)
+			panic(http.ErrAbortHandler) // ngắt kết nối để trình duyệt báo lỗi, không để file thiếu trông như đủ
+		}
+	}
+}
+
+const csvBatch = 1000
+
+func (u *ui) exportCSV(w http.ResponseWriter, r *http.Request, p page) {
+	f, err := filter(r.URL.Query())
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	f.Limit, f.After = csvBatch, ""
+	u.sendCSV(w, r, p, "giao-dich", []string{"ref", "request_id", "account_ref", "channel", "status", "amount", "paid_amount", "currency",
+		"provider_txn_id", "description", "created_at", "paid_at"}, func() (rows [][]string, more bool, err error) {
+		items, err := u.svc.ListTransactions(r.Context(), p.Merchant.ID, f)
 		for _, t := range items {
 			paid, paidAt := "", ""
 			if t.PaidAmount != nil {
@@ -260,20 +278,12 @@ func (u *ui) exportCSV(w http.ResponseWriter, r *http.Request, p page) {
 			if t.PaidAt != nil {
 				paidAt = t.PaidAt.In(vnTime).Format(time.RFC3339)
 			}
-			c.Write([]string{t.Ref, cell(t.RequestID), cell(t.AccountRef), t.ChannelCode, t.Status, strconv.FormatInt(t.Amount, 10),
+			rows = append(rows, []string{t.Ref, cell(t.RequestID), cell(t.AccountRef), t.ChannelCode, t.Status, strconv.FormatInt(t.Amount, 10),
 				paid, t.Currency, cell(t.ProviderTxnID), cell(t.Description), t.CreatedAt.In(vnTime).Format(time.RFC3339), paidAt})
+			f.After = t.Ref
 		}
-		c.Flush()
-		if len(items) < f.Limit || c.Error() != nil {
-			return
-		}
-		rc.SetWriteDeadline(time.Now().Add(time.Minute)) // file dài: gia hạn theo từng lô
-		f.After = items[len(items)-1].Ref
-		if items, err = u.svc.ListTransactions(r.Context(), p.Merchant.ID, f); err != nil {
-			u.log.Error("xuất CSV dở dang", "err", err)
-			panic(http.ErrAbortHandler) // ngắt kết nối để trình duyệt báo lỗi, không để file thiếu trông như đủ
-		}
-	}
+		return rows, len(items) == csvBatch, err
+	})
 }
 
 type detailData struct {

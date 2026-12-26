@@ -25,6 +25,6 @@
   <td class="nowrap">{{entry .Type}}{{if .Auto}} tự động{{end}}</td>
   <td>{{if .Ref}}<a href="{{$b}}/t/{{.Ref}}">{{if .Auto}}{{.Ref}}{{else}}{{.RequestID}}{{end}}</a>{{else}}{{.RequestID}}{{end}}{{if .DebitRequestID}}<br><small>hoàn cho lần trừ {{.DebitRequestID}}</small>{{end}}{{if .Description}}<br><small>{{.Description}}</small>{{end}}{{if and $admin .CanRefund}}<br><a href="{{$b}}/debits/{{.DebitID}}/refund">Hoàn lại</a>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
-<p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}</p>
+<p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}<a href="{{$d.CSVURL}}">Xuất CSV theo bộ lọc</a></p>
 {{else}}<p class="empty">Không có thay đổi số dư nào khớp bộ lọc.</p>{{end}}
 {{end}}
