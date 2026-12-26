@@ -9,8 +9,10 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,7 +46,9 @@ type env struct {
 
 type browser struct {
 	*env
-	c *http.Client
+	c               *http.Client
+	pw, email, totp string
+	recovery        []string
 }
 
 func setup(t *testing.T) *env {
@@ -57,7 +61,7 @@ func setup(t *testing.T) *env {
 	}
 	e.mock = mock.New("http://x")
 	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), k, "http://x", log)
-	e.acc = account.New(e.db)
+	e.acc = account.New(e.db, k)
 	e.kr = k
 	e.hook = notify.New(e.db, k, true, log)
 	ctx, cancel := context.WithCancel(e.ctx)
@@ -99,11 +103,26 @@ func (e *env) login(role account.Role) *browser {
 		e.must(e.acc.SetMember(e.ctx, audit.CLI, e.ids["a"], email, role))
 	}
 	jar, _ := cookiejar.New(nil)
-	b := &browser{e, &http.Client{Jar: jar}}
-	if code, body := b.post("/admin/login", "email", email, "password", pw); code != 200 || !strings.Contains(body, "Đăng xuất") {
+	b := &browser{env: e, c: &http.Client{Jar: jar}}
+	code, body := b.post("/admin/login", "email", email, "password", pw)
+	b.pw, b.email, b.totp = pw, email, totpKey.FindString(body)
+	if code != 200 || b.totp == "" {
+		e.Fatal("lần đầu đăng nhập phải thiết lập hai bước", code, body)
+	}
+	if code, body = b.post("/admin/2fa", "code", b.code(0)); code != 200 || !strings.Contains(body, "Mã dự phòng") {
 		e.Fatal(code, body)
 	}
+	b.recovery = recoveryCode.FindAllString(body, -1)
 	return b
+}
+
+var (
+	totpKey      = regexp.MustCompile(`\b[A-Z2-7]{32}\b`)
+	recoveryCode = regexp.MustCompile(`(?m)\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b`)
+)
+
+func (b *browser) code(shift int64) string {
+	return account.TOTP(b.totp, account.Step(time.Now())+shift)
 }
 
 func (b *browser) read(res *http.Response, err error) (int, string) {
@@ -216,7 +235,7 @@ func TestRolesAndIsolation(t *testing.T) {
 		t.Error("quản trị nền tảng phải xem được mọi merchant", code)
 	}
 	// Chưa đăng nhập thì về trang đăng nhập.
-	anon := &browser{e, &http.Client{}}
+	anon := &browser{env: e, c: &http.Client{}}
 	if _, body := anon.get("/admin/m/a"); !strings.Contains(body, "Đăng nhập quản trị") {
 		t.Error("khách xem được trang merchant")
 	}
@@ -333,7 +352,7 @@ func TestSessionsAndCSRF(t *testing.T) {
 	if code, _ := root.get("/admin/users"); code != 200 {
 		t.Error("tự khoá được chính mình", code)
 	}
-	anon := &browser{e, &http.Client{}}
+	anon := &browser{env: e, c: &http.Client{}}
 	for i := range 11 {
 		want := 401
 		if i == 10 {

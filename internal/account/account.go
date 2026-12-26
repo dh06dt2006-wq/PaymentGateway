@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
 const (
@@ -55,6 +56,8 @@ type User struct {
 	Email           string
 	IsPlatformAdmin bool
 	Enabled         bool
+	HasTOTP         bool
+	ConfirmedAt     *time.Time // lần nhập mã gần nhất của phiên này; nil: mới qua mật khẩu
 }
 
 func (u User) Actor() audit.Actor { return audit.Actor{UserID: u.ID, Name: u.Email} }
@@ -69,18 +72,19 @@ type Merchant struct {
 
 type Service struct {
 	db    *pgxpool.Pool
+	keys  *secret.Keyring
 	dummy []byte
 
 	mu    sync.Mutex
 	fails map[string][]time.Time
 }
 
-func New(db *pgxpool.Pool) *Service {
+func New(db *pgxpool.Pool, keys *secret.Keyring) *Service {
 	h, err := bcrypt.GenerateFromPassword([]byte(rand.Text()), bcrypt.DefaultCost)
 	if err != nil {
 		panic(err)
 	}
-	return &Service{db: db, dummy: h, fails: map[string][]time.Time{}}
+	return &Service{db: db, keys: keys, dummy: h, fails: map[string][]time.Time{}}
 }
 
 func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
@@ -119,7 +123,7 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, 
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled FROM admin_users ORDER BY email`)
+	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled, totp_enabled, NULL::timestamptz FROM admin_users ORDER BY email`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +214,13 @@ func (s *Service) fail(key string) {
 	s.fails[key] = append(s.fails[key], time.Now())
 }
 
-// Login trả token phiên. Số lần sai đếm theo email + IP trong bộ nhớ của tiến trình.
+func (s *Service) clear(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.fails, key)
+}
+
+// Login trả token của phiên chưa hoàn tất: còn phải nhập mã hai bước. Số lần sai đếm theo email + IP trong bộ nhớ của tiến trình.
 func (s *Service) Login(ctx context.Context, email, password, ip string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	key := email + "|" + ip
@@ -229,27 +239,23 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 		s.fail(key)
 		return "", ErrBadLogin
 	}
-	s.mu.Lock()
-	delete(s.fails, key)
-	s.mu.Unlock()
+	s.clear(key)
 	token := rand.Text() + rand.Text()
 	return token, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE expires_at < now()`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`,
-			hashToken(token), u.ID, time.Now().Add(SessionTTL)); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, u.Actor(), 0, "user.login", u.Email, ip)
+		_, err := tx.Exec(ctx, `INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`,
+			hashToken(token), u.ID, time.Now().Add(pendingTTL))
+		return err
 	})
 }
 
 func (s *Service) Session(ctx context.Context, token string) (User, bool, error) {
 	var u User
-	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.is_platform_admin, u.enabled FROM admin_sessions s
+	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.is_platform_admin, u.enabled, u.totp_enabled, s.confirmed_at FROM admin_sessions s
 		JOIN admin_users u ON u.id = s.user_id WHERE s.token_hash=$1 AND s.expires_at > now() AND u.enabled`,
-		hashToken(token)).Scan(&u.ID, &u.Email, &u.IsPlatformAdmin, &u.Enabled)
+		hashToken(token)).Scan(&u.ID, &u.Email, &u.IsPlatformAdmin, &u.Enabled, &u.HasTOTP, &u.ConfirmedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, false, nil
 	}

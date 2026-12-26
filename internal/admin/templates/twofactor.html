@@ -1,0 +1,26 @@
+{{define "title"}}Xác thực hai bước{{end}}
+{{define "main"}}{{$d := .Data}}
+{{if $d.Recovery}}
+<h1>Đã bật xác thực hai bước</h1>
+<div class="note once"><strong>Mã dự phòng</strong><pre>{{range $d.Recovery}}{{.}}
+{{end}}</pre>Chỉ hiện một lần. Mỗi mã dùng được một lần khi bạn không có điện thoại. Hãy cất ở nơi khác điện thoại.</div>
+<p><a href="{{$d.Next}}">Tôi đã lưu mã, vào trang quản trị</a></p>
+{{else if $d.Setup}}
+<h1>Thiết lập xác thực hai bước</h1>
+<p>Trang này quản lý key nhận tiền nên mọi tài khoản đều phải bật. Dùng ứng dụng xác thực như Google Authenticator, Microsoft Authenticator hoặc 1Password để quét mã.</p>
+{{$d.QR}}
+<details><summary>Không quét được</summary><p>Nhập khoá này vào ứng dụng:</p><code class="secret">{{$d.Secret}}</code></details>
+{{template "code" $d}}
+{{else}}
+<h1>{{if .User.ConfirmedAt}}Xác nhận lại{{else}}Nhập mã hai bước{{end}}</h1>
+<p>{{if .User.ConfirmedAt}}Thao tác này nhạy cảm nên cần mã mới từ ứng dụng xác thực.{{else}}Mở ứng dụng xác thực và nhập mã 6 số.{{end}}</p>
+{{template "code" $d}}
+<p class="hint">Mất điện thoại thì nhập một mã dự phòng. Không còn mã nào thì nhờ quản trị nền tảng gỡ xác thực hai bước.</p>
+{{end}}
+{{if not .User.ConfirmedAt}}{{if not $d.Recovery}}<form method="post" action="/admin/logout"><button class="link">Đăng nhập bằng tài khoản khác</button></form>{{end}}{{end}}
+{{end}}
+{{define "code"}}<form method="post" action="/admin/2fa" class="stack code">
+  <input type="hidden" name="next" value="{{.Next}}">
+  <label>Mã xác thực <input name="code" autocomplete="one-time-code" {{if .Setup}}inputmode="numeric" {{end}}maxlength="24" required autofocus></label>
+  <div><button>Xác nhận</button></div>
+</form>{{end}}

@@ -3,6 +3,7 @@ package audit
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,33 @@ type execer interface {
 func Write(ctx context.Context, db execer, a Actor, merchantID int64, action, target, detail string) error {
 	_, err := db.Exec(ctx, `INSERT INTO audit_logs (merchant_id, user_id, actor, action, target, detail)
 		VALUES (nullif($1::bigint,0), nullif($2::bigint,0), $3,$4,$5,$6)`, merchantID, a.UserID, a.Name, action, target, detail)
+	if err != nil {
+		return err
+	}
+	what, ok := notices[action]
+	if !ok {
+		return nil
+	}
+	body := fmt.Sprintf("%s\nĐối tượng: %s\nNgười làm: %s\nLúc: %s (giờ Việt Nam)\n\nNếu bạn không biết về thay đổi này, hãy đăng nhập kiểm tra trang Nhật ký ngay.",
+		what, target, a.Name, time.Now().In(time.FixedZone("ICT", 7*3600)).Format("02/01/2006 15:04:05"))
+	// Thay đổi của merchant: báo mọi người có quyền Quản trị ở đó. Thay đổi tài khoản: báo chính chủ.
+	_, err = db.Exec(ctx, `INSERT INTO mails (recipient, subject, body)
+		SELECT u.email, $4 || coalesce(' (' || (SELECT name FROM merchants WHERE id=$1) || ')', ''), $5 FROM admin_users u
+		WHERE u.enabled AND CASE WHEN $1 = 0 THEN u.email = $2 ELSE EXISTS (SELECT 1 FROM merchant_users mu WHERE mu.merchant_id=$1 AND mu.user_id=u.id AND mu.role=$3) END`,
+		merchantID, target, "admin", what, body)
 	return err
+}
+
+// notices là các thao tác được báo qua email khi máy chủ có cấu hình SMTP.
+var notices = map[string]string{
+	"channel.create": "Kênh thanh toán mới", "channel.update": "Kênh thanh toán bị sửa",
+	"api_key.create": "API key mới", "api_key.revoke": "API key bị thu hồi",
+	"webhook.update": "URL webhook bị đổi", "webhook.replace_secret": "Khoá ký webhook bị đổi",
+	"return_origins.set": "Tên miền quay về bị đổi", "credit_rule.set": "Quy tắc credit bị đổi", "credit_rule.remove": "Quy tắc credit ngừng dùng",
+	"merchant.wallet": "Chế độ giữ số dư bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ",
+	"debit.refund": "Hoàn lại một lần trừ số dư", "review.approve": "Duyệt giao dịch lệch tiền",
+	"user.reset_password": "Mật khẩu của bạn bị đặt lại", "user.change_password": "Mật khẩu của bạn đã đổi",
+	"user.totp_enable": "Đã bật xác thực hai bước", "user.totp_reset": "Xác thực hai bước của bạn bị gỡ", "user.recovery_code": "Mã dự phòng của bạn vừa được dùng để đăng nhập",
 }
 
 type Entry struct {

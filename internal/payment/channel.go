@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
@@ -230,7 +231,11 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 			return err
 		}
 		changed += n
-		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d kênh, API key và khoá webhook", changed))
+		if n, err = account.RotateKeys(ctx, tx, s.keys); err != nil {
+			return err
+		}
+		changed += n
+		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d khoá", changed))
 	})
 	return changed, err
 }

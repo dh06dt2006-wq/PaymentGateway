@@ -30,6 +30,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/vnpay"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/zalopay"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/mail"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
@@ -40,6 +41,7 @@ import (
 const usage = `Cách dùng: server [lệnh]
   serve            chạy dịch vụ (mặc định)
   create-admin     -email; tạo quản trị nền tảng, in mật khẩu một lần
+  reset-2fa        -email; gỡ xác thực hai bước khi mất điện thoại
   create-merchant  -code -name
   create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
@@ -76,7 +78,7 @@ func run() error {
 	days := fs.Int("days", 365, "hạn dùng API key, 0 là không hết hạn")
 	bearer := fs.Bool("bearer", false, "gửi thẳng key thay vì ký từng yêu cầu")
 	switch cmd {
-	case "serve", "create-admin", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
+	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
 	default:
 		return errors.New(usage)
 	}
@@ -151,26 +153,37 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("đã mã hoá lại %d kênh, API key và khoá webhook\n", n)
+		fmt.Printf("đã mã hoá lại %d khoá\n", n)
 	case "create-admin":
-		pw, err := account.New(db).CreateUser(ctx, audit.CLI, *email, true)
+		pw, err := account.New(db, cfg.Keys).CreateUser(ctx, audit.CLI, *email, true)
 		if err != nil {
 			return err
 		}
 		fmt.Println("mật khẩu:", pw)
 		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.PublicURL+"/admin/")
+	case "reset-2fa":
+		acc := account.New(db, cfg.Keys)
+		id, err := acc.UserID(ctx, *email)
+		if err == nil {
+			err = acc.ResetTOTP(ctx, audit.CLI, id)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println("đã gỡ, lần đăng nhập sau phải thiết lập lại")
 	case "serve":
 		ctx, cancel := context.WithCancel(ctx)
 		rec := recon.New(ctx, db, svc, log)
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()
 		hooks := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log)
-		ui := admin.Handler(db, svc, account.New(db), rec, hooks, strings.HasPrefix(cfg.PublicURL, "https://"), log)
+		ui := admin.Handler(db, svc, account.New(db, cfg.Keys), rec, hooks, strings.HasPrefix(cfg.PublicURL, "https://"), log)
 		return serve(ctx, cfg.ListenAddr, web.TrustProxies(cfg.TrustedProxies, web.Handler(svc, log, ui, mockPay)),
 			[]func(context.Context){
 				func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) },
 				func(ctx context.Context) { jobs.Autopay(ctx, svc, log) },
 				func(ctx context.Context) { jobs.Deliver(ctx, hooks, log) },
+				func(ctx context.Context) { mail.Run(ctx, db, cfg.Mail, log) },
 			}, log)
 	}
 	return nil

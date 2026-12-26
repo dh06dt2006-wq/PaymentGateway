@@ -7,7 +7,7 @@
 {{block "head" .}}{{end}}<link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
-{{if .User.ID}}
+{{if .User.ConfirmedAt}}
 <header class="top">
   <a class="brand" href="/admin/">PaymentGateway</a>
   {{if .Merchant}}<span class="where">{{.Merchant.Name}}</span>{{end}}
@@ -39,7 +39,7 @@
 {{end}}
 </nav>
 {{end}}
-<main{{if not .User.ID}} class="narrow"{{end}}>
+<main{{if not .User.ConfirmedAt}} class="narrow"{{end}}>
 {{if .Msg}}<p class="note ok" role="status">{{.Msg}}</p>{{end}}
 {{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
 {{template "main" .}}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/mail"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
@@ -23,6 +24,7 @@ type Config struct {
 	// AllowPrivateWebhooks cho webhook gửi tới http và mạng nội bộ.
 	AllowPrivateWebhooks bool
 	TrustedProxies       []netip.Prefix // reverse proxy được tin khi đọc X-Forwarded-For
+	Mail                 *mail.Config   // nil: không gửi email
 	ReconAt              time.Duration  // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
 
@@ -47,6 +49,10 @@ func Load() (Config, error) {
 			return c, errors.New("TRUSTED_PROXIES phải là danh sách CIDR, ví dụ 10.0.0.0/8,127.0.0.1/32")
 		}
 		c.TrustedProxies = append(c.TrustedProxies, p)
+	}
+	var merr error
+	if c.Mail, merr = mail.ParseURL(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM")); merr != nil {
+		return c, merr
 	}
 	c.ReconAt = time.Hour
 	switch v := os.Getenv("RECON_DAILY_AT"); v {

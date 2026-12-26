@@ -114,6 +114,12 @@ func (u *ui) userAction(w http.ResponseWriter, r *http.Request, p page) {
 			u.showUsers(w, r, p, usersData{Email: r.PostFormValue("email"), Password: pw})
 			return
 		}
+	case "reset-2fa":
+		if id == p.User.ID {
+			err = account.Error("Không thể tự gỡ xác thực hai bước của mình. Nhờ quản trị khác hoặc dùng lệnh reset-2fa trên máy chủ.")
+		} else {
+			err = u.acc.ResetTOTP(r.Context(), p.User.Actor(), id)
+		}
 	case "enable", "disable":
 		err = u.acc.SetUserEnabled(r.Context(), p.User.Actor(), id, r.PathValue("action") == "enable")
 	default:

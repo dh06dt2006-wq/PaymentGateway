@@ -7,7 +7,6 @@ import (
 	"errors"
 	"html/template"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -52,7 +51,7 @@ func (p page) Can(role string) bool {
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
 	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.",
-	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
@@ -76,15 +75,17 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	})
 	mux.HandleFunc("POST /admin/login", u.login)
 	mux.HandleFunc("GET /admin/{$}", u.user(u.home))
-	mux.HandleFunc("POST /admin/logout", u.user(u.logout))
+	mux.HandleFunc("POST /admin/logout", u.logout)
+	mux.HandleFunc("GET /admin/2fa", u.twoFactor)
+	mux.HandleFunc("POST /admin/2fa", u.twoFactor)
 	mux.HandleFunc("GET /admin/password", u.user(u.password))
 	mux.HandleFunc("POST /admin/password", u.user(u.password))
 
-	mux.HandleFunc("POST /admin/merchants", u.platform(u.createMerchant))
+	mux.HandleFunc("POST /admin/merchants", u.platform(u.sensitive(u.createMerchant)))
 	mux.HandleFunc("POST /admin/m/{m}/enabled", u.platform(u.merchantEnabled))
 	mux.HandleFunc("GET /admin/users", u.platform(u.users))
-	mux.HandleFunc("POST /admin/users", u.platform(u.users))
-	mux.HandleFunc("POST /admin/users/{id}/{action}", u.platform(u.userAction))
+	mux.HandleFunc("POST /admin/users", u.platform(u.sensitive(u.users)))
+	mux.HandleFunc("POST /admin/users/{id}/{action}", u.platform(u.sensitive(u.userAction)))
 	mux.HandleFunc("GET /admin/audit", u.platform(u.platformAudit))
 
 	m := func(pattern string, need account.Role, h pageFunc) { mux.HandleFunc(pattern, u.merchant(need, h)) }
@@ -92,16 +93,16 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/transactions.csv", account.Viewer, u.exportCSV)
 	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
-	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
+	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.sensitive(u.review))
 	m("GET /admin/m/{m}/payments", account.Viewer, u.payments)
 	m("GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment)
 	m("POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment)
-	m("GET /admin/m/{m}/integration", account.Admin, u.integration)
-	m("POST /admin/m/{m}/integration/{part}", account.Admin, u.setIntegration)
+	m("GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration))
+	m("POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration))
 	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
 	m("GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV)
-	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.refundForm)
-	m("POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.refund)
+	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refundForm))
+	m("POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refund))
 	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)
 	m("POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI)
 	m("POST "+uploadPattern, account.Operator, u.reconUpload)
@@ -109,26 +110,26 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart)
 	m("POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve)
 	m("GET /admin/m/{m}/autopay", account.Viewer, u.autopay)
-	m("POST /admin/m/{m}/autopay", account.Admin, u.createAutopay)
+	m("POST /admin/m/{m}/autopay", account.Admin, u.sensitive(u.createAutopay))
 	m("POST /admin/m/{m}/autopay/{id}/{action}", account.Admin, u.setAutopay)
 	m("POST /admin/m/{m}/autopay/cards/{id}/remove", account.Admin, u.removeCard)
 	m("GET /admin/m/{m}/webhook", account.Operator, u.webhook)
-	m("POST /admin/m/{m}/webhook/url", account.Admin, u.webhookURL)
-	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.webhookSecret)
-	m("POST /admin/m/{m}/webhook/drop-secret", account.Admin, u.webhookDropSecret)
+	m("POST /admin/m/{m}/webhook/url", account.Admin, u.sensitive(u.webhookURL))
+	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.sensitive(u.webhookSecret))
+	m("POST /admin/m/{m}/webhook/drop-secret", account.Admin, u.sensitive(u.webhookDropSecret))
 	m("POST /admin/m/{m}/webhook/ping", account.Operator, u.webhookPing)
 	m("POST /admin/m/{m}/webhook/{id}/retry", account.Operator, u.webhookRetry)
 	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
-	m("GET /admin/m/{m}/channels/new", account.Admin, u.newChannel)
-	m("POST /admin/m/{m}/channels/new", account.Admin, u.newChannel)
-	m("GET /admin/m/{m}/channels/{code}/edit", account.Admin, u.editChannel)
-	m("POST /admin/m/{m}/channels/{code}/edit", account.Admin, u.editChannel)
-	m("GET /admin/m/{m}/keys", account.Admin, u.keys)
-	m("POST /admin/m/{m}/keys", account.Admin, u.keys)
-	m("POST /admin/m/{m}/keys/{id}/revoke", account.Admin, u.revokeKey)
+	m("GET /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel))
+	m("POST /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel))
+	m("GET /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel))
+	m("POST /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel))
+	m("GET /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys))
+	m("POST /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys))
+	m("POST /admin/m/{m}/keys/{id}/revoke", account.Admin, u.sensitive(u.revokeKey))
 	m("GET /admin/m/{m}/members", account.Admin, u.members)
-	m("POST /admin/m/{m}/members", account.Admin, u.members)
-	m("POST /admin/m/{m}/members/{id}/remove", account.Admin, u.removeMember)
+	m("POST /admin/m/{m}/members", account.Admin, u.sensitive(u.members))
+	m("POST /admin/m/{m}/members/{id}/remove", account.Admin, u.sensitive(u.removeMember))
 	m("GET /admin/m/{m}/audit", account.Admin, u.audit)
 
 	csrf := http.NewCrossOriginProtection() // chặn POST từ trang khác nguồn
@@ -155,6 +156,10 @@ func (u *ui) user(next pageFunc) http.HandlerFunc {
 			usr, ok, err := u.acc.Session(r.Context(), c.Value)
 			if err != nil {
 				u.fail(w, r, page{}, err)
+				return
+			}
+			if ok && usr.ConfirmedAt == nil { // mới đúng mật khẩu
+				http.Redirect(w, r, "/admin/2fa", http.StatusSeeOther)
 				return
 			}
 			if ok {
@@ -257,7 +262,7 @@ func done(w http.ResponseWriter, r *http.Request, path, msg string) {
 func (p page) base() string { return "/admin/m/" + p.Merchant.Code }
 
 func (u *ui) login(w http.ResponseWriter, r *http.Request) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := remoteIP(r)
 	email := r.PostFormValue("email")
 	token, err := u.acc.Login(r.Context(), email, r.PostFormValue("password"), ip)
 	if err != nil {
@@ -274,7 +279,7 @@ func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.cookie(w, token, int(account.SessionTTL.Seconds()))
-	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/2fa", http.StatusSeeOther)
 }
 
 func (u *ui) cookie(w http.ResponseWriter, v string, maxAge int) {
@@ -282,11 +287,12 @@ func (u *ui) cookie(w http.ResponseWriter, v string, maxAge int) {
 		HttpOnly: true, Secure: u.secure, SameSite: http.SameSiteLaxMode})
 }
 
-func (u *ui) logout(w http.ResponseWriter, r *http.Request, p page) {
-	c, _ := r.Cookie(cookieName)
-	if err := u.acc.Logout(r.Context(), c.Value); err != nil {
-		u.fail(w, r, p, err)
-		return
+func (u *ui) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		if err := u.acc.Logout(r.Context(), c.Value); err != nil {
+			u.fail(w, r, page{}, err)
+			return
+		}
 	}
 	u.cookie(w, "", -1)
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
@@ -371,5 +377,5 @@ var funcs = template.FuncMap{
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
-		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
+		"user.totp_enable": "Bật xác thực hai bước", "user.totp_reset": "Gỡ xác thực hai bước", "user.recovery_code": "Dùng mã dự phòng", "user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

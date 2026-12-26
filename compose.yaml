@@ -28,6 +28,9 @@ services:
       ENABLE_MOCK: ${ENABLE_MOCK:-}
       RECON_DAILY_AT: ${RECON_DAILY_AT:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     ports:
       - "127.0.0.1:8080:8080" # chỉ mở trên máy này; reverse proxy trỏ vào đây
     read_only: true
