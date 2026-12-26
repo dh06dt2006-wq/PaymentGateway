@@ -176,12 +176,19 @@ func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (
 	var id int64
 	for attempt := 0; ; attempt++ {
 		req.Ref = newRef(now)
-		err = s.db.QueryRow(ctx, `INSERT INTO transactions (merchant_id, api_key_id, channel_id, ref, request_id,
+		err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+			if r.CardID != "" && r.paymentID == 0 { // thanh toán đã tính hạn mức lúc tạo
+				if err := chargeLimit(ctx, tx, caller, ch.Currency, r.Amount); err != nil {
+					return err
+				}
+			}
+			return tx.QueryRow(ctx, `INSERT INTO transactions (merchant_id, api_key_id, channel_id, ref, request_id,
 			account_ref, amount, currency, description, return_url, expires_at, created_at, card_id, autopay_id, payment_id)
 			VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13::bigint,0),nullif($14::bigint,0),nullif($15::bigint,0))
 			ON CONFLICT ON CONSTRAINT transactions_request_key DO NOTHING RETURNING id`,
-			caller.MerchantID, caller.APIKeyID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
-			r.Description, r.ReturnURL, req.ExpiresAt, now, card.ID, r.autopayID, r.paymentID).Scan(&id)
+				caller.MerchantID, caller.APIKeyID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
+				r.Description, r.ReturnURL, req.ExpiresAt, now, card.ID, r.autopayID, r.paymentID).Scan(&id)
+		})
 		if uniqueViolation(err, "transactions_ref_key") && attempt < 5 {
 			continue
 		}

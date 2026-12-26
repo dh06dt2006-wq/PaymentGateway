@@ -74,7 +74,7 @@ func (u *ui) createAutopay(w http.ResponseWriter, r *http.Request, p page) {
 			q.StartAt = &t
 		}
 	}
-	if _, _, err := u.svc.CreateAutopay(r.Context(), p.User.Actor(), p.Merchant.ID, q); err != nil {
+	if _, _, err := u.svc.CreateAutopay(r.Context(), p.User.Actor(), payment.Caller{MerchantID: p.Merchant.ID}, q); err != nil {
 		var ok bool
 		if p.Err, ok = userError(err); !ok {
 			u.fail(w, r, p, err)

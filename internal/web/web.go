@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -22,43 +23,44 @@ const (
 )
 
 type server struct {
-	svc *payment.Service
-	log *slog.Logger
+	svc                        *payment.Service
+	log                        *slog.Logger
+	perIP, perKey, perMerchant *limiter
 }
 
 // Handler dựng router. admin là giao diện quản trị (có thể nil). mockPay khác nil thì mở trang thanh toán giả lập.
 func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler) http.Handler {
-	s := &server{svc, log}
+	s := &server{svc: svc, log: log, perIP: newLimiter(30, 200), perKey: newLimiter(20, 100), perMerchant: newLimiter(50, 300)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
-	mux.HandleFunc("POST /api/v1/payments", s.auth(s.createPayment))
-	mux.HandleFunc("GET /api/v1/payments", s.auth(s.listPayments))
-	mux.HandleFunc("GET /api/v1/payments/{id}", s.auth(s.getPayment))
-	mux.HandleFunc("POST /api/v1/payments/{id}/credit_ack", s.auth(s.ackCredit))
-	mux.HandleFunc("POST /api/v1/credit_quotes", s.auth(s.quoteCredit))
-	mux.HandleFunc("GET /api/v1/credit_rules", s.auth(s.creditRules))
+	mux.HandleFunc("POST /api/v1/payments", s.auth("", s.createPayment))
+	mux.HandleFunc("GET /api/v1/payments", s.auth(payment.ScopeRead, s.listPayments))
+	mux.HandleFunc("GET /api/v1/payments/{id}", s.auth(payment.ScopeRead, s.getPayment))
+	mux.HandleFunc("POST /api/v1/payments/{id}/credit_ack", s.auth(payment.ScopeCheckout, s.ackCredit))
+	mux.HandleFunc("POST /api/v1/credit_quotes", s.auth(payment.ScopeCheckout, s.quoteCredit))
+	mux.HandleFunc("GET /api/v1/credit_rules", s.auth(payment.ScopeCheckout, s.creditRules))
 	mux.HandleFunc("GET /pay/style.css", checkoutCSS)
-	mux.HandleFunc("GET /pay/{id}", s.checkout)
-	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.startPayment)))
-	mux.HandleFunc("POST /api/v1/topups", s.auth(wallet(s.createTopup)))
-	mux.HandleFunc("GET /api/v1/topups/{ref}", s.auth(s.getTopup))
-	mux.HandleFunc("GET /api/v1/transactions", s.auth(s.listTransactions))
-	mux.HandleFunc("GET /api/v1/channels", s.auth(s.listChannels))
-	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(wallet(s.getWallet)))
-	mux.HandleFunc("POST /api/v1/wallets/{account}/debits", s.auth(wallet(s.debitWallet)))
-	mux.HandleFunc("POST /api/v1/wallets/{account}/refunds", s.auth(wallet(s.refundDebit)))
-	mux.HandleFunc("POST /api/v1/cards", s.auth(s.setupCard))
-	mux.HandleFunc("GET /api/v1/cards", s.auth(s.listCards))
-	mux.HandleFunc("GET /api/v1/cards/{id}", s.auth(s.getCard))
-	mux.HandleFunc("DELETE /api/v1/cards/{id}", s.auth(s.removeCard))
-	mux.HandleFunc("POST /api/v1/autopays", s.auth(s.createAutopay))
-	mux.HandleFunc("GET /api/v1/autopays", s.auth(s.listAutopays))
-	mux.HandleFunc("GET /api/v1/autopays/{id}", s.auth(s.getAutopay))
-	mux.HandleFunc("POST /api/v1/autopays/{id}/{action}", s.auth(s.setAutopay))
-	mux.HandleFunc("GET /return/card/{id}", s.cardReturned)
+	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
+	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
+	mux.HandleFunc("POST /api/v1/topups", s.auth(payment.ScopeWallet, wallet(s.createTopup)))
+	mux.HandleFunc("GET /api/v1/topups/{ref}", s.auth(payment.ScopeRead, s.getTopup))
+	mux.HandleFunc("GET /api/v1/transactions", s.auth(payment.ScopeRead, s.listTransactions))
+	mux.HandleFunc("GET /api/v1/channels", s.auth(payment.ScopeRead, s.listChannels))
+	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(payment.ScopeWallet, wallet(s.getWallet)))
+	mux.HandleFunc("POST /api/v1/wallets/{account}/debits", s.auth(payment.ScopeWallet, wallet(s.debitWallet)))
+	mux.HandleFunc("POST /api/v1/wallets/{account}/refunds", s.auth(payment.ScopeWallet, wallet(s.refundDebit)))
+	mux.HandleFunc("POST /api/v1/cards", s.auth(payment.ScopeCharge, s.setupCard))
+	mux.HandleFunc("GET /api/v1/cards", s.auth(payment.ScopeCharge, s.listCards))
+	mux.HandleFunc("GET /api/v1/cards/{id}", s.auth(payment.ScopeCharge, s.getCard))
+	mux.HandleFunc("DELETE /api/v1/cards/{id}", s.auth(payment.ScopeCharge, s.removeCard))
+	mux.HandleFunc("POST /api/v1/autopays", s.auth(payment.ScopeCharge, s.createAutopay))
+	mux.HandleFunc("GET /api/v1/autopays", s.auth(payment.ScopeCharge, s.listAutopays))
+	mux.HandleFunc("GET /api/v1/autopays/{id}", s.auth(payment.ScopeCharge, s.getAutopay))
+	mux.HandleFunc("POST /api/v1/autopays/{id}/{action}", s.auth(payment.ScopeCharge, s.setAutopay))
+	mux.HandleFunc("GET /return/card/{id}", s.public(s.cardReturned))
 	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
-	mux.HandleFunc("GET /return/{ref}", s.returned)
+	mux.HandleFunc("GET /return/{ref}", s.public(s.returned))
 	if admin != nil {
 		mux.Handle("/admin/", admin)
 		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", http.StatusFound))
@@ -82,21 +84,35 @@ func wallet(next apiFunc) apiFunc {
 	}
 }
 
-func (s *server) auth(next apiFunc) http.HandlerFunc {
+// auth xác thực, kiểm tra quyền scope (rỗng: hàm xử lý tự kiểm tra) và giới hạn tốc độ rồi mới gọi next.
+func (s *server) auth(scope string, next apiFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		var c payment.Caller
-		var err error
-		if ok {
-			c, ok, err = s.svc.Authenticate(r.Context(), key)
-		}
-		if err == nil && !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "API key không hợp lệ")
-			return
-		}
-		if err == nil {
-			err = next(w, r, c)
-		}
+		err := func() error {
+			if !s.allowIP(r) {
+				return tooFast
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAPIBody))
+			if err != nil {
+				return invalid("không đọc được nội dung, tối đa 64 KB")
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			h := r.Header
+			bearer, _ := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
+			c, err := s.svc.Authenticate(r.Context(), payment.Credentials{Bearer: bearer, KeyID: h.Get("X-Key-Id"), Timestamp: h.Get("X-Timestamp"),
+				Nonce: h.Get("X-Nonce"), Signature: h.Get("X-Signature"), Method: r.Method, URI: r.RequestURI, Body: body, IP: clientIP(r)})
+			if err != nil {
+				return err
+			}
+			if !s.perKey.allow(strconv.FormatInt(c.APIKeyID, 10)) || !s.perMerchant.allow(strconv.FormatInt(c.MerchantID, 10)) {
+				return tooFast
+			}
+			if scope != "" {
+				if err := c.Require(scope); err != nil {
+					return err
+				}
+			}
+			return next(w, r, c)
+		}()
 		if err == nil {
 			return
 		}
@@ -112,7 +128,12 @@ func (s *server) auth(next apiFunc) http.HandlerFunc {
 			status = http.StatusNotFound
 		case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds:
 			status = http.StatusConflict
-		case payment.CodeFeatureOff:
+		case payment.CodeUnauthorized:
+			status = http.StatusUnauthorized
+		case payment.CodeRate:
+			w.Header().Set("Retry-After", "1")
+			status = http.StatusTooManyRequests
+		case payment.CodeFeatureOff, payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
 			status = http.StatusForbidden
 		case payment.CodeProvider:
 			status = http.StatusBadGateway
@@ -154,6 +175,11 @@ func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.C
 	var req payment.TopupRequest
 	if err := decode(w, r, &req); err != nil {
 		return err
+	}
+	if req.CardID != "" {
+		if err := c.Require(payment.ScopeCharge); err != nil {
+			return err
+		}
 	}
 	t, created, err := s.svc.CreateTopup(r.Context(), c, req)
 	if err != nil {

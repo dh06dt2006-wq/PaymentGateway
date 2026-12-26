@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,7 +41,7 @@ const usage = `Cách dùng: server [lệnh]
   serve            chạy dịch vụ (mặc định)
   create-admin     -email; tạo quản trị nền tảng, in mật khẩu một lần
   create-merchant  -code -name
-  create-api-key   -merchant -name
+  create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
   healthcheck      kiểm tra dịch vụ đang chạy trên máy này
   rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS`
@@ -69,6 +70,11 @@ func run() error {
 	currency := fs.String("currency", "VND", "tiền tệ")
 	minAmount := fs.Int64("min", 1000, "số tiền tối thiểu, đơn vị nhỏ nhất")
 	maxAmount := fs.Int64("max", 50_000_000, "số tiền tối đa, đơn vị nhỏ nhất")
+	scopes := fs.String("scopes", strings.Join(payment.PluginScopes, ","), "quyền của API key")
+	limits := fs.String("daily-limit", "", "tổng tiền trừ thẻ mỗi ngày, ví dụ VND=10000000")
+	ips := fs.String("ips", "", "IP hoặc CIDR được dùng key, cách nhau bằng dấu phẩy")
+	days := fs.Int("days", 365, "hạn dùng API key, 0 là không hết hạn")
+	bearer := fs.Bool("bearer", false, "gửi thẳng key thay vì ký từng yêu cầu")
 	switch cmd {
 	case "serve", "create-admin", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
 	default:
@@ -111,7 +117,19 @@ func run() error {
 		}
 		fmt.Println("đã tạo merchant", *code)
 	case "create-api-key":
-		key, err := svc.CreateAPIKey(ctx, audit.CLI, merchantID, *name)
+		n := payment.NewAPIKey{Name: *name, Scopes: list(*scopes), Bearer: *bearer, AllowedIPs: list(*ips), ValidFor: time.Duration(*days) * 24 * time.Hour}
+		for _, v := range list(*limits) {
+			cur, amount, _ := strings.Cut(v, "=")
+			x, err := strconv.ParseInt(amount, 10, 64)
+			if err != nil {
+				return fmt.Errorf("-daily-limit %q phải có dạng VND=10000000", v)
+			}
+			if n.DailyLimits == nil {
+				n.DailyLimits = map[string]int64{}
+			}
+			n.DailyLimits[cur] = x
+		}
+		key, err := svc.CreateAPIKey(ctx, audit.CLI, merchantID, n)
 		if err != nil {
 			return err
 		}
@@ -133,7 +151,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("đã mã hoá lại %d kênh và khoá webhook\n", n)
+		fmt.Printf("đã mã hoá lại %d kênh, API key và khoá webhook\n", n)
 	case "create-admin":
 		pw, err := account.New(db).CreateUser(ctx, audit.CLI, *email, true)
 		if err != nil {
@@ -182,6 +200,16 @@ func serve(ctx context.Context, addr string, h http.Handler, background []func(c
 	cancel()
 	wg.Wait()
 	return err
+}
+
+// list tách chuỗi theo dấu phẩy, bỏ phần rỗng.
+func list(v string) (out []string) {
+	for s := range strings.SplitSeq(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func healthcheck() error {

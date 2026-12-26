@@ -73,9 +73,9 @@ func setup(t *testing.T) *env {
 		_, err = e.svc.CreateChannel(e.ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
 			MinAmount: 1, MaxAmount: 1e9, Config: map[string]string{"secret": hookSecret}})
 		e.must(err)
-		key, err := e.svc.CreateAPIKey(e.ctx, audit.CLI, id, "k")
+		key, err := e.svc.CreateAPIKey(e.ctx, audit.CLI, id, payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}})
 		e.must(err)
-		c, _, err := e.svc.Authenticate(e.ctx, key)
+		c, err := e.svc.Authenticate(e.ctx, payment.Credentials{Bearer: key})
 		e.must(err)
 		e.ids[code], e.keys[code] = id, c
 	}

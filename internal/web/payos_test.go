@@ -103,7 +103,7 @@ func TestPayOSFlow(t *testing.T) {
 	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
 		t.Fatal(err)
 	}
-	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, "test")
+	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "payos", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"client_id": "c", "api_key": "k", "checksum_key": payosKey}})
 	if err != nil {

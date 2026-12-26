@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,5 +64,28 @@ func TestIntegrationAndPaymentPages(t *testing.T) {
 	}
 	if code, _ := root.get("/admin/m/b/payments/" + pay.UID); code != 404 {
 		t.Error("xem được thanh toán của merchant khác", code)
+	}
+}
+
+func TestKeyPage(t *testing.T) {
+	e := setup(t)
+	b := e.login("")
+	const p = "/admin/m/a/keys"
+	newKey := func(kv ...string) (int, string, string) {
+		code, body := b.post(p, kv...)
+		return code, body, regexp.MustCompile(`pg[ks]_\w+`).FindString(body)
+	}
+	_, body, key := newKey("name", "Plugin", "days", "90", "ips", "203.0.113.7\r\n10.1.2.3/8")
+	if !strings.HasPrefix(key, "pgs_") || !strings.Contains(body, "chỉ từ 203.0.113.7/32, 10.0.0.0/8") || !strings.Contains(body, "Ký từng yêu cầu") {
+		t.Error(key, body)
+	}
+	if _, body := b.get(p); strings.Contains(body, key) {
+		t.Error("key bị hiện lại")
+	}
+	if code, body, _ := newKey("name", "Máy chủ", "days", "0", "charge", "1"); code != 400 || !strings.Contains(body, "phải có hạn mức") || !strings.Contains(body, `value="Máy chủ"`) {
+		t.Error("thiếu hạn mức", code)
+	}
+	if _, body, key := newKey("name", "Máy chủ", "days", "0", "charge", "1", "limit_vnd", "5000000", "bearer", "1"); !strings.HasPrefix(key, "pgk_") || !strings.Contains(body, "tối đa 5.000.000 VND mỗi ngày") {
+		t.Error(key, body)
 	}
 }

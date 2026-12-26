@@ -3,13 +3,11 @@ package payment
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -69,51 +67,6 @@ func (s *Service) MerchantID(ctx context.Context, code string) (int64, error) {
 	return id, err
 }
 
-// CreateAPIKey trả key dạng rõ đúng một lần; database chỉ lưu SHA-256.
-func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID int64, name string) (string, error) {
-	if name = strings.TrimSpace(name); name == "" {
-		return "", errf(CodeInvalid, "API key cần có tên")
-	}
-	key := "pgk_" + rand.Text() + rand.Text()
-	h := sha256.Sum256([]byte(key))
-	return key, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO api_keys (merchant_id, name, key_hash) VALUES ($1,$2,$3)`, merchantID, name, h[:]); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, merchantID, "api_key.create", name, "")
-	})
-}
-
-type APIKey struct {
-	ID        int64
-	Name      string
-	CreatedAt time.Time
-	RevokedAt *time.Time
-}
-
-func (s *Service) ListAPIKeys(ctx context.Context, merchantID int64) ([]APIKey, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at FROM api_keys WHERE merchant_id=$1 ORDER BY id DESC`, merchantID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[APIKey])
-}
-
-func (s *Service) RevokeAPIKey(ctx context.Context, by audit.Actor, merchantID, id int64) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var name string
-		err := tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at=now() WHERE merchant_id=$1 AND id=$2 AND revoked_at IS NULL
-			RETURNING name`, merchantID, id).Scan(&name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errf(CodeNotFound, "không có API key đang hoạt động này")
-		}
-		if err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, merchantID, "api_key.revoke", name, "")
-	})
-}
-
 func (s *Service) SetMerchantEnabled(ctx context.Context, by audit.Actor, merchantID int64, on bool) error {
 	action := "merchant.disable"
 	if on {
@@ -126,23 +79,6 @@ func (s *Service) SetMerchantEnabled(ctx context.Context, by audit.Actor, mercha
 		}
 		return audit.Write(ctx, tx, by, merchantID, action, code, "")
 	})
-}
-
-// Caller là danh tính lấy từ API key; mọi truy vấn của API giới hạn theo MerchantID.
-type Caller struct {
-	MerchantID, APIKeyID int64
-	Wallet               bool // merchant được bật chế độ giữ số dư
-}
-
-func (s *Service) Authenticate(ctx context.Context, key string) (Caller, bool, error) {
-	h := sha256.Sum256([]byte(key))
-	var c Caller
-	err := s.db.QueryRow(ctx, `SELECT m.id, k.id, m.wallet_enabled FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
-		WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND m.enabled`, h[:]).Scan(&c.MerchantID, &c.APIKeyID, &c.Wallet)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return c, false, nil
-	}
-	return c, err == nil, err
 }
 
 func (s *Service) CreateChannel(ctx context.Context, by audit.Actor, merchantID int64, n NewChannel) (Channel, error) {
@@ -267,12 +203,34 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 			}
 			changed++
 		}
+		rows, _ = tx.Query(ctx, `SELECT id, key_id, sign_secret FROM api_keys WHERE sign_secret IS NOT NULL ORDER BY id FOR UPDATE`)
+		type signKey struct {
+			ID            int64
+			KeyID, Secret string
+		}
+		sks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[signKey])
+		if err != nil {
+			return err
+		}
+		for _, k := range sks {
+			if s.keys.IsCurrent(k.Secret) {
+				continue
+			}
+			plain, err := s.keys.Decrypt(k.Secret, keyAAD(k.KeyID))
+			if err != nil {
+				return fmt.Errorf("khoá ký của API key %d: %w", k.ID, err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE api_keys SET sign_secret=$2 WHERE id=$1`, k.ID, s.keys.Encrypt(plain, keyAAD(k.KeyID))); err != nil {
+				return err
+			}
+			changed++
+		}
 		n, err := notify.RotateKeys(ctx, tx, s.keys)
 		if err != nil {
 			return err
 		}
 		changed += n
-		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d kênh và khoá webhook", changed))
+		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d kênh, API key và khoá webhook", changed))
 	})
 	return changed, err
 }

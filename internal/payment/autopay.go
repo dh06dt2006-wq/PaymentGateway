@@ -95,7 +95,8 @@ type AutopayRequest struct {
 }
 
 // CreateAutopay tạo quy tắc. Cùng request_id trả lại quy tắc cũ, để gửi lặp không tạo hai lịch trừ tiền.
-func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID int64, r AutopayRequest) (a Autopay, created bool, err error) {
+func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, caller Caller, r AutopayRequest) (a Autopay, created bool, err error) {
+	merchantID := caller.MerchantID
 	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, true), checkText("card_id", r.CardID, 50, true)); err != nil {
 		return a, false, errf(CodeInvalid, "%s", err.Error())
 	}
@@ -181,8 +182,11 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID 
 		if status != CardActive {
 			return errf(CodeInvalid, "thẻ chưa lưu xong hoặc đã gỡ")
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO autopays (merchant_id, card_id, uid, request_id, account_ref, currency, type, amount, threshold, every, start_at, max_per_day, credit, next_run_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$11)`, merchantID, k.ID, uid, r.RequestID, r.AccountRef, ch.Currency, r.Type, r.Amount, r.Threshold, r.Every, start, r.MaxPerDay, r.Credit); err != nil {
+		if err := chargeLimit(ctx, tx, caller, ch.Currency, r.Amount*int64(max(r.MaxPerDay, 1))); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO autopays (merchant_id, card_id, uid, request_id, account_ref, currency, type, amount, threshold, every, start_at, max_per_day, credit, api_key_id, next_run_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14::bigint,0),$11)`, merchantID, k.ID, uid, r.RequestID, r.AccountRef, ch.Currency, r.Type, r.Amount, r.Threshold, r.Every, start, r.MaxPerDay, r.Credit, caller.APIKeyID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, "autopay.create", uid, fmt.Sprintf("%s, %s, %d %s", r.AccountRef, r.Type, r.Amount, ch.Currency))

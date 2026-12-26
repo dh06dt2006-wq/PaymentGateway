@@ -62,7 +62,7 @@ func TestStripeFlow(t *testing.T) {
 	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
 		t.Fatal(err)
 	}
-	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, "test")
+	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "stripe", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"secret_key": "sk_test_a", "webhook_secret": "whsec_a"}})
 	if err != nil {

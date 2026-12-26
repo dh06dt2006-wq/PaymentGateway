@@ -36,6 +36,7 @@ const (
 	perMerchant = 10 // một merchant chậm không chiếm hết lượt gửi
 	concurrency = 10
 	MaxAttempts = 10
+	overlap     = 48 * time.Hour // thời gian ký bằng cả khoá cũ sau khi đổi
 )
 
 // Khoảng chờ sau lần gửi thứ 1, 2, … tổng cộng khoảng 11 giờ. Mỗi khoảng phải
@@ -83,10 +84,12 @@ func Enqueue(ctx context.Context, tx pgx.Tx, merchantID, transactionID int64, ty
 type Endpoint struct {
 	URL       string
 	HasSecret bool
+	OldUntil  *time.Time // khoá cũ còn được dùng tới lúc này
 }
 
 func (s *Service) Endpoint(ctx context.Context, merchantID int64) (e Endpoint, err error) {
-	err = s.db.QueryRow(ctx, `SELECT webhook_url, webhook_secret <> '' FROM merchants WHERE id=$1`, merchantID).Scan(&e.URL, &e.HasSecret)
+	err = s.db.QueryRow(ctx, `SELECT webhook_url, webhook_secret <> '', CASE WHEN webhook_secret_old_until > now() THEN webhook_secret_old_until END
+		FROM merchants WHERE id=$1`, merchantID).Scan(&e.URL, &e.HasSecret, &e.OldUntil)
 	return e, err
 }
 
@@ -132,38 +135,57 @@ func (s *Service) SetURL(ctx context.Context, by audit.Actor, merchantID int64, 
 	return newSecret, nil
 }
 
-// ReplaceSecret sinh khoá ký mới, có hiệu lực ngay cho cả tin đang chờ gửi lại.
+// ReplaceSecret sinh khoá ký mới, có hiệu lực ngay cho cả tin đang chờ gửi lại. Trong 48 giờ
+// tiếp theo mỗi tin mang cả chữ ký bằng khoá cũ, để merchant đổi khoá mà không mất tin nào.
 func (s *Service) ReplaceSecret(ctx context.Context, by audit.Actor, merchantID int64) (string, error) {
 	sec := "whsec_" + rand.Text() + rand.Text()
 	return sec, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2 WHERE id=$1`, merchantID, s.keys.Encrypt(sec, aad(merchantID))); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret_old=webhook_secret, webhook_secret_old_until=now() + make_interval(secs => $3),
+			webhook_secret=$2 WHERE id=$1`, merchantID, s.keys.Encrypt(sec, aad(merchantID)), overlap.Seconds()); err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, "webhook.replace_secret", "webhook", "")
 	})
 }
 
+// DropOldSecret ngừng dùng khoá cũ ngay, khi khoá cũ bị lộ hoặc merchant đã đổi xong.
+func (s *Service) DropOldSecret(ctx context.Context, by audit.Actor, merchantID int64) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret_old='', webhook_secret_old_until=NULL WHERE id=$1`, merchantID); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "webhook.drop_old_secret", "webhook", "")
+	})
+}
+
 // RotateKeys mã hoá lại khoá ký của mọi merchant bằng khoá chính đang hoạt động.
 func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, error) {
 	type row struct {
-		ID     int64
-		Secret string
+		ID          int64
+		Secret, Old string
 	}
-	rows, _ := tx.Query(ctx, `SELECT id, webhook_secret FROM merchants WHERE webhook_secret <> '' ORDER BY id FOR UPDATE`)
+	rows, _ := tx.Query(ctx, `SELECT id, webhook_secret, webhook_secret_old FROM merchants WHERE webhook_secret <> '' ORDER BY id FOR UPDATE`)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, r := range all {
-		if keys.IsCurrent(r.Secret) {
+		dirty := false
+		for _, v := range []*string{&r.Secret, &r.Old} {
+			if *v == "" || keys.IsCurrent(*v) {
+				continue
+			}
+			plain, err := keys.Decrypt(*v, aad(r.ID))
+			if err != nil {
+				return 0, fmt.Errorf("khoá webhook của merchant %d: %w", r.ID, err)
+			}
+			*v, dirty = keys.Encrypt(plain, aad(r.ID)), true
+		}
+		if !dirty {
 			continue
 		}
-		plain, err := keys.Decrypt(r.Secret, aad(r.ID))
-		if err != nil {
-			return 0, fmt.Errorf("khoá webhook của merchant %d: %w", r.ID, err)
-		}
-		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2 WHERE id=$1`, r.ID, keys.Encrypt(plain, aad(r.ID))); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2, webhook_secret_old=$3 WHERE id=$1`, r.ID, r.Secret, r.Old); err != nil {
 			return 0, err
 		}
 		n++
@@ -248,6 +270,7 @@ type job struct {
 	ID, MerchantID  int64
 	EventID, Body   string
 	URL, SecretText string
+	OldSecret       string // rỗng nếu không trong thời gian chuyển khoá
 }
 
 // Deliver gửi một lô tin tới hạn, trả số tin đã nhận xử lý. Nhiều bản gọi song song được.
@@ -263,7 +286,8 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 		)
 		UPDATE outbox o SET attempts = o.attempts + 1, next_attempt_at = now() + make_interval(secs => ($4::float8[])[o.attempts + 1])
 		FROM picked p, merchants m WHERE o.id = p.id AND m.id = o.merchant_id
-		RETURNING o.id, o.merchant_id, o.event_id, o.payload, m.webhook_url, m.webhook_secret`, MaxAttempts, perMerchant, batch, backoff)
+		RETURNING o.id, o.merchant_id, o.event_id, o.payload, m.webhook_url, m.webhook_secret,
+			CASE WHEN m.webhook_secret_old_until > now() THEN m.webhook_secret_old ELSE '' END`, MaxAttempts, perMerchant, batch, backoff)
 	if err != nil {
 		return 0, err
 	}
@@ -290,20 +314,31 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 	return len(jobs), nil
 }
 
-// Sign trả giá trị header X-Signature.
-func Sign(key string, t time.Time, body string) string {
+// Sign trả giá trị header X-Signature; nhiều khoá thì mỗi khoá một phần v1.
+func Sign(t time.Time, body string, keys ...string) string {
 	ts := strconv.FormatInt(t.Unix(), 10)
-	m := hmac.New(sha256.New, []byte(key))
-	m.Write([]byte(ts + "." + body))
-	return "t=" + ts + ",v1=" + hex.EncodeToString(m.Sum(nil))
+	out := "t=" + ts
+	for _, key := range keys {
+		m := hmac.New(sha256.New, []byte(key))
+		m.Write([]byte(ts + "." + body))
+		out += ",v1=" + hex.EncodeToString(m.Sum(nil))
+	}
+	return out
 }
 
 // send trả chuỗi rỗng khi thành công, ngược lại là lý do hiện cho merchant.
 func (s *Service) send(ctx context.Context, j job) string {
-	key, err := s.keys.Decrypt(j.SecretText, aad(j.MerchantID))
-	if err != nil {
-		s.log.Error("không giải mã được khoá webhook", "merchant", j.MerchantID, "err", err)
-		return "lỗi cấu hình khoá ký"
+	var keys []string
+	for _, enc := range []string{j.SecretText, j.OldSecret} {
+		if enc == "" {
+			continue
+		}
+		key, err := s.keys.Decrypt(enc, aad(j.MerchantID))
+		if err != nil {
+			s.log.Error("không giải mã được khoá webhook", "merchant", j.MerchantID, "err", err)
+			return "lỗi cấu hình khoá ký"
+		}
+		keys = append(keys, key)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.URL, strings.NewReader(j.Body))
 	if err != nil {
@@ -312,7 +347,7 @@ func (s *Service) send(ctx context.Context, j job) string {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "PaymentGateway-Webhook/1")
 	req.Header.Set("X-Event-Id", j.EventID)
-	req.Header.Set("X-Signature", Sign(key, time.Now(), j.Body))
+	req.Header.Set("X-Signature", Sign(time.Now(), j.Body, keys...))
 	res, err := s.client.Do(req)
 	if err != nil {
 		var ue *url.Error

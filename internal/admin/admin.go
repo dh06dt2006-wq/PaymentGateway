@@ -115,6 +115,7 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/webhook", account.Operator, u.webhook)
 	m("POST /admin/m/{m}/webhook/url", account.Admin, u.webhookURL)
 	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.webhookSecret)
+	m("POST /admin/m/{m}/webhook/drop-secret", account.Admin, u.webhookDropSecret)
 	m("POST /admin/m/{m}/webhook/ping", account.Operator, u.webhookPing)
 	m("POST /admin/m/{m}/webhook/{id}/retry", account.Operator, u.webhookRetry)
 	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
@@ -339,6 +340,8 @@ func toString(v any) string {
 var statusNames = map[string]string{"pending": "Chờ thanh toán", "paid": "Thành công", "failed": "Thất bại",
 	"expired": "Hết hạn", "review": "Cần kiểm tra", "not_found": "Không có"}
 
+var scopeNames = map[string]string{payment.ScopeCheckout: "Tạo thanh toán", payment.ScopeRead: "Xem thanh toán", payment.ScopeCharge: "Trừ thẻ đã lưu", payment.ScopeWallet: "Số dư"}
+
 var funcs = template.FuncMap{
 	"money":     payment.FormatMoney,
 	"deref":     func(p *int64) int64 { return *p },
@@ -357,12 +360,14 @@ var funcs = template.FuncMap{
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
 		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
 		payment.CodeDisabled: "kênh đang tắt", payment.CodeInvalid: "yêu cầu không còn hợp lệ, xem thẻ và quy tắc credit", payment.CodeNotFound: "thẻ không còn dùng được", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
+	"scope":    label(scopeNames),
+	"join":     strings.Join,
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt giao dịch lệch tiền", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
-		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
+		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",

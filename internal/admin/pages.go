@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -475,20 +476,58 @@ func (u *ui) editChannel(w http.ResponseWriter, r *http.Request, p page) {
 
 // ---- API key và thành viên ----
 
+type keyForm struct {
+	Name, IPs, LimitVND, LimitUSD, Days string
+	Bearer, Charge, Wallet              bool
+}
+
+func (f keyForm) request() (n payment.NewAPIKey, err error) {
+	n = payment.NewAPIKey{Name: f.Name, Bearer: f.Bearer, Scopes: slices.Clone(payment.PluginScopes), AllowedIPs: strings.Fields(f.IPs)}
+	if f.Charge {
+		n.Scopes = append(n.Scopes, payment.ScopeCharge)
+		n.DailyLimits = map[string]int64{}
+		for cur, v := range map[string]string{"VND": f.LimitVND, "USD": f.LimitUSD} {
+			if v = strings.TrimSpace(v); v != "" {
+				if n.DailyLimits[cur], err = strconv.ParseInt(v, 10, 64); err != nil {
+					return n, account.Error("Hạn mức phải là số nguyên, viết liền không dấu chấm.")
+				}
+			}
+		}
+	}
+	if f.Wallet {
+		n.Scopes = append(n.Scopes, payment.ScopeWallet)
+	}
+	days, err := strconv.Atoi(f.Days)
+	if err != nil || days < 0 || days > 3650 {
+		return n, account.Error("Hạn dùng không hợp lệ.")
+	}
+	n.ValidFor = time.Duration(days) * 24 * time.Hour
+	return n, nil
+}
+
 func (u *ui) keys(w http.ResponseWriter, r *http.Request, p page) {
 	d := struct {
 		Keys   []payment.APIKey
 		NewKey string // chỉ hiện một lần
-	}{}
+		Form   keyForm
+	}{Form: keyForm{Days: "365"}}
 	var err error
 	if r.Method == http.MethodPost {
-		if d.NewKey, err = u.svc.CreateAPIKey(r.Context(), p.User.Actor(), p.Merchant.ID, r.PostFormValue("name")); err != nil {
+		v := r.PostFormValue
+		d.Form = keyForm{v("name"), v("ips"), v("limit_vnd"), v("limit_usd"), v("days"), v("bearer") == "1", v("charge") == "1", v("wallet") == "1" && p.Merchant.Wallet}
+		n, err := d.Form.request()
+		if err == nil {
+			d.NewKey, err = u.svc.CreateAPIKey(r.Context(), p.User.Actor(), p.Merchant.ID, n)
+		}
+		if err != nil {
 			d.NewKey = ""
 			var ok bool
 			if p.Err, ok = userError(err); !ok {
 				u.fail(w, r, p, err)
 				return
 			}
+		} else {
+			d.Form = keyForm{Days: "365"}
 		}
 	}
 	if d.Keys, err = u.svc.ListAPIKeys(r.Context(), p.Merchant.ID); err != nil {

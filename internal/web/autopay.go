@@ -77,7 +77,7 @@ func (s *server) createAutopay(w http.ResponseWriter, r *http.Request, c payment
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	a, created, err := s.svc.CreateAutopay(r.Context(), apiActor, c.MerchantID, req)
+	a, created, err := s.svc.CreateAutopay(r.Context(), apiActor, c, req)
 	if err != nil {
 		return err
 	}

@@ -264,12 +264,19 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	uid := "pay_" + rand.Text()
 	now := time.Now()
 	var id int64
-	err = s.db.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if r.CardID != "" {
+			if err := chargeLimit(ctx, tx, caller, r.Currency, r.Amount); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
 			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at)
 		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18)
 		ON CONFLICT ON CONSTRAINT payments_request_key DO NOTHING RETURNING id`,
-		caller.MerchantID, caller.APIKeyID, uid, r.RequestID, hash[:], r.AccountRef, r.Amount, r.Currency, r.Description,
-		r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now).Scan(&id)
+			caller.MerchantID, caller.APIKeyID, uid, r.RequestID, hash[:], r.AccountRef, r.Amount, r.Currency, r.Description,
+			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now).Scan(&id)
+	})
 	if errors.Is(err, pgx.ErrNoRows) { // yêu cầu cùng request_id vừa thắng
 		p, err = s.samePayment(ctx, caller.MerchantID, r.RequestID, hash[:])
 		return p, false, err

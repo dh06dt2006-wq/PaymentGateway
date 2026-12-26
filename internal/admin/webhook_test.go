@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,7 +54,9 @@ func newReceiver(t *testing.T) *receiver {
 		ts, _ := strconv.ParseInt(strings.TrimPrefix(strings.Split(sig, ",")[0], "t="), 10, 64)
 		var e event
 		json.Unmarshal(body, &e)
-		if notify.Sign(r.key, time.Unix(ts, 0), string(body)) != sig || time.Since(time.Unix(ts, 0)) > time.Minute || e.ID != q.Header.Get("X-Event-Id") {
+		// Bên nhận chỉ biết một khoá: chấp nhận nếu có một phần v1 khớp.
+		_, want, _ := strings.Cut(notify.Sign(time.Unix(ts, 0), string(body), r.key), ",")
+		if !slices.Contains(strings.Split(sig, ","), want) || time.Since(time.Unix(ts, 0)) > time.Minute || e.ID != q.Header.Get("X-Event-Id") {
 			r.badSig++
 		}
 		r.got = append(r.got, e)
@@ -145,6 +148,15 @@ func TestWebhookDelivery(t *testing.T) {
 
 	// Đổi khoá ký và khoá mã hoá chính.
 	_, body = admin.post("/admin/m/a/webhook/secret")
+	if !strings.Contains(body, "Ngừng khoá cũ ngay") {
+		t.Error("phải báo đang trong thời gian chuyển khoá")
+	}
+	e.must(e.hook.Ping(e.ctx, audit.CLI, e.ids["a"])) // merchant chưa kịp cập nhật: khoá cũ vẫn kiểm tra được
+	e.deliver()
+	if rcv.badSig != 0 {
+		t.Error("khoá cũ phải còn dùng được trong thời gian chuyển")
+	}
+	oldKey := rcv.key
 	rcv.key = regexp.MustCompile(`whsec_\w+`).FindString(body)
 	raw := func(b byte) string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(string(b), 32))) }
 	both, err := secret.ParseKeyring("k2:" + raw('b') + ",k1:" + raw(0))
@@ -163,6 +175,13 @@ func TestWebhookDelivery(t *testing.T) {
 	e.deliver()
 	if last := rcv.got[len(rcv.got)-1]; last.Type != "ping" || rcv.badSig != 0 {
 		t.Errorf("%+v, sai chữ ký %d", last, rcv.badSig)
+	}
+	admin.post("/admin/m/a/webhook/drop-secret")
+	rcv.key = oldKey
+	e.must(e.hook.Ping(e.ctx, audit.CLI, e.ids["a"]))
+	e.deliver()
+	if rcv.badSig != 1 {
+		t.Error("khoá cũ phải ngừng ngay khi bấm nút", rcv.badSig)
 	}
 }
 

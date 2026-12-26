@@ -28,6 +28,8 @@ import (
 
 const hookSecret = "khoa-rat-bi-mat-123"
 
+var allScopes = payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}}
+
 type env struct {
 	*testing.T
 	db   *pgxpool.Pool
@@ -84,7 +86,7 @@ func (e *env) merchant(code string) *merchant {
 	if err := e.svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
 		e.Fatal(err)
 	}
-	key, err := e.svc.CreateAPIKey(ctx, audit.CLI, id, "test")
+	key, err := e.svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	if err != nil {
 		e.Fatal(err)
 	}
@@ -270,9 +272,9 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 
 func (m *merchant) topup2(svc *payment.Service, reqID string, amount int64) string {
 	m.Helper()
-	c, ok, err := svc.Authenticate(context.Background(), m.key)
-	if !ok || err != nil {
-		m.Fatal(ok, err)
+	c, err := svc.Authenticate(context.Background(), payment.Credentials{Bearer: m.key})
+	if err != nil {
+		m.Fatal(err)
 	}
 	tx, _, err := svc.CreateTopup(context.Background(), c, payment.TopupRequest{RequestID: reqID, AccountRef: "user-42", Channel: "main", Amount: amount})
 	if err != nil {

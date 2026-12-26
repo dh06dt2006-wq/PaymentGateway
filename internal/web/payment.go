@@ -15,6 +15,13 @@ func (s *server) createPayment(w http.ResponseWriter, r *http.Request, c payment
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
+	scope := payment.ScopeCheckout
+	if req.CardID != "" {
+		scope = payment.ScopeCharge
+	}
+	if err := c.Require(scope); err != nil {
+		return err
+	}
 	p, created, err := s.svc.CreatePayment(r.Context(), c, req)
 	if err != nil {
 		return err

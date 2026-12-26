@@ -12,7 +12,9 @@
 {{if $d.URL}}<div class="actions" id="tools">
   <form method="post" action="{{$b}}/webhook/ping"><button class="plain">Gửi thử</button></form>
   {{if .Can "admin"}}<form method="post" action="{{$b}}/webhook/secret"><button class="plain">Đổi khoá ký</button></form>{{end}}
-</div>{{if .Can "admin"}}<p class="hint">Khoá cũ ngừng dùng ngay khi đổi. Hãy cập nhật hệ thống của bạn trước khi có giao dịch mới.</p>{{end}}{{end}}
+</div>{{if .Can "admin"}}{{if $d.OldUntil}}<section class="note warn"><p>Đang ký bằng cả khoá cũ và khoá mới tới {{time $d.OldUntil}}. Hãy cập nhật khoá mới vào hệ thống của bạn trước lúc đó.</p>
+<form method="post" action="{{$b}}/webhook/drop-secret"><button class="plain">Ngừng khoá cũ ngay</button></form></section>
+{{else}}<p class="hint">Sau khi đổi, mỗi tin được ký bằng cả hai khoá trong 48 giờ để bạn kịp cập nhật.</p>{{end}}{{end}}{{end}}
 
 <h2>Các tin đã gửi</h2>
 <p class="pager">{{if $d.Dead}}<strong>Chỉ tin không gửi được</strong><a href="{{$b}}/webhook">Xem tất cả</a>{{else}}<a href="{{$b}}/webhook?dead=1">Chỉ xem tin không gửi được</a>{{end}}</p>

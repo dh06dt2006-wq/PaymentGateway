@@ -29,6 +29,11 @@ const (
 	CodeDisabled      = "channel_disabled"
 	CodeProvider      = "provider_error"
 	CodeBalance       = "insufficient_balance"
+	CodeUnauthorized  = "unauthorized"
+	CodeScope         = "insufficient_scope"
+	CodeIP            = "ip_not_allowed"
+	CodeKeyLimit      = "key_limit_exceeded"
+	CodeRate          = "rate_limited"
 	CodeFeatureOff    = "feature_disabled"
 	CodeRefundExceeds = "refund_exceeds_debit"
 )

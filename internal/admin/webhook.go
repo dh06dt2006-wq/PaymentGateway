@@ -69,6 +69,14 @@ func (u *ui) webhookSecret(w http.ResponseWriter, r *http.Request, p page) {
 	u.showWebhook(w, r, p, webhookData{NewSecret: sec})
 }
 
+func (u *ui) webhookDropSecret(w http.ResponseWriter, r *http.Request, p page) {
+	if err := u.hooks.DropOldSecret(r.Context(), p.User.Actor(), p.Merchant.ID); err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	done(w, r, p.base()+"/webhook", "saved")
+}
+
 func (u *ui) webhookPing(w http.ResponseWriter, r *http.Request, p page) {
 	u.queued(w, r, p, u.hooks.Ping(r.Context(), p.User.Actor(), p.Merchant.ID))
 }
