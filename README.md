@@ -82,7 +82,7 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | Vai trò | Được làm |
 |---|---|
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản; toàn quyền mọi merchant |
-| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, xem nhật ký |
+| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn lần trừ số dư, xem nhật ký |
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
 | Người xem | Xem và xuất giao dịch, xem lịch sử số dư, xem kết quả đối soát |
 
@@ -164,7 +164,7 @@ curl $A/wallets/user-42/refunds -H "$H" -d '{"request_id":"hoan-1","debit_reques
 ```
 
 - Hoàn lại được nhiều lần cho tới hết số đã trừ; `refunded_amount` trong phản hồi là tổng đã hoàn. Tiền chỉ cộng lại vào số dư, không trả về thẻ của khách.
-- Mọi lần nạp, trừ và hoàn xem được ở trang **Lịch sử số dư**.
+- Mọi lần nạp, trừ và hoàn xem được ở trang **Lịch sử số dư**. Người có quyền Quản trị hoàn được ngay trên trang này, phải ghi lý do; app gửi `debit.refunded` về hệ thống của bạn.
 - Có thể trừ thẻ đã lưu ngay lập tức bằng cách thêm `card_id` vào `POST /topups`; kết quả nằm ở `status` của phản hồi.
 - `GET /cards?account_ref=`, `DELETE /cards/{id}` (huỷ luôn các lịch dùng thẻ đó), `GET /autopays?account_ref=`, `POST /autopays/{id}/pause`, `/resume`, `/cancel`. Muốn đổi số tiền hay ngưỡng thì huỷ rồi tạo lại.
 - Mọi thao tác trên lịch cũng làm được ở trang **Tự động nạp**; tạo, dừng, huỷ và gỡ thẻ cần quyền Quản trị.
@@ -180,7 +180,7 @@ curl $A/wallets/user-42/refunds -H "$H" -d '{"request_id":"hoan-1","debit_reques
 {"event_id":"evt_…","type":"topup.paid","created_at":"…","data":{"ref":"…","request_id":"order-1","account_ref":"user-42","status":"paid","amount":100000,"paid_amount":100000,"currency":"VND"}}
 ```
 
-`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, `card.saved` khi khách lưu thẻ xong, `autopay.paused` khi lịch tự nạp bị dừng vì lỗi (hai loại này có `data` như API tương ứng), và `ping` khi gửi thử. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
+`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, `card.saved` khi khách lưu thẻ xong, `autopay.paused` khi lịch tự nạp bị dừng vì lỗi, `debit.refunded` khi một lần trừ được hoàn từ trang quản trị (ba loại này có `data` như API tương ứng), và `ping` khi gửi thử. Hoàn qua API thì không gửi `debit.refunded`. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
 
 Phía nhận cần:
 

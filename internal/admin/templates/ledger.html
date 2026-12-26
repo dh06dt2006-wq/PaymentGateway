@@ -1,6 +1,6 @@
 {{define "title"}}Lịch sử số dư{{end}}
 {{define "main"}}
-{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}{{$admin := .Can "admin"}}
 <h1>Lịch sử số dư</h1>
 <form method="get" action="{{$b}}/ledger" class="row filter">
   <label>Tài khoản, đúng mã <input name="account" value="{{$d.Account}}"></label>
@@ -23,7 +23,7 @@
   <td class="right">{{if gt .Amount 0}}+{{end}}{{money .Amount .Currency}}{{if .Refunded}}<br><small>đã hoàn {{money .Refunded .Currency}}</small>{{end}}</td>
   <td class="right">{{money .BalanceAfter .Currency}}</td>
   <td class="nowrap">{{entry .Type}}{{if .Auto}} tự động{{end}}</td>
-  <td>{{if .Ref}}<a href="{{$b}}/t/{{.Ref}}">{{if .Auto}}{{.Ref}}{{else}}{{.RequestID}}{{end}}</a>{{else}}{{.RequestID}}{{end}}{{if .DebitRequestID}}<br><small>hoàn cho lần trừ {{.DebitRequestID}}</small>{{end}}{{if .Description}}<br><small>{{.Description}}</small>{{end}}</td>
+  <td>{{if .Ref}}<a href="{{$b}}/t/{{.Ref}}">{{if .Auto}}{{.Ref}}{{else}}{{.RequestID}}{{end}}</a>{{else}}{{.RequestID}}{{end}}{{if .DebitRequestID}}<br><small>hoàn cho lần trừ {{.DebitRequestID}}</small>{{end}}{{if .Description}}<br><small>{{.Description}}</small>{{end}}{{if and $admin .CanRefund}}<br><a href="{{$b}}/debits/{{.DebitID}}/refund">Hoàn lại</a>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 <p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}</p>
 {{else}}<p class="empty">Không có thay đổi số dư nào khớp bộ lọc.</p>{{end}}

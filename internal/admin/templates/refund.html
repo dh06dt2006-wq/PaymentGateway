@@ -1,0 +1,24 @@
+{{define "title"}}Hoàn lại lần trừ{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data.D}}
+<p><a href="{{$b}}/ledger?account={{$d.AccountRef}}">Lịch sử số dư của {{$d.AccountRef}}</a></p>
+<h1>Hoàn lại lần trừ</h1>
+<dl>
+  <dt>Tài khoản</dt><dd>{{$d.AccountRef}}</dd>
+  <dt>Mã yêu cầu</dt><dd>{{$d.RequestID}}</dd>
+  {{if $d.Description}}<dt>Nội dung</dt><dd>{{$d.Description}}</dd>{{end}}
+  <dt>Trừ lúc</dt><dd>{{time $d.CreatedAt}}</dd>
+  <dt>Đã trừ</dt><dd>{{money $d.Amount $d.Currency}}</dd>
+  {{if $d.Refunded}}<dt>Đã hoàn</dt><dd>{{money $d.Refunded $d.Currency}}</dd>{{end}}
+  <dt>Còn hoàn được</dt><dd><strong>{{money $d.Remaining $d.Currency}}</strong></dd>
+</dl>
+{{if $d.Remaining}}
+<form method="post" action="{{$b}}/debits/{{$d.ID}}/refund" class="stack">
+  <input type="hidden" name="request_id" value="{{.Data.RequestID}}">
+  <label>Số tiền hoàn <input name="amount" value="{{.Data.Amount}}" inputmode="numeric" pattern="[0-9]+" required><small>Số nguyên theo đơn vị nhỏ nhất: đồng với VND, cent với USD.</small></label>
+  <label>Lý do <input name="reason" value="{{.Data.Reason}}" maxlength="200" required><small>Lý do được gửi về hệ thống của bạn và ghi vào nhật ký.</small></label>
+  <p class="hint">Tiền được cộng ngay vào số dư của {{$d.AccountRef}}, không trả về thẻ hay ví của khách.</p>
+  <div class="actions"><button>Hoàn vào số dư</button></div>
+</form>
+{{else}}<p class="empty">Lần trừ này đã được hoàn hết.</p>{{end}}
+{{end}}

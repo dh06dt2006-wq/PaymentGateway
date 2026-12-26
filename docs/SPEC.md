@@ -124,6 +124,7 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 - **AUTO-8** Hệ thống tích hợp trừ số dư qua API; không bao giờ trừ quá số dư, cùng mã yêu cầu chỉ trừ một lần.
 - **AUTO-9** Hoàn lại được một phần hoặc toàn bộ một lần trừ. Tổng đã hoàn không vượt số đã trừ, cùng mã yêu cầu chỉ hoàn một lần. Tiền chỉ về số dư, không về thẻ.
 - **AUTO-10** Trang lịch sử số dư liệt kê mọi lần nạp, trừ, hoàn kèm số dư sau mỗi lần; lọc theo tài khoản, loại và ngày.
+- **AUTO-11** Quản trị hoàn được một lần trừ trên trang quản trị: bắt buộc có lý do, ghi nhật ký và báo webhook `debit.refunded`.
 
 ## 5. Yêu cầu phi chức năng
 

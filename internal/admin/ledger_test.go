@@ -74,3 +74,76 @@ func TestLedgerPage(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminRefund(t *testing.T) {
+	e := setup(t)
+	const acct = "=cmd()"
+	e.db.Exec(e.ctx, `UPDATE merchants SET webhook_url='https://x.example/h'`)
+	e.pay("a", e.topup("a", "nap", 100_000), 100_000, "VND")
+	_, _, err := e.svc.DebitWallet(e.ctx, e.keys["a"], acct, payment.DebitRequest{RequestID: "mua-1", Amount: 30_000, Currency: "VND"})
+	e.must(err)
+	entries, err := e.svc.ListLedger(e.ctx, e.ids["a"], payment.LedgerFilter{Type: payment.EntryDebit, Limit: 1})
+	e.must(err)
+	p := fmt.Sprintf("/admin/m/a/debits/%d/refund", entries[0].DebitID)
+	balance := func(want int64) {
+		t.Helper()
+		bs, err := e.svc.Balances(e.ctx, e.ids["a"], acct)
+		e.must(err)
+		if bs[0].Balance != want {
+			t.Errorf("số dư %d, muốn %d", bs[0].Balance, want)
+		}
+	}
+
+	for _, role := range []account.Role{account.Viewer, account.Operator} {
+		v := e.login(role)
+		if _, body := v.get("/admin/m/a/ledger"); strings.Contains(body, p) {
+			t.Error(role, "thấy nút hoàn")
+		}
+		if code, _ := v.get(p); code != 403 {
+			t.Error(role, code)
+		}
+		if code, _ := v.post(p, "request_id", "r0", "amount", "1", "reason", "x"); code != 403 {
+			t.Error(role, code)
+		}
+	}
+	b := e.login(account.Admin)
+	if _, body := b.get("/admin/m/a/ledger"); !strings.Contains(body, p) {
+		t.Error("thiếu nút hoàn")
+	}
+	if code, body := b.get(p); code != 200 || !strings.Contains(body, `name="amount" value="30000"`) {
+		t.Error(code, body)
+	}
+	for name, c := range map[string][2]string{"thiếu lý do": {"1000", "  "}, "quá số còn lại": {"30001", "vi-sao"}, "không phải số": {"abc", "vi-sao"}, "số âm": {"-5", "vi-sao"}} {
+		if code, body := b.post(p, "request_id", "r0", "amount", c[0], "reason", c[1]); code != 400 || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, `value="`+c[0]+`"`) {
+			t.Error(name, code, body)
+		}
+	}
+	balance(70_000)
+	for range 2 { // bấm gửi hai lần
+		if code, body := b.post(p, "request_id", "r1", "amount", "10000", "reason", "khach doi goi"); code != 200 || !strings.Contains(body, "Đã hoàn vào số dư") || !strings.Contains(body, "khach doi goi") {
+			t.Error(code, body)
+		}
+	}
+	balance(80_000)
+	if _, body := b.get("/admin/m/a/audit"); strings.Count(body, "khach doi goi") != 1 || !strings.Contains(body, "Hoàn lại lần trừ") {
+		t.Error("nhật ký", body)
+	}
+	var n int
+	e.must(e.db.QueryRow(e.ctx, `SELECT count(*) FROM outbox WHERE type='debit.refunded' AND payload LIKE '%"debit_request_id":"mua-1"%'`).Scan(&n))
+	if n != 1 {
+		t.Error("webhook", n)
+	}
+	b.post(p, "request_id", "r2", "amount", "20000", "reason", "hoan het")
+	balance(100_000)
+	if _, body := b.get("/admin/m/a/ledger"); strings.Contains(body, p) {
+		t.Error("còn nút hoàn dù đã hoàn hết")
+	}
+	if _, body := b.get(p); !strings.Contains(body, "đã được hoàn hết") || strings.Contains(body, "Hoàn vào số dư</button>") {
+		t.Error(body)
+	}
+	owner := e.login("") // quản trị nền tảng vào được cả hai merchant
+	other := strings.Replace(p, "/m/a/", "/m/b/", 1)
+	if code, _ := owner.post(other, "request_id", "r3", "amount", "1", "reason", "x"); code != 404 {
+		t.Error("hoàn được lần trừ của merchant khác", code)
+	}
+}

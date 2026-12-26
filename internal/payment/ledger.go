@@ -26,7 +26,11 @@ type Entry struct {
 	Description          string
 	Refunded             int64 // tổng đã hoàn của một lần trừ
 	Auto                 bool  // hệ thống tự nạp
+	DebitID              int64 // chỉ có ở lần trừ
 }
+
+// CanRefund: lần trừ còn tiền chưa hoàn.
+func (e Entry) CanRefund() bool { return e.DebitID != 0 && e.Refunded < -e.Amount }
 
 type LedgerFilter struct {
 	Account  string // đúng mã, rỗng là mọi tài khoản
@@ -41,7 +45,7 @@ func (s *Service) ListLedger(ctx context.Context, merchantID int64, f LedgerFilt
 	rows, err := s.db.Query(ctx, `SELECT l.id, w.account_ref, w.currency,
 			CASE WHEN l.transaction_id IS NOT NULL THEN 'topup' WHEN l.debit_id IS NOT NULL THEN 'debit' ELSE 'refund' END,
 			l.amount, l.balance_after, l.created_at, coalesce(t.ref,''), coalesce(t.request_id, d.request_id, f.request_id),
-			coalesce(fd.request_id,''), coalesce(t.description, d.description, f.description), coalesce(d.refunded_amount,0), t.autopay_id IS NOT NULL
+			coalesce(fd.request_id,''), coalesce(t.description, d.description, f.description), coalesce(d.refunded_amount,0), t.autopay_id IS NOT NULL, coalesce(d.id,0)
 		FROM ledger_entries l JOIN wallets w ON w.id = l.wallet_id
 		LEFT JOIN transactions t ON t.id = l.transaction_id
 		LEFT JOIN wallet_debits d ON d.id = l.debit_id

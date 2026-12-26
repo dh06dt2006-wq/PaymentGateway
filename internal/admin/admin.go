@@ -52,7 +52,7 @@ func (p page) Can(role string) bool {
 
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
-	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.",
+	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.",
 	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
@@ -95,6 +95,8 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
 	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
 	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
+	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.refundForm)
+	m("POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.refund)
 	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)
 	m("POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI)
 	m("POST "+uploadPattern, account.Operator, u.reconUpload)
@@ -376,7 +378,7 @@ var funcs = template.FuncMap{
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
-		"autopay.create": "Tạo lịch tự nạp", "autopay.pause": "Tạm dừng tự nạp", "autopay.resume": "Chạy tiếp tự nạp", "autopay.cancel": "Huỷ tự nạp", "card.remove": "Gỡ thẻ đã lưu",
+		"autopay.create": "Tạo lịch tự nạp", "autopay.pause": "Tạm dừng tự nạp", "autopay.resume": "Chạy tiếp tự nạp", "autopay.cancel": "Huỷ tự nạp", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
