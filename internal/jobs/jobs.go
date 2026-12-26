@@ -70,6 +70,15 @@ func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt 
 				break
 			}
 		}
+		for {
+			n, err := svc.ExpirePayments(ctx)
+			if err != nil && ctx.Err() == nil {
+				log.Error("đóng thanh toán quá hạn lỗi", "err", err)
+			}
+			if err != nil || n < 100 {
+				break
+			}
+		}
 		if err := rec.Tick(ctx, time.Now(), reconAt); err != nil && ctx.Err() == nil {
 			log.Error("lịch đối soát lỗi", "err", err)
 		}

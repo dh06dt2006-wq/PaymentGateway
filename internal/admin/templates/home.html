@@ -6,7 +6,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Tên</th><th>Mã</th><th>Quyền của bạn</th><th>Tình trạng</th>{{if $platform}}<th></th>{{end}}</tr></thead>
 <tbody>{{range .Data.Merchants}}<tr>
-  <td><a href="/admin/m/{{.Code}}">{{.Name}}</a></td><td><code>{{.Code}}</code></td><td>{{role .Role}}</td>
+  <td><a href="/admin/m/{{.Code}}{{if not .Wallet}}/payments{{end}}">{{.Name}}</a></td><td><code>{{.Code}}</code></td><td>{{role .Role}}</td>
   <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}</td>
   {{if $platform}}<td class="right"><form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form></td>{{end}}
 </tr>{{end}}</tbody></table></div>

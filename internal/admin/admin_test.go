@@ -69,6 +69,7 @@ func setup(t *testing.T) *env {
 	for _, code := range []string{"a", "b"} {
 		id, err := e.svc.CreateMerchant(e.ctx, audit.CLI, code, "Shop "+code)
 		e.must(err)
+		e.must(e.svc.SetWallet(e.ctx, audit.CLI, id, true))
 		_, err = e.svc.CreateChannel(e.ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
 			MinAmount: 1, MaxAmount: 1e9, Config: map[string]string{"secret": hookSecret}})
 		e.must(err)
@@ -176,6 +177,12 @@ func TestRolesAndIsolation(t *testing.T) {
 		{"POST", "/admin/m/a/webhook/ping", [3]int{403, 400, 400}}, // chưa đặt URL
 		{"POST", "/admin/m/a/webhook/secret", [3]int{403, 403, 200}},
 		{"POST", "/admin/m/b/webhook/url", [3]int{404, 404, 404}},
+		{"GET", "/admin/m/a/payments", [3]int{200, 200, 200}},
+		{"POST", "/admin/m/a/payments/x/ack", [3]int{403, 404, 404}},
+		{"GET", "/admin/m/b/payments", [3]int{404, 404, 404}},
+		{"GET", "/admin/m/a/integration", [3]int{403, 403, 200}},
+		{"POST", "/admin/m/a/integration/origins", [3]int{403, 403, 200}},
+		{"POST", "/admin/m/a/integration/wallet", [3]int{403, 403, 404}}, // chỉ quản trị nền tảng
 		{"GET", "/admin/m/a/members", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/audit", [3]int{403, 403, 200}},
 		// Merchant khác, và trang nền tảng: coi như không tồn tại.
@@ -215,7 +222,7 @@ func TestRolesAndIsolation(t *testing.T) {
 	}
 }
 
-func itoa(n int64) string { return strings.TrimSuffix(money(n, ""), " ") }
+func itoa(n int64) string { return strings.TrimSuffix(payment.FormatMoney(n, ""), " ") }
 
 func TestChannelSecrets(t *testing.T) {
 	e := setup(t)
@@ -339,8 +346,8 @@ func TestSessionsAndCSRF(t *testing.T) {
 }
 
 func TestMoney(t *testing.T) {
-	for want, got := range map[string]string{"100.000 VND": money(100000, "VND"), "5 VND": money(5, "VND"), "0,05 USD": money(5, "USD"),
-		"1.234,56 USD": money(123456, "USD"), "-1.000 VND": money(-1000, "VND")} {
+	for want, got := range map[string]string{"100.000 VND": payment.FormatMoney(100000, "VND"), "5 VND": payment.FormatMoney(5, "VND"), "0,05 USD": payment.FormatMoney(5, "USD"),
+		"1.234,56 USD": payment.FormatMoney(123456, "USD"), "-1.000 VND": payment.FormatMoney(-1000, "VND")} {
 		if got != want {
 			t.Errorf("%s, muốn %s", got, want)
 		}

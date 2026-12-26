@@ -89,6 +89,9 @@ func (s *Service) SetupCard(ctx context.Context, caller Caller, r CardRequest) (
 	if err := errors.Join(checkText("account_ref", r.AccountRef, 100, true), checkText("channel", r.Channel, 50, true), checkReturnURL(r.ReturnURL)); err != nil {
 		return Card{}, errf(CodeInvalid, "%s", err.Error())
 	}
+	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL, !caller.Wallet); err != nil {
+		return Card{}, err
+	}
 	ch, err := s.channel(ctx, `merchant_id=$1 AND code=$2`, caller.MerchantID, r.Channel)
 	if err != nil {
 		return Card{}, err

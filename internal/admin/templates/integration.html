@@ -1,0 +1,37 @@
+{{define "title"}}Tích hợp{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/integration" .Merchant.Code}}{{$d := .Data}}{{$f := $d.Form}}
+<h1>Tích hợp</h1>
+<h2>Trang khách quay về</h2>
+<form method="post" action="{{$b}}/origins" class="stack">
+  <label>Tên miền được phép <textarea name="origins" rows="3" placeholder="https://shop.example">{{$d.Origins}}</textarea><small>Mỗi dòng một tên miền, phải dùng https. Yêu cầu có return_url ngoài danh sách này bị từ chối, để không ai mượn trang thanh toán dẫn khách sang trang giả.</small></label>
+  <div><button>Lưu tên miền</button></div>
+</form>
+
+<h2>Đổi tiền ra credit</h2>
+<p>Số dư credit do hệ thống của bạn giữ. Ở đây chỉ tính số credit, khoá lại lúc tạo thanh toán và báo về khi khách trả xong.</p>
+{{range $d.Rules}}<section class="note">
+  <p><strong>{{.Currency}}, đơn vị {{.Unit}}</strong></p>
+  {{if .PerAmount}}<p>Mỗi {{money .PerAmount .Currency}} được {{.Credits}} {{.Unit}}, làm tròn xuống.</p>{{end}}
+  {{$r := .}}{{range .Bonuses}}<p>Từ {{money .MinAmount $r.Currency}} thưởng thêm {{.Percent}}%.</p>{{end}}
+  {{range .Packages}}<p>Gói {{money .Amount $r.Currency}} được {{.Credits}} {{$r.Unit}}.</p>{{end}}
+  <p><small>Mã quy tắc {{.UID}}, dùng từ {{time .CreatedAt}}</small></p>
+  <div class="actions"><a href="{{$b}}?edit={{.Currency}}#credit">Sửa</a>
+  <form method="post" action="{{$b}}/credit-remove"><button class="link" name="currency" value="{{.Currency}}">Ngừng dùng</button></form></div>
+</section>{{else}}<p class="empty">Chưa có quy tắc nào. Bỏ qua phần này nếu hệ thống của bạn không dùng credit hoặc tự tính số credit.</p>{{end}}
+<form method="post" action="{{$b}}/credit" class="stack" id="credit">
+  <div class="pair"><label>Tiền tệ <select name="currency">{{range $d.Currencies}}<option {{if eq . $f.Currency}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Tên đơn vị credit <input name="unit" value="{{$f.Unit}}" maxlength="30" placeholder="xu" required></label></div>
+  <div class="pair"><label>Mỗi số tiền <input name="per_amount" value="{{$f.PerAmount}}" inputmode="numeric" pattern="[0-9]*" placeholder="1000"></label>
+  <label>được số credit <input name="credits" value="{{$f.Credits}}" inputmode="numeric" pattern="[0-9]*" placeholder="10"></label></div>
+  <label>Mức thưởng <textarea name="bonuses" rows="3" placeholder="500000 = 10">{{$f.Bonuses}}</textarea><small>Mỗi dòng: từ số tiền = phần trăm thưởng thêm. Chỉ áp mức cao nhất đạt được.</small></label>
+  <label>Gói cố định <textarea name="packages" rows="3" placeholder="100000 = 1200">{{$f.Packages}}</textarea><small>Mỗi dòng: đúng số tiền = số credit. Gói được ưu tiên hơn tỉ lệ. Nếu chỉ có gói thì số tiền khác không đổi được.</small></label>
+  <small>Số tiền theo đơn vị nhỏ nhất: đồng với VND, cent với USD. Mỗi tiền tệ có một quy tắc; lưu sẽ thay quy tắc cũ. Thanh toán đã tạo giữ nguyên số credit đã khoá.</small>
+  <div><button>Lưu quy tắc</button></div>
+</form>
+
+{{if .User.IsPlatformAdmin}}<h2>Chế độ giữ số dư</h2>
+<p>{{if .Merchant.Wallet}}Đang bật: hệ thống này giữ số dư của khách và cộng tiền nạp vào đó.{{else}}Đang tắt: hệ thống này chỉ làm cầu nối thanh toán, không giữ số dư nào.{{end}}</p>
+<form method="post" action="{{$b}}/wallet"><button class="plain" name="on" value="{{if .Merchant.Wallet}}0{{else}}1{{end}}">{{if .Merchant.Wallet}}Tắt giữ số dư{{else}}Bật giữ số dư{{end}}</button></form>
+<p class="hint">{{if .Merchant.Wallet}}Tắt sẽ khoá API nạp, trừ và hoàn số dư. Dữ liệu cũ không bị xoá.{{else}}Giữ tiền của khách có thể cần giấy phép. Chỉ bật khi đã hỏi luật sư.{{end}}</p>{{end}}
+{{end}}

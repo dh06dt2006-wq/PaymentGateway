@@ -42,16 +42,16 @@ func (s *Service) SyncNow(ctx context.Context, by audit.Actor, merchantID int64,
 	return s.GetTransaction(ctx, merchantID, ref)
 }
 
-// ResolveReview duyệt (cộng đúng số tiền cổng báo đã nhận) hoặc từ chối giao dịch lệch tiền.
+// ResolveReview duyệt (nhận đúng số tiền cổng báo) hoặc từ chối giao dịch lệch tiền.
 func (s *Service) ResolveReview(ctx context.Context, by audit.Actor, merchantID int64, ref string, approve bool, note string) error {
 	if note = strings.TrimSpace(note); note == "" || len(note) > 1000 {
 		return errf(CodeInvalid, "cần ghi lý do (tối đa 1000 ký tự)")
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		t := Transaction{Ref: ref}
-		err := tx.QueryRow(ctx, `SELECT id, status, account_ref, currency, paid_amount, paid_currency FROM transactions
+		err := tx.QueryRow(ctx, `SELECT id, status, account_ref, currency, paid_amount, paid_currency, coalesce(payment_id,0) FROM transactions
 			WHERE merchant_id=$1 AND ref=$2 FOR UPDATE`, merchantID, ref).
-			Scan(&t.ID, &t.Status, &t.AccountRef, &t.Currency, &t.PaidAmount, &t.PaidCurrency)
+			Scan(&t.ID, &t.Status, &t.AccountRef, &t.Currency, &t.PaidAmount, &t.PaidCurrency, &t.paymentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(CodeNotFound, "không có giao dịch này")
 		}
@@ -66,7 +66,7 @@ func (s *Service) ResolveReview(ctx context.Context, by audit.Actor, merchantID 
 			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason=$2, updated_at=now() WHERE id=$1`, t.ID, reasonRejected); err != nil {
 				return err
 			}
-			if err := addEvent(ctx, tx, t.ID, "review", "failed", source, note); err != nil {
+			if err := s.addEvent(ctx, tx, t.ID, "review", "failed", source, note); err != nil {
 				return err
 			}
 			return audit.Write(ctx, tx, by, merchantID, "review.reject", ref, note)
@@ -77,13 +77,15 @@ func (s *Service) ResolveReview(ctx context.Context, by audit.Actor, merchantID 
 		if _, err := tx.Exec(ctx, `UPDATE transactions SET status='paid', failure_reason='', paid_at=now(), updated_at=now() WHERE id=$1`, t.ID); err != nil {
 			return err
 		}
-		if err := credit(ctx, tx, merchantID, t.ID, t.AccountRef, t.Currency, *t.PaidAmount); err != nil {
+		if t.paymentID == 0 {
+			if err := credit(ctx, tx, merchantID, t.ID, t.AccountRef, t.Currency, *t.PaidAmount); err != nil {
+				return err
+			}
+		}
+		if err := s.addEvent(ctx, tx, t.ID, "review", "paid", source, note); err != nil {
 			return err
 		}
-		if err := addEvent(ctx, tx, t.ID, "review", "paid", source, note); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, merchantID, "review.approve", ref, fmt.Sprintf("cộng %d %s; %s", *t.PaidAmount, t.Currency, note))
+		return audit.Write(ctx, tx, by, merchantID, "review.approve", ref, fmt.Sprintf("nhận %d %s; %s", *t.PaidAmount, t.Currency, note))
 	})
 }
 
@@ -126,7 +128,7 @@ func (s *Service) TransactionDetail(ctx context.Context, t Transaction) (d Detai
 
 type Summary struct {
 	Review, Pending, PaidToday int64
-	Amounts                    []Balance // tổng đã cộng hôm nay theo tiền tệ
+	Amounts                    []Balance // tổng đã thu hôm nay theo tiền tệ
 }
 
 // Today tóm tắt tình hình từ 0 giờ theo giờ Việt Nam.
@@ -137,8 +139,8 @@ func (s *Service) Today(ctx context.Context, merchantID int64) (sum Summary, err
 		FROM transactions WHERE merchant_id=$1 AND status IN ('review','pending')`, merchantID).Scan(&sum.Review, &sum.Pending); err != nil {
 		return sum, err
 	}
-	rows, _ := s.db.Query(ctx, `SELECT w.currency, sum(l.amount)::bigint, count(*) FROM ledger_entries l JOIN wallets w ON w.id = l.wallet_id
-		WHERE l.merchant_id=$1 AND l.created_at >= $2 AND l.transaction_id IS NOT NULL GROUP BY w.currency ORDER BY w.currency`, merchantID, from)
+	rows, _ := s.db.Query(ctx, `SELECT paid_currency, sum(paid_amount)::bigint, count(*) FROM transactions
+		WHERE merchant_id=$1 AND status='paid' AND paid_at >= $2 GROUP BY paid_currency ORDER BY paid_currency`, merchantID, from)
 	var b Balance
 	var n int64
 	_, err = pgx.ForEachRow(rows, []any{&b.Currency, &b.Balance, &n}, func() error {

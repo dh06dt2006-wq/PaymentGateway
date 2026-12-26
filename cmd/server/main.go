@@ -148,7 +148,7 @@ func run() error {
 		defer cancel()
 		hooks := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log)
 		ui := admin.Handler(db, svc, account.New(db), rec, hooks, strings.HasPrefix(cfg.PublicURL, "https://"), log)
-		return serve(ctx, cfg.ListenAddr, web.Handler(svc, log, ui, mockPay),
+		return serve(ctx, cfg.ListenAddr, web.TrustProxies(cfg.TrustedProxies, web.Handler(svc, log, ui, mockPay)),
 			[]func(context.Context){
 				func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) },
 				func(ctx context.Context) { jobs.Autopay(ctx, svc, log) },

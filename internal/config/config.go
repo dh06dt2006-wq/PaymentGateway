@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -21,7 +22,8 @@ type Config struct {
 	Production  bool
 	// AllowPrivateWebhooks cho webhook gửi tới http và mạng nội bộ.
 	AllowPrivateWebhooks bool
-	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
+	TrustedProxies       []netip.Prefix // reverse proxy được tin khi đọc X-Forwarded-For
+	ReconAt              time.Duration  // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
 
 func Load() (Config, error) {
@@ -35,6 +37,16 @@ func Load() (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("thiếu DATABASE_URL")
+	}
+	for v := range strings.SplitSeq(os.Getenv("TRUSTED_PROXIES"), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(v)
+		if err != nil {
+			return c, errors.New("TRUSTED_PROXIES phải là danh sách CIDR, ví dụ 10.0.0.0/8,127.0.0.1/32")
+		}
+		c.TrustedProxies = append(c.TrustedProxies, p)
 	}
 	c.ReconAt = time.Hour
 	switch v := os.Getenv("RECON_DAILY_AT"); v {

@@ -39,6 +39,9 @@ func TestVNPayFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
+		t.Fatal(err)
+	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, "test")
 	cfg := map[string]string{"tmn_code": "TMN", "hash_secret": "bimat", "pay_url": "https://evil.example/pay", "api_url": "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction"}
 	n := payment.NewChannel{Code: "main", Provider: "vnpay", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000, Config: cfg}

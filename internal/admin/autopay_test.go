@@ -40,7 +40,7 @@ func TestAutopayPage(t *testing.T) {
 
 	for _, role := range []account.Role{account.Viewer, account.Operator} {
 		v := e.login(role)
-		if code, body := v.get(p); code != 200 || strings.Contains(body, "Gỡ thẻ</button>") || strings.Contains(body, "Thêm lịch tự nạp") {
+		if code, body := v.get(p); code != 200 || strings.Contains(body, "Gỡ thẻ</button>") || strings.Contains(body, "Thêm lịch trừ thẻ") {
 			t.Error(role, code)
 		}
 		for _, path := range []string{p, p + "/" + id + "/cancel", p + "/cards/" + k.UID + "/remove"} {
@@ -55,10 +55,10 @@ func TestAutopayPage(t *testing.T) {
 	if _, body := b.post(p + "/" + id + "/pause"); !strings.Contains(body, "Tạm dừng<br>") || !strings.Contains(body, "Chạy tiếp") {
 		t.Error(body)
 	}
-	if _, body := b.post(p + "/cards/" + k.UID + "/remove"); !strings.Contains(body, "Chưa có lịch tự nạp") || strings.Contains(body, "4242") {
+	if _, body := b.post(p + "/cards/" + k.UID + "/remove"); !strings.Contains(body, "Chưa có lịch nào") || strings.Contains(body, "4242") {
 		t.Error("gỡ thẻ phải huỷ lịch", body)
 	}
-	if _, body := b.get("/admin/m/a/audit"); !strings.Contains(body, "Gỡ thẻ đã lưu") || !strings.Contains(body, "Tạo lịch tự nạp") {
+	if _, body := b.get("/admin/m/a/audit"); !strings.Contains(body, "Gỡ thẻ đã lưu") || !strings.Contains(body, "Tạo lịch trừ thẻ") {
 		t.Error("thiếu nhật ký")
 	}
 }

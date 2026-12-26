@@ -9,13 +9,17 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
 
-type autopayForm struct{ RequestID, CardID, Amount, When, Threshold, MaxPerDay, Start string }
+type autopayForm struct {
+	RequestID, CardID, Amount, When, Threshold, MaxPerDay, Start string
+	Credit                                                       bool
+}
 
 type autopayData struct {
-	Account string
-	Rules   []payment.Autopay
-	Cards   []payment.Card
-	Form    autopayForm
+	Account  string
+	Rules    []payment.Autopay
+	Cards    []payment.Card
+	Form     autopayForm
+	HasRules bool // có quy tắc credit
 }
 
 func (u *ui) autopay(w http.ResponseWriter, r *http.Request, p page) {
@@ -31,6 +35,11 @@ func (u *ui) showAutopay(w http.ResponseWriter, r *http.Request, p page, f autop
 	if d.Rules, err = u.svc.ListAutopays(r.Context(), p.Merchant.ID, d.Account); err == nil {
 		d.Cards, err = u.svc.ListCards(r.Context(), p.Merchant.ID, d.Account)
 	}
+	if err == nil {
+		var rules []payment.CreditRule
+		rules, err = u.svc.CreditRules(r.Context(), p.Merchant.ID)
+		d.HasRules = len(rules) > 0
+	}
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
@@ -41,13 +50,13 @@ func (u *ui) showAutopay(w http.ResponseWriter, r *http.Request, p page, f autop
 
 func (u *ui) createAutopay(w http.ResponseWriter, r *http.Request, p page) {
 	f := autopayForm{r.PostFormValue("request_id"), r.PostFormValue("card"), r.PostFormValue("amount"), r.PostFormValue("when"),
-		r.PostFormValue("threshold"), r.PostFormValue("max_per_day"), r.PostFormValue("start")}
+		r.PostFormValue("threshold"), r.PostFormValue("max_per_day"), r.PostFormValue("start"), r.PostFormValue("credit") == "1"}
 	k, err := u.svc.GetCard(r.Context(), p.Merchant.ID, f.CardID)
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
-	q := payment.AutopayRequest{RequestID: f.RequestID, AccountRef: k.AccountRef, CardID: k.UID}
+	q := payment.AutopayRequest{RequestID: f.RequestID, AccountRef: k.AccountRef, CardID: k.UID, Credit: f.Credit}
 	q.Amount, _ = strconv.ParseInt(f.Amount, 10, 64) // sai thì bằng 0 và bị từ chối bên dưới
 	if f.When == payment.TypeThreshold {
 		q.Type = payment.TypeThreshold

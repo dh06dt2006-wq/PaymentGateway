@@ -27,6 +27,8 @@ type Transaction struct {
 	FailureReason, ProviderOrderID, ProviderTxnID string
 	PayURL, QRData                                string
 	CardUID, AutopayUID                           string // rỗng nếu khách tự thanh toán
+	PaymentUID, PaymentReturnURL                  string // rỗng: nạp số dư
+	paymentID                                     int64
 	card                                          gateway.Card
 	ExpiresAt, CreatedAt                          time.Time
 	PaidAt                                        *time.Time
@@ -35,14 +37,14 @@ type Transaction struct {
 const txSelect = `SELECT t.id, t.merchant_id, t.channel_id, c.code, t.ref, t.request_id, t.account_ref, t.amount,
 	t.paid_amount, t.paid_currency, t.currency, t.description, t.return_url, t.status, t.failure_reason, t.provider_order_id,
 	t.provider_txn_id, t.pay_url, t.qr_data, t.expires_at, t.created_at, t.paid_at,
-	coalesce(k.uid,''), coalesce(k.customer_id,''), coalesce(k.method_id,''), coalesce(a.uid,'')
-	FROM transactions t JOIN channels c ON c.id = t.channel_id LEFT JOIN cards k ON k.id = t.card_id LEFT JOIN autopays a ON a.id = t.autopay_id `
+	coalesce(k.uid,''), coalesce(k.customer_id,''), coalesce(k.method_id,''), coalesce(a.uid,''), coalesce(p.uid,''), coalesce(p.return_url,''), coalesce(t.payment_id,0)
+	FROM transactions t JOIN channels c ON c.id = t.channel_id LEFT JOIN cards k ON k.id = t.card_id LEFT JOIN autopays a ON a.id = t.autopay_id LEFT JOIN payments p ON p.id = t.payment_id `
 
 func scanTx(row pgx.Row) (t Transaction, err error) {
 	err = row.Scan(&t.ID, &t.MerchantID, &t.ChannelID, &t.ChannelCode, &t.Ref, &t.RequestID, &t.AccountRef, &t.Amount,
 		&t.PaidAmount, &t.PaidCurrency, &t.Currency, &t.Description, &t.ReturnURL, &t.Status, &t.FailureReason, &t.ProviderOrderID,
 		&t.ProviderTxnID, &t.PayURL, &t.QRData, &t.ExpiresAt, &t.CreatedAt, &t.PaidAt,
-		&t.CardUID, &t.card.Customer, &t.card.Method, &t.AutopayUID)
+		&t.CardUID, &t.card.Customer, &t.card.Method, &t.AutopayUID, &t.PaymentUID, &t.PaymentReturnURL, &t.paymentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có giao dịch này")
 	}
@@ -60,6 +62,7 @@ type TopupRequest struct {
 	CardID      string `json:"card_id"` // trừ ngay thẻ đã lưu, không cần khách thao tác
 
 	autopayID int64
+	paymentID int64 // lần thử của một thanh toán: không cộng vào ví
 }
 
 // autopayPrefix dành riêng cho request_id của các lượt tự nạp.
@@ -87,7 +90,7 @@ func checkReturnURL(raw string) error {
 }
 
 func (r *TopupRequest) validate() error {
-	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, true),
+	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, r.paymentID == 0),
 		checkText("channel", r.Channel, 50, true), checkText("description", r.Description, 200, false), checkReturnURL(r.ReturnURL)); err != nil {
 		return errf(CodeInvalid, "%s", err.Error())
 	}
@@ -112,9 +115,17 @@ func newRef(now time.Time) string {
 // CreateTopup tạo giao dịch và lấy link thanh toán. created=false nghĩa là
 // request_id đã có và giao dịch cũ được trả lại.
 func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest) (t Transaction, created bool, err error) {
-	if r.autopayID == 0 && strings.HasPrefix(r.RequestID, autopayPrefix) {
-		return t, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q", autopayPrefix)
+	if r.autopayID == 0 && (strings.HasPrefix(r.RequestID, autopayPrefix) || strings.HasPrefix(r.RequestID, attemptPrefix)) {
+		return t, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q hoặc %q", autopayPrefix, attemptPrefix)
 	}
+	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL, false); err != nil {
+		return t, false, err
+	}
+	return s.createTx(ctx, caller, r)
+}
+
+// createTx dùng chung cho nạp số dư và cho từng lần thử của một thanh toán.
+func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (t Transaction, created bool, err error) {
 	var card Card
 	if r.CardID != "" {
 		if card, err = s.GetCard(ctx, caller.MerchantID, r.CardID); err != nil {
@@ -166,11 +177,11 @@ func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest
 	for attempt := 0; ; attempt++ {
 		req.Ref = newRef(now)
 		err = s.db.QueryRow(ctx, `INSERT INTO transactions (merchant_id, api_key_id, channel_id, ref, request_id,
-			account_ref, amount, currency, description, return_url, expires_at, created_at, card_id, autopay_id)
-			VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13::bigint,0),nullif($14::bigint,0))
+			account_ref, amount, currency, description, return_url, expires_at, created_at, card_id, autopay_id, payment_id)
+			VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13::bigint,0),nullif($14::bigint,0),nullif($15::bigint,0))
 			ON CONFLICT ON CONSTRAINT transactions_request_key DO NOTHING RETURNING id`,
 			caller.MerchantID, caller.APIKeyID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
-			r.Description, r.ReturnURL, req.ExpiresAt, now, card.ID, r.autopayID).Scan(&id)
+			r.Description, r.ReturnURL, req.ExpiresAt, now, card.ID, r.autopayID, r.paymentID).Scan(&id)
 		if uniqueViolation(err, "transactions_ref_key") && attempt < 5 {
 			continue
 		}
@@ -251,7 +262,7 @@ func (s *Service) markCreateFailed(ctx context.Context, id int64, cause error) e
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		return addEvent(ctx, tx, id, "pending", "failed", "create", note)
+		return s.addEvent(ctx, tx, id, "pending", "failed", "create", note)
 	})
 }
 

@@ -42,7 +42,8 @@ type Autopay struct {
 	Status       string    `json:"status"`
 	PausedReason string    `json:"paused_reason,omitempty"`
 	Failures     int       `json:"failures"`
-	NextRunAt    time.Time `json:"next_run_at"` // với loại theo ngưỡng: sớm nhất được chạy lại
+	NextRunAt    time.Time `json:"next_run_at"`      // với loại theo ngưỡng: sớm nhất được chạy lại
+	Credit       bool      `json:"credit,omitempty"` // mỗi kỳ đổi ra credit theo quy tắc lúc đó
 	CreatedAt    time.Time `json:"created_at"`
 
 	Card       Card `json:"-"`
@@ -50,16 +51,17 @@ type Autopay struct {
 	cardDBID   int64
 	seq        int64
 	running    bool
+	wallet     bool
 }
 
 const autopaySelect = `SELECT a.id, a.uid, a.request_id, a.account_ref, k.uid, a.type, a.amount, a.currency, a.threshold, a.every, a.start_at,
 	a.max_per_day, a.status, a.paused_reason, a.failures, a.next_run_at, a.created_at, a.merchant_id, a.card_id, a.seq, a.running,
-	k.brand, k.last4, c.code FROM autopays a JOIN cards k ON k.id = a.card_id JOIN channels c ON c.id = k.channel_id `
+	k.brand, k.last4, c.code, a.credit, m.wallet_enabled FROM autopays a JOIN cards k ON k.id = a.card_id JOIN channels c ON c.id = k.channel_id JOIN merchants m ON m.id = a.merchant_id `
 
 func scanAutopay(row pgx.Row) (a Autopay, err error) {
 	err = row.Scan(&a.ID, &a.UID, &a.RequestID, &a.AccountRef, &a.CardID, &a.Type, &a.Amount, &a.Currency, &a.Threshold, &a.Every, &a.StartAt,
 		&a.MaxPerDay, &a.Status, &a.PausedReason, &a.Failures, &a.NextRunAt, &a.CreatedAt, &a.merchantID, &a.cardDBID, &a.seq, &a.running,
-		&a.Card.Brand, &a.Card.Last4, &a.Card.Channel)
+		&a.Card.Brand, &a.Card.Last4, &a.Card.Channel, &a.Credit, &a.wallet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có lịch tự nạp này")
 	}
@@ -89,6 +91,7 @@ type AutopayRequest struct {
 	Every      string     `json:"every"`
 	StartAt    *time.Time `json:"start_at"`    // theo lịch: lần đầu; bỏ trống là ngay bây giờ
 	MaxPerDay  int        `json:"max_per_day"` // theo ngưỡng: số lần trừ thẻ tối đa trong 24 giờ, mặc định 3
+	Credit     bool       `json:"credit"`
 }
 
 // CreateAutopay tạo quy tắc. Cùng request_id trả lại quy tắc cũ, để gửi lặp không tạo hai lịch trừ tiền.
@@ -128,7 +131,7 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID 
 	same := func() (Autopay, error) {
 		old, err := scanAutopay(s.db.QueryRow(ctx, autopaySelect+`WHERE a.merchant_id=$1 AND a.request_id=$2`, merchantID, r.RequestID))
 		if err == nil && (old.AccountRef != r.AccountRef || old.CardID != r.CardID || old.Type != r.Type || old.Amount != r.Amount || old.Threshold != r.Threshold ||
-			old.Every != r.Every || old.MaxPerDay != r.MaxPerDay || (r.StartAt != nil && !old.StartAt.Equal(r.StartAt.Truncate(time.Microsecond)))) {
+			old.Every != r.Every || old.Credit != r.Credit || old.MaxPerDay != r.MaxPerDay || (r.StartAt != nil && !old.StartAt.Equal(r.StartAt.Truncate(time.Microsecond)))) {
 			return Autopay{}, errf(CodeConflict, "request_id đã dùng cho một yêu cầu khác")
 		}
 		return old, err
@@ -138,6 +141,16 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID 
 	}
 	if start.Before(now.Add(-time.Minute)) || start.After(now.AddDate(1, 0, 0)) {
 		return a, false, errf(CodeInvalid, "start_at phải từ bây giờ đến một năm tới")
+	}
+	in, err := s.Integration(ctx, merchantID)
+	if err != nil {
+		return a, false, err
+	}
+	if r.Type == TypeThreshold && !in.WalletEnabled {
+		return a, false, errf(CodeFeatureOff, "dịch vụ không giữ số dư nên không tự biết khi nào chạm ngưỡng; khi khách sắp hết credit, hãy gọi POST /payments kèm card_id")
+	}
+	if r.Credit && in.WalletEnabled {
+		return a, false, errf(CodeInvalid, "credit không dùng cùng chế độ giữ số dư")
 	}
 	k, err := s.GetCard(ctx, merchantID, r.CardID)
 	if err != nil {
@@ -149,6 +162,11 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID 
 	ch, err := s.channel(ctx, `id=$1`, k.channelID)
 	if err != nil {
 		return a, false, err
+	}
+	if r.Credit {
+		if _, _, err := s.QuoteCredit(ctx, merchantID, r.Amount, ch.Currency); err != nil {
+			return a, false, err
+		}
 	}
 	if r.Amount < ch.MinAmount || r.Amount > ch.MaxAmount {
 		return a, false, errf(CodeOutOfRange, "số tiền phải từ %d đến %d %s", ch.MinAmount, ch.MaxAmount, ch.Currency)
@@ -163,8 +181,8 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, merchantID 
 		if status != CardActive {
 			return errf(CodeInvalid, "thẻ chưa lưu xong hoặc đã gỡ")
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO autopays (merchant_id, card_id, uid, request_id, account_ref, currency, type, amount, threshold, every, start_at, max_per_day, next_run_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$11)`, merchantID, k.ID, uid, r.RequestID, r.AccountRef, ch.Currency, r.Type, r.Amount, r.Threshold, r.Every, start, r.MaxPerDay); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO autopays (merchant_id, card_id, uid, request_id, account_ref, currency, type, amount, threshold, every, start_at, max_per_day, credit, next_run_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$11)`, merchantID, k.ID, uid, r.RequestID, r.AccountRef, ch.Currency, r.Type, r.Amount, r.Threshold, r.Every, start, r.MaxPerDay, r.Credit); err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, "autopay.create", uid, fmt.Sprintf("%s, %s, %d %s", r.AccountRef, r.Type, r.Amount, ch.Currency))
@@ -256,7 +274,7 @@ func (s *Service) RunAutopays(ctx context.Context) (int, error) {
 	// lượt này được chạy lại với cùng request_id chứ không thành một lượt mới.
 	if _, err := s.db.Exec(ctx, `UPDATE autopays SET seq=seq+1, running=true, check_at=now() WHERE id IN (
 		SELECT a.id FROM autopays a JOIN merchants m ON m.id = a.merchant_id AND m.enabled
-		WHERE a.status='active' AND NOT a.running AND a.next_run_at <= now() AND (a.type='schedule' OR (
+		WHERE a.status='active' AND NOT a.running AND a.next_run_at <= now() AND (a.type='schedule' OR (m.wallet_enabled AND
 			coalesce((SELECT balance FROM wallets w WHERE w.merchant_id=a.merchant_id AND w.account_ref=a.account_ref AND w.currency=a.currency),0) < a.threshold
 			AND (SELECT count(*) FROM transactions t WHERE t.autopay_id=a.id AND t.created_at > now() - interval '24 hours') < a.max_per_day))
 		ORDER BY a.next_run_at LIMIT $1 FOR UPDATE OF a SKIP LOCKED)`, autopayBatch); err != nil {
@@ -293,6 +311,12 @@ func (s *Service) runAutopay(ctx context.Context, id int64) error {
 	}
 	t, err := find()
 	if IsCode(err, CodeNotFound) {
+		// Chế độ giữ số dư có thể vừa được bật/tắt giữa kỳ: kỳ đã bắt đầu theo cách nào thì xong theo cách đó.
+		if _, perr := s.payment(ctx, `p.merchant_id=$1 AND p.request_id=$2`, a.merchantID, reqID); perr == nil || (IsCode(perr, CodeNotFound) && !a.wallet) {
+			return s.runScheduledPayment(ctx, a, reqID)
+		} else if !IsCode(perr, CodeNotFound) {
+			return perr
+		}
 		if a.Status != "active" { // bị dừng trước khi kịp trừ thẻ
 			_, err := s.db.Exec(ctx, `UPDATE autopays SET running=false WHERE id=$1 AND seq=$2`, id, a.seq)
 			return err
@@ -325,6 +349,37 @@ func (s *Service) runAutopay(ctx context.Context, id int64) error {
 		reason = "expired"
 	}
 	return s.finishAutopay(ctx, a, false, reason)
+}
+
+// runScheduledPayment là một kỳ thanh toán không qua ví. Chạy lại cùng reqID không trừ thẻ thêm lần nào.
+func (s *Service) runScheduledPayment(ctx context.Context, a Autopay, reqID string) error {
+	p, err := s.payment(ctx, `p.merchant_id=$1 AND p.request_id=$2`, a.merchantID, reqID)
+	if IsCode(err, CodeNotFound) && a.Status != "active" { // bị dừng trước khi kịp trừ thẻ
+		_, err := s.db.Exec(ctx, `UPDATE autopays SET running=false WHERE id=$1 AND seq=$2`, a.ID, a.seq)
+		return err
+	}
+	if IsCode(err, CodeNotFound) || (err == nil && p.Status == "pending") {
+		r := PaymentRequest{RequestID: reqID, Amount: a.Amount, Currency: a.Currency, AccountRef: a.AccountRef, Description: "Thanh toán định kỳ", CardID: a.CardID, autopayID: a.ID}
+		if a.Credit {
+			r.Credit = &CreditRequest{}
+		}
+		p, _, err = s.CreatePayment(ctx, Caller{MerchantID: a.merchantID}, r)
+		if pe, ok := errors.AsType[*Error](err); ok {
+			return s.finishAutopay(ctx, a, false, pe.Code)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	switch p.Status {
+	case "pending", "review": // chưa rõ đã trừ thẻ hay chưa: không được bắt đầu kỳ khác
+		return nil
+	case "paid":
+		return s.finishAutopay(ctx, a, true, "")
+	case "expired":
+		return s.finishAutopay(ctx, a, false, "expired")
+	}
+	return s.finishAutopay(ctx, a, false, strings.TrimPrefix(p.FailureReason, "provider:"))
 }
 
 // finishAutopay đóng một lượt và đặt lượt kế tiếp; thất bại nhiều lần thì tạm dừng và báo merchant.

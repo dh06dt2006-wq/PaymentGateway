@@ -64,6 +64,7 @@ type Merchant struct {
 	Code, Name string
 	Enabled    bool
 	Role       Role // quyền của người đang xem
+	Wallet     bool // chế độ giữ số dư
 }
 
 type Service struct {
@@ -278,7 +279,7 @@ func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bo
 }
 
 func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.code, m.name, m.enabled, CASE WHEN $2 THEN 'admin' ELSE mu.role END
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.code, m.name, m.enabled, CASE WHEN $2 THEN 'admin' ELSE mu.role END, m.wallet_enabled
 		FROM merchants m LEFT JOIN merchant_users mu ON mu.merchant_id = m.id AND mu.user_id = $1
 		WHERE ($2 OR mu.role IS NOT NULL) AND ($3 = '' OR m.code = $3) ORDER BY m.name, m.id`, u.ID, u.IsPlatformAdmin, code)
 	if err != nil {

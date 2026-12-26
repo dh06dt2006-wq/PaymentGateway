@@ -16,17 +16,20 @@ import (
 
 // addEvent ghi diễn biến và, khi giao dịch có kết quả, xếp webhook gửi về merchant.
 // Gọi sau khi đã cập nhật dòng giao dịch, trong cùng transaction.
-func addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note string) error {
+func (s *Service) addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, source, note string) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO transaction_events (transaction_id, from_status, to_status, source, note)
 		VALUES ($1,$2,$3,$4,$5)`, id, from, to, source, note); err != nil {
 		return err
 	}
-	if to == "review" { // chưa có kết quả, chờ người duyệt
-		return nil
-	}
 	t, err := scanTx(tx.QueryRow(ctx, txSelect+`WHERE t.id=$1`, id))
 	if err != nil {
 		return err
+	}
+	if t.paymentID != 0 {
+		return s.attemptChanged(ctx, tx, t, to)
+	}
+	if to == "review" { // chưa có kết quả, chờ người duyệt
+		return nil
 	}
 	v := t.View()
 	v.PayURL, v.QRData = "", ""
@@ -54,10 +57,10 @@ func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, cur
 // Tìm theo cả channelID nên key của kênh này không xác nhận được giao dịch kênh khác.
 func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result, source string) (out gateway.Outcome, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var id, merchantID, amount, paid int64
+		var id, merchantID, amount, paid, paymentID int64
 		var status, reason, account, currency, paidCurrency string
 		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, failure_reason, account_ref, amount, currency,
-			coalesce(paid_amount,0), paid_currency FROM transactions WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency, &paid, &paidCurrency)
+			coalesce(paid_amount,0), paid_currency, coalesce(payment_id,0) FROM transactions WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency, &paid, &paidCurrency, &paymentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = gateway.OutcomeNotFound
 			return nil
@@ -77,14 +80,14 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 			if _, err := tx.Exec(ctx, `UPDATE transactions SET paid_amount=$2, updated_at=now() WHERE id=$1`, id, r.Amount); err != nil {
 				return err
 			}
-			return addEvent(ctx, tx, id, status, "review", source, fmt.Sprintf("cổng báo tổng đã nhận %d %s, trước đó %d", r.Amount, r.Currency, paid))
+			return s.addEvent(ctx, tx, id, status, "review", source, fmt.Sprintf("cổng báo tổng đã nhận %d %s, trước đó %d", r.Amount, r.Currency, paid))
 		case r.Status == gateway.StatusFailed && status == "pending":
 			out = gateway.OutcomeOK
 			if _, err := tx.Exec(ctx, `UPDATE transactions SET status='failed', failure_reason=$2, provider_txn_id=$3,
 				updated_at=now() WHERE id=$1`, id, "provider:"+r.RawCode, r.ProviderTxnID); err != nil {
 				return err
 			}
-			return addEvent(ctx, tx, id, status, "failed", source, "mã cổng "+r.RawCode)
+			return s.addEvent(ctx, tx, id, status, "failed", source, "mã cổng "+r.RawCode)
 		case r.Status != gateway.StatusPaid:
 			out = gateway.OutcomeOK
 			return nil
@@ -94,7 +97,7 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 				paid_amount=$2, paid_currency=$4, provider_txn_id=$3, updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID, r.Currency); err != nil {
 				return err
 			}
-			return addEvent(ctx, tx, id, status, "review", source,
+			return s.addEvent(ctx, tx, id, status, "review", source,
 				fmt.Sprintf("yêu cầu %d %s, cổng báo %d %s", amount, currency, r.Amount, r.Currency))
 		}
 
@@ -103,10 +106,12 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 			paid_currency=$4, provider_txn_id=$3, paid_at=now(), updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID, r.Currency); err != nil {
 			return err
 		}
-		if err := credit(ctx, tx, merchantID, id, account, currency, r.Amount); err != nil {
-			return err
+		if paymentID == 0 {
+			if err := credit(ctx, tx, merchantID, id, account, currency, r.Amount); err != nil {
+				return err
+			}
 		}
-		return addEvent(ctx, tx, id, status, "paid", source, "")
+		return s.addEvent(ctx, tx, id, status, "paid", source, "")
 	})
 	if err != nil {
 		return gateway.OutcomeError, err
@@ -244,7 +249,7 @@ func (s *Service) expire(ctx context.Context, id int64) error {
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		return addEvent(ctx, tx, id, "pending", "expired", "poll", "")
+		return s.addEvent(ctx, tx, id, "pending", "expired", "poll", "")
 	})
 }
 

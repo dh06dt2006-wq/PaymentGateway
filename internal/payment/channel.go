@@ -129,13 +129,16 @@ func (s *Service) SetMerchantEnabled(ctx context.Context, by audit.Actor, mercha
 }
 
 // Caller là danh tính lấy từ API key; mọi truy vấn của API giới hạn theo MerchantID.
-type Caller struct{ MerchantID, APIKeyID int64 }
+type Caller struct {
+	MerchantID, APIKeyID int64
+	Wallet               bool // merchant được bật chế độ giữ số dư
+}
 
 func (s *Service) Authenticate(ctx context.Context, key string) (Caller, bool, error) {
 	h := sha256.Sum256([]byte(key))
 	var c Caller
-	err := s.db.QueryRow(ctx, `SELECT m.id, k.id FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
-		WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND m.enabled`, h[:]).Scan(&c.MerchantID, &c.APIKeyID)
+	err := s.db.QueryRow(ctx, `SELECT m.id, k.id, m.wallet_enabled FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
+		WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND m.enabled`, h[:]).Scan(&c.MerchantID, &c.APIKeyID, &c.Wallet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}

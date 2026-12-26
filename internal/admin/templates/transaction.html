@@ -6,14 +6,14 @@
 
 {{if eq $t.Status "review"}}
 <section class="note warn">
-  <p><strong>Yêu cầu {{money $t.Amount $t.Currency}}, cổng báo đã nhận {{if $t.PaidAmount}}{{money (deref $t.PaidAmount) $t.PaidCurrency}}{{end}}.</strong> Số dư chưa được cộng.</p>
+  <p><strong>Yêu cầu {{money $t.Amount $t.Currency}}, cổng báo đã nhận {{if $t.PaidAmount}}{{money (deref $t.PaidAmount) $t.PaidCurrency}}{{end}}.</strong> {{if $t.PaymentUID}}Hệ thống của bạn chưa được báo.{{else}}Số dư chưa được cộng.{{end}}</p>
   <p>Trước khi duyệt, hãy kiểm tra tiền còn trong tài khoản nhận: ngân hàng hoặc cổng có thể đã hoàn lại cho khách khi sai số tiền.</p>
   {{if .Can "admin"}}
   <form method="post" action="{{$b}}/t/{{$t.Ref}}/review" class="stack">
     <label>Lý do <textarea name="note" rows="2" maxlength="1000" required>{{.Data.Note}}</textarea></label>
     <div class="actions">
-      {{if $t.CanApprove}}<button name="action" value="approve">Duyệt và cộng {{money (deref $t.PaidAmount) $t.PaidCurrency}}</button>{{end}}
-      <button name="action" value="reject" class="plain">Từ chối, không cộng tiền</button>
+      {{if $t.CanApprove}}<button name="action" value="approve">Duyệt với số tiền {{money (deref $t.PaidAmount) $t.PaidCurrency}}</button>{{end}}
+      <button name="action" value="reject" class="plain">Từ chối</button>
     </div>
   </form>
   {{if not $t.CanApprove}}<p>Không thể duyệt vì cổng báo sai tiền tệ hoặc số tiền không hợp lệ.</p>{{end}}
@@ -25,14 +25,15 @@
   {{if and $t.PaidAmount (or (ne (deref $t.PaidAmount) $t.Amount) (ne $t.PaidCurrency $t.Currency))}}<dt>Cổng báo đã nhận</dt><dd><strong>{{money (deref $t.PaidAmount) $t.PaidCurrency}}</strong> (khác số yêu cầu)</dd>{{end}}
   <dt>Mã giao dịch</dt><dd><code>{{$t.Ref}}</code></dd>
   <dt>Mã yêu cầu</dt><dd>{{$t.RequestID}}</dd>
-  <dt>Tài khoản nhận</dt><dd><a href="{{$b}}?q={{$t.AccountRef}}">{{$t.AccountRef}}</a></dd>
+  {{if $t.PaymentUID}}<dt>Thanh toán</dt><dd><a href="{{$b}}/payments/{{$t.PaymentUID}}"><code>{{$t.PaymentUID}}</code></a></dd>{{end}}
+  {{if $t.AccountRef}}<dt>{{if $t.PaymentUID}}Khách{{else}}Tài khoản nhận{{end}}</dt><dd><a href="{{$b}}?q={{$t.AccountRef}}">{{$t.AccountRef}}</a></dd>{{end}}
   <dt>Kênh</dt><dd>{{$t.ChannelCode}}</dd>
   {{if $t.CardUID}}<dt>Cách trả</dt><dd>{{if $t.AutopayUID}}Tự động trừ thẻ đã lưu{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
   {{if $t.ProviderTxnID}}<dt>Mã phía cổng</dt><dd><code>{{$t.ProviderTxnID}}</code></dd>{{end}}
   {{if $t.Description}}<dt>Nội dung</dt><dd>{{$t.Description}}</dd>{{end}}
   {{if $t.FailureReason}}<dt>Lý do</dt><dd>{{reason $t.FailureReason}}</dd>{{end}}
   <dt>Tạo lúc</dt><dd>{{time $t.CreatedAt}}</dd>
-  {{if $t.PaidAt}}<dt>Cộng tiền lúc</dt><dd>{{time $t.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $t.ExpiresAt}}</dd>{{end}}
+  {{if $t.PaidAt}}<dt>Thành công lúc</dt><dd>{{time $t.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $t.ExpiresAt}}</dd>{{end}}
 </dl>
 {{if and $t.CanSync (.Can "operator")}}<form method="post" action="{{$b}}/t/{{$t.Ref}}/sync"><button class="plain">Đồng bộ với cổng</button></form>{{end}}
 
@@ -42,11 +43,11 @@
 {{range .Data.Events}}<tr><td class="nowrap">{{time .At}}</td><td class="nowrap">{{status .From}} → {{status .To}}</td><td>{{.Source}}</td><td class="wrap">{{.Note}}</td></tr>{{end}}
 </tbody></table></div>
 
-<h2>Sổ cái</h2>
+{{if not $t.PaymentUID}}<h2>Sổ cái</h2>
 {{if .Data.Ledger}}<div class="scroll"><table><thead><tr><th>Thời gian</th><th class="right">Cộng</th><th class="right">Số dư sau</th></tr></thead><tbody>
 {{range .Data.Ledger}}<tr><td class="nowrap">{{time .At}}</td><td class="right">{{money .Amount $t.Currency}}</td><td class="right">{{money .BalanceAfter $t.Currency}}</td></tr>{{end}}
 </tbody></table></div>
-<p><a href="{{$b}}/ledger?account={{$t.AccountRef}}">Lịch sử số dư của {{$t.AccountRef}}</a></p>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}
+<p><a href="{{$b}}/ledger?account={{$t.AccountRef}}">Lịch sử số dư của {{$t.AccountRef}}</a></p>{{else}}<p class="empty">Chưa cộng tiền.</p>{{end}}{{end}}
 
 <h2>Báo về hệ thống của bạn</h2>
 {{if .Data.Hooks}}<div class="scroll"><table><thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Kết quả</th><th class="right">Số lần gửi</th></tr></thead><tbody>

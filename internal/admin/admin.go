@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -52,7 +51,7 @@ func (p page) Can(role string) bool {
 
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
-	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt và cộng tiền.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.",
+	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.",
 	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
@@ -94,6 +93,11 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
 	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
 	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.review)
+	m("GET /admin/m/{m}/payments", account.Viewer, u.payments)
+	m("GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment)
+	m("POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment)
+	m("GET /admin/m/{m}/integration", account.Admin, u.integration)
+	m("POST /admin/m/{m}/integration/{part}", account.Admin, u.setIntegration)
 	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
 	m("GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV)
 	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.refundForm)
@@ -314,27 +318,6 @@ func (u *ui) password(w http.ResponseWriter, r *http.Request, p page) {
 
 var vnTime = time.FixedZone("ICT", 7*3600)
 
-var decimals = map[string]int{"VND": 0, "USD": 2}
-
-// money đổi đơn vị nhỏ nhất sang dạng đọc: 100.000 VND, 12,34 USD.
-func money(n int64, cur string) string {
-	s := strconv.FormatInt(n, 10)
-	neg := strings.HasPrefix(s, "-")
-	s = strings.TrimPrefix(s, "-")
-	frac := ""
-	if d := decimals[cur]; d > 0 {
-		s = strings.Repeat("0", max(0, d+1-len(s))) + s
-		s, frac = s[:len(s)-d], ","+s[len(s)-d:]
-	}
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "." + s[i:]
-	}
-	if neg {
-		s = "-" + s
-	}
-	return s + frac + " " + cur
-}
-
 func label(m map[string]string) func(any) string {
 	return func(v any) string {
 		s := toString(v)
@@ -357,13 +340,13 @@ var statusNames = map[string]string{"pending": "Chờ thanh toán", "paid": "Th�
 	"expired": "Hết hạn", "review": "Cần kiểm tra", "not_found": "Không có"}
 
 var funcs = template.FuncMap{
-	"money":     money,
+	"money":     payment.FormatMoney,
 	"deref":     func(p *int64) int64 { return *p },
 	"deref_s":   func(p *string) string { return *p },
 	"time":      func(t time.Time) string { return t.In(vnTime).Format("02/01/2006 15:04:05") },
 	"status":    label(statusNames),
 	"role":      label(map[string]string{"viewer": "Người xem", "operator": "Vận hành", "admin": "Quản trị"}),
-	"reason":    label(map[string]string{"create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
+	"reason":    label(map[string]string{payment.CodeNotFound: "Thẻ không còn dùng được", payment.CodeDisabled: "Kênh đang tắt", payment.CodeInvalid: "Yêu cầu không còn hợp lệ", "create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
 	"date":      func(t time.Time) string { return t.In(vnTime).Format("02/01/2006") },
 	"runstatus": label(map[string]string{"draft": "Chờ chọn cột", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
@@ -373,13 +356,14 @@ var funcs = template.FuncMap{
 	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
 		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
-		payment.CodeDisabled: "kênh đang tắt", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
+		payment.CodeDisabled: "kênh đang tắt", payment.CodeInvalid: "yêu cầu không còn hợp lệ, xem thẻ và quy tắc credit", payment.CodeNotFound: "thẻ không còn dùng được", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
-		"review.approve": "Duyệt cộng tiền", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
-		"autopay.create": "Tạo lịch tự nạp", "autopay.pause": "Tạm dừng tự nạp", "autopay.resume": "Chạy tiếp tự nạp", "autopay.cancel": "Huỷ tự nạp", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
+		"review.approve": "Duyệt giao dịch lệch tiền", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
+		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
+		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),

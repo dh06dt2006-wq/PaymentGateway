@@ -17,13 +17,15 @@
 </header>
 <nav class="tabs" aria-label="Điều hướng">
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
+  <a href="{{$b}}/payments" {{if eq .Nav "payments"}}aria-current="page"{{end}}>Thanh toán</a>
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
-  <a href="{{$b}}/ledger" {{if eq .Nav "ledger"}}aria-current="page"{{end}}>Lịch sử số dư</a>
-  <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Tự động nạp</a>
+  {{if .Merchant.Wallet}}<a href="{{$b}}/ledger" {{if eq .Nav "ledger"}}aria-current="page"{{end}}>Lịch sử số dư</a>{{end}}
+  <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Thẻ và định kỳ</a>
   <a href="{{$b}}/recon" {{if eq .Nav "recon"}}aria-current="page"{{end}}>Đối soát</a>
   {{if .Can "operator"}}<a href="{{$b}}/webhook" {{if eq .Nav "webhook"}}aria-current="page"{{end}}>Webhook</a>{{end}}
   {{if .Can "admin"}}
   <a href="{{$b}}/channels" {{if eq .Nav "channels"}}aria-current="page"{{end}}>Kênh thanh toán</a>
+  <a href="{{$b}}/integration" {{if eq .Nav "integration"}}aria-current="page"{{end}}>Tích hợp</a>
   <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>
   <a href="{{$b}}/members" {{if eq .Nav "members"}}aria-current="page"{{end}}>Thành viên</a>
   <a href="{{$b}}/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký</a>

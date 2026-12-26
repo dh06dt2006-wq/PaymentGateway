@@ -1,0 +1,31 @@
+{{define "title"}}Thanh toán {{.Data.P.RequestID}}{{end}}
+{{define "main"}}
+{{$m := printf "/admin/m/%s" .Merchant.Code}}{{$p := .Data.P}}{{$op := .Can "operator"}}
+<p><a href="{{$m}}/payments">Tất cả khoản thanh toán</a></p>
+<h1>{{money $p.Amount $p.Currency}} <span class="badge {{$p.Status}}">{{status $p.Status}}</span></h1>
+{{if eq $p.Status "review"}}<p class="note warn">Cổng báo khác số tiền yêu cầu. Mở giao dịch bên dưới để duyệt hoặc từ chối.</p>{{end}}
+{{if $p.DuplicateAmount}}<section class="note {{if $p.DuplicateResolvedAt}}ok{{else}}bad{{end}}">
+  <p><strong>Khách trả trùng {{money $p.DuplicateAmount $p.Currency}}.</strong> {{if $p.DuplicateResolvedAt}}Đã ghi nhận hoàn lúc {{time $p.DuplicateResolvedAt}}.{{else}}Tiền đã vào tài khoản của bạn. Hãy hoàn cho khách ở trang của cổng rồi đánh dấu ở đây.{{end}}</p>
+  {{if and $op (not $p.DuplicateResolvedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/refunded"><button>Đã hoàn cho khách</button></form>{{end}}
+</section>{{end}}
+<dl>
+  <dt>Mã thanh toán</dt><dd><code>{{$p.UID}}</code></dd>
+  <dt>Mã yêu cầu</dt><dd>{{$p.RequestID}}</dd>
+  {{if $p.AccountRef}}<dt>Khách</dt><dd><a href="{{$m}}/payments?q={{$p.AccountRef}}">{{$p.AccountRef}}</a></dd>{{end}}
+  {{if $p.Description}}<dt>Nội dung</dt><dd>{{$p.Description}}</dd>{{end}}
+  {{if $p.PaidAmount}}{{if ne (deref $p.PaidAmount) $p.Amount}}<dt>Đã nhận</dt><dd><strong>{{money (deref $p.PaidAmount) $p.Currency}}</strong> (khác số yêu cầu)</dd>{{end}}{{end}}
+  {{if $p.CardUID}}<dt>Cách trả</dt><dd>{{if $p.AutopayUID}}Tự động trừ thẻ đã lưu theo lịch{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
+  {{if $p.FailureReason}}<dt>Lý do</dt><dd>{{reason $p.FailureReason}}</dd>{{end}}
+  {{if .Data.View.CheckoutURL}}<dt>Trang khách trả tiền</dt><dd><a href="{{.Data.View.CheckoutURL}}">{{.Data.View.CheckoutURL}}</a></dd>{{end}}
+  <dt>Tạo lúc</dt><dd>{{time $p.CreatedAt}}</dd>
+  {{if $p.PaidAt}}<dt>Thành công lúc</dt><dd>{{time $p.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $p.ExpiresAt}}</dd>{{end}}
+</dl>
+{{if $p.Credit}}<h2>Credit</h2>
+<p>{{$p.Credit.Amount}} {{$p.Credit.Unit}}, {{if $p.Credit.RuleID}}khoá theo quy tắc <code>{{$p.Credit.RuleID}}</code>{{else}}do hệ thống của bạn tự tính{{end}}.
+{{if $p.CreditAckedAt}}Đã báo cộng cho khách lúc {{time $p.CreditAckedAt}}.{{else if eq $p.Status "paid"}}Hệ thống của bạn chưa báo đã cộng cho khách.{{end}}</p>
+{{if and $op (eq $p.Status "paid") (not $p.CreditAckedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/ack"><button class="plain">Tôi đã kiểm tra, credit đã được cộng</button></form>{{end}}{{end}}
+<h2>Các lần khách thử trả</h2>
+{{if .Data.Attempts}}<div class="scroll"><table><thead><tr><th>Mã giao dịch</th><th>Trạng thái</th><th>Kênh</th><th>Lý do</th><th>Tạo lúc</th></tr></thead><tbody>
+{{range .Data.Attempts}}<tr><td><a href="{{$m}}/t/{{.Ref}}"><code>{{.Ref}}</code></a></td><td><span class="badge {{.Status}}">{{status .Status}}</span></td><td>{{.ChannelCode}}</td><td>{{reason .FailureReason}}</td><td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">Khách chưa chọn cách thanh toán nào.</p>{{end}}
+{{end}}

@@ -1,0 +1,176 @@
+package web
+
+import (
+	"embed"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+)
+
+func (s *server) createPayment(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	var req payment.PaymentRequest
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	p, created, err := s.svc.CreatePayment(r.Context(), c, req)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, createdStatus(created), p.View())
+}
+
+func (s *server) getPayment(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	p, err := s.svc.GetPayment(r.Context(), c.MerchantID, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, p.View())
+}
+
+func (s *server) listPayments(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	q := r.URL.Query()
+	limit := 50
+	if v := q.Get("limit"); v != "" {
+		var err error
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 200 {
+			return invalid("limit phải từ 1 đến 200")
+		}
+	}
+	ps, err := s.svc.ListPayments(r.Context(), c.MerchantID, payment.PaymentFilter{Status: q.Get("status"), Search: q.Get("q"),
+		Unacked: q.Get("credit_unacked") == "true", After: q.Get("after"), Limit: limit + 1})
+	if err != nil {
+		return err
+	}
+	var next *string
+	if len(ps) > limit {
+		ps = ps[:limit]
+		next = &ps[limit-1].UID
+	}
+	out := make([]payment.PaymentView, len(ps))
+	for i, p := range ps {
+		out[i] = p.View()
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"data": out, "next_after": next})
+}
+
+func (s *server) ackCredit(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	p, err := s.svc.AckCredit(r.Context(), apiActor, c.MerchantID, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, p.View())
+}
+
+func (s *server) quoteCredit(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	var req struct {
+		Amount   int64  `json:"amount"`
+		Currency string `json:"currency"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	credit, _, err := s.svc.QuoteCredit(r.Context(), c.MerchantID, req.Amount, req.Currency)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"amount": req.Amount, "currency": req.Currency, "credit": credit})
+}
+
+func (s *server) creditRules(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	rs, err := s.svc.CreditRules(r.Context(), c.MerchantID)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"data": append([]payment.CreditRule{}, rs...)})
+}
+
+// ---- Trang khách chọn cách thanh toán ----
+
+//go:embed checkout.html checkout.css
+var checkoutFiles embed.FS
+
+var checkoutPage = template.Must(template.New("checkout.html").Funcs(template.FuncMap{"money": payment.FormatMoney}).ParseFS(checkoutFiles, "checkout.html"))
+
+func checkoutCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "max-age=300")
+	http.ServeFileFS(w, r, checkoutFiles, "checkout.css")
+}
+
+type checkoutView struct {
+	payment.Checkout
+	Back template.URL // trang của merchant, kèm mã và trạng thái
+	Err  string
+	Wait bool
+}
+
+func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
+	s.showCheckout(w, r, http.StatusOK, "")
+}
+
+func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	h := w.Header()
+	// form-action mở cho https vì trình duyệt áp nó cả cho lần chuyển hướng sang cổng.
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	c, err := s.svc.Checkout(r.Context(), r.PathValue("id"))
+	if payment.IsCode(err, payment.CodeNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.log.Error("trang thanh toán lỗi", "err", err)
+		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
+		return
+	}
+	v := checkoutView{Checkout: c, Err: msg, Wait: c.Waiting != "" && r.URL.Query().Get("wait") == "1"}
+	if u, ok := returnTo(c.ReturnURL, "payment_id", c.UID, c.Status); ok {
+		v.Back = template.URL(u)
+	}
+	if v.Wait {
+		h.Set("Refresh", "6; url=/return/"+c.Waiting) // hỏi lại cổng, không chỉ tải lại trang
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := checkoutPage.Execute(w, v); err != nil {
+		s.log.Error("render trang thanh toán lỗi", "err", err)
+	}
+}
+
+func (s *server) startPayment(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	id := r.PathValue("id")
+	to, err := s.svc.StartPayment(r.Context(), id, r.PostFormValue("channel"), clientIP(r))
+	if payment.IsCode(err, payment.CodeNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		msg, status := "Hiện chưa mở được trang thanh toán. Hãy thử lại hoặc chọn cách khác.", http.StatusBadGateway
+		s.log.Warn("khách chưa mở được trang của cổng", "payment", id, "err", err)
+		s.showCheckout(w, r, status, msg)
+		return
+	}
+	if to == "" {
+		to = "/pay/" + id
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// returnTo gắn mã và trạng thái vào URL của merchant. Chỉ để hiển thị: merchant phải
+// tin webhook hoặc API, không tin tham số trên URL.
+func returnTo(raw, key, id, status string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", false
+	}
+	q := u.Query()
+	q.Set(key, id)
+	q.Set("status", status)
+	u.RawQuery = q.Encode()
+	return u.String(), true
+}

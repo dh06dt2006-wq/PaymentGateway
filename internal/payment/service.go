@@ -29,6 +29,7 @@ const (
 	CodeDisabled      = "channel_disabled"
 	CodeProvider      = "provider_error"
 	CodeBalance       = "insufficient_balance"
+	CodeFeatureOff    = "feature_disabled"
 	CodeRefundExceeds = "refund_exceeds_debit"
 )
 

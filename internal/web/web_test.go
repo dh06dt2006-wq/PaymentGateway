@@ -81,6 +81,9 @@ func (e *env) merchant(code string) *merchant {
 	if err != nil {
 		e.Fatal(err)
 	}
+	if err := e.svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
+		e.Fatal(err)
+	}
 	key, err := e.svc.CreateAPIKey(ctx, audit.CLI, id, "test")
 	if err != nil {
 		e.Fatal(err)
