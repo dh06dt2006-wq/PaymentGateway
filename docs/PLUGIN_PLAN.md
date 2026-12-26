@@ -1,6 +1,6 @@
 # Kế hoạch: đưa PaymentGateway thành core dạng plugin cho bên thứ ba
 
-Trạng thái: **đã chốt hướng cầu nối (mục 7), chưa viết code** · 2026-12-26 · Nền tảng hiện có: [SPEC.md](SPEC.md), [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
+Trạng thái: **P1 đã xong phần code, P0 chưa làm** (mục 6) · 2026-12-27 · Nền tảng hiện có: [SPEC.md](SPEC.md), [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
 
 ## 1. Kết luận
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ## 3. Luồng thanh toán
 
-1. Máy chủ ứng dụng gọi `POST /api/v1/checkout_sessions` với mã đơn, số tiền, tiền tệ, URL quay về. Core trả một mã phiên ngẫu nhiên và URL; phiên có hạn ngắn.
+1. Máy chủ ứng dụng gọi `POST /api/v1/payments` với mã đơn, số tiền, tiền tệ, URL quay về. Core trả một mã ngẫu nhiên và URL, có hạn ngắn. Phiên thanh toán và thanh toán là **một** đối tượng, để ứng dụng chỉ phải theo dõi một mã.
 2. Ứng dụng chuyển khách tới URL bằng HTTP redirect từ máy chủ. Số tiền không đi qua trình duyệt nên khách không sửa được.
 3. Khách chọn cổng và trả tiền trên trang của cổng.
 4. Core xác nhận với cổng, rồi gửi webhook có chữ ký.
@@ -72,13 +72,13 @@ Bản đầu dùng chuyển trang. Cửa sổ bật lên hay iframe để sau: c
 
 ### Thay đổi lớn nhất ở core: thanh toán không qua ví
 
-Core hiện chỉ có **nạp số dư**: tiền xác nhận xong luôn cộng vào ví của `account_ref`. Cần thay bằng **thanh toán**: mỗi khoản gắn với mã đơn hoặc mã khách của bên thứ ba, kết quả cuối là "đã trả" và một webhook. Vẫn dùng cùng hàm quyết toán, chống trùng, đối soát và xử lý lệch tiền, nhưng không tạo ví hay bút toán số dư.
+*Đã làm.* Bản đầu chỉ có **nạp số dư**: tiền xác nhận xong luôn cộng vào ví của `account_ref`. Nay thay bằng **thanh toán**: mỗi khoản gắn với mã đơn hoặc mã khách của bên thứ ba, kết quả cuối là "đã trả" và một webhook. Vẫn dùng cùng hàm quyết toán, chống trùng, đối soát và xử lý lệch tiền, nhưng không tạo ví hay bút toán số dư.
 
 | Phần đã có | Xử lý |
 |---|---|
 | 5 cổng, quyết toán, bộ quét, đối soát, webhook, phân quyền, mã hoá key | Giữ nguyên, là lõi của hướng mới |
 | Lưu thẻ, trừ thẻ đã lưu, thanh toán định kỳ | Giữ, chuyển từ "nạp số dư" sang "thanh toán" |
-| Ví, trừ và hoàn số dư, trang Lịch sử số dư | Tắt mặc định. Chưa xoá cho tới khi được đồng ý |
+| Ví, trừ và hoàn số dư, trang Lịch sử số dư | Đã tắt mặc định. Chưa xoá cho tới khi được đồng ý |
 | Tự nạp khi số dư dưới ngưỡng | App không còn biết số dư. Bên thứ ba tự phát hiện sắp hết credit rồi gọi API trừ thẻ đã lưu |
 
 Cần thêm **hoàn tiền về cổng**, hiện chưa có. Bản đầu có thể để bên thứ ba hoàn trên trang của cổng, nhưng phải có trước khi mở rộng.
@@ -109,9 +109,11 @@ Tính bằng số nguyên, làm tròn xuống. Khách trả lệch tiền thì k
 
 Key cổng mã hoá AES-256-GCM có gắn ngữ cảnh và đổi được khoá; API key chỉ lưu dạng băm; webhook ra có HMAC và thời điểm; chống SSRF; quyết toán chống trùng; sổ cái và nhật ký không sửa xoá được; dữ liệu tách theo merchant; image không có shell và không chạy bằng root.
 
-### 4.3 Còn thiếu, đã đối chiếu trong code
+### 4.3 Danh sách gia cố
 
-| # | Lỗ hổng hiện tại | Hậu quả | Cách làm | Cần cho |
+S1 đến S6 đã làm. S7 đến S11 chưa làm.
+
+| # | Lỗ hổng ban đầu | Hậu quả | Cách làm | Cần cho |
 |---|---|---|---|---|
 | S1 | API key có toàn quyền | Lộ key ở website là trừ được thẻ đã lưu của khách | Quyền theo khoá. Khoá plugin chỉ có `checkout:create` và `payment:read`; trừ thẻ đã lưu cần khoá riêng có hạn mức | Cả hai |
 | S2 | Khoá gửi nguyên trong mỗi request, không hết hạn | Lộ qua log hoặc proxy là dùng được mãi | Ký HMAC trên phương thức, đường dẫn, nội dung, thời điểm và nonce; tuỳ chọn giới hạn IP; khoá có hạn | Cả hai |
@@ -168,6 +170,12 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
 | **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
 
+**Tình trạng P1:** bốn tiêu chí đều có test tự động. Bộ kiểm thử chung đã chạy qua với ứng dụng mẫu viết bằng Python, chỉ dùng HTTP. Những điểm còn lại của P1:
+
+- Passkey chưa có, mới có mã TOTP.
+- Giới hạn tốc độ đếm trong từng tiến trình; chạy nhiều bản thì giới hạn thực tế nhân lên theo số bản.
+- Khoản lệch tiền đang chờ duyệt (`review`) chưa được báo cho merchant bằng webhook.
+
 **P0 phải xong trước khi giao bản nào cho bên thứ ba.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
 
 ### Rủi ro chính
@@ -187,6 +195,6 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | D1 | App không làm ví, chỉ làm cầu nối thanh toán cho bên thứ ba | Đã chốt |
 | D2 | Key và tài khoản cổng đứng tên bên thứ ba, tiền về thẳng tài khoản của họ | Đã chốt |
 | D3 | Có API quy đổi tiền thành credit cho bên cần | Đã chốt |
-| D4 | Số dư credit do bên thứ ba giữ; app chỉ tính, khoá và báo | Suy ra từ D1, cần xác nhận |
+| D4 | Số dư credit do bên thứ ba giữ; app chỉ tính, khoá và báo | Đã chốt |
 | D5 | Private trước, trung tâm sau | Đề xuất |
 | D6 | Plugin đầu tiên là WooCommerce, nếu chưa có khách cụ thể | Đề xuất |

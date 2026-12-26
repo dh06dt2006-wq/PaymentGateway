@@ -1,0 +1,118 @@
+# Nối ứng dụng của bạn với PaymentGateway
+
+Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ nào cũng được.
+
+- Toàn bộ API và webhook: [api/openapi.json](api/openapi.json) (OpenAPI 3.1)
+- Mẫu chữ ký để thử hàm của bạn: [api/vectors.json](api/vectors.json)
+- Ứng dụng mẫu chỉ dùng HTTP: [examples/python](../examples/python)
+
+## 1. Chuẩn bị trong trang quản trị
+
+1. **Kênh thanh toán**: nhập key cổng đứng tên bạn. Key cổng không bao giờ nằm trong plugin.
+2. **Tích hợp**: khai tên miền được đưa khách về. Nếu bán credit thì đặt quy tắc quy đổi.
+3. **API key**: tạo key cho plugin. Mặc định key chỉ tạo và xem được thanh toán, **không trừ được thẻ đã lưu**, và phải ký từng yêu cầu. Nên giới hạn theo IP máy chủ của bạn.
+4. **Webhook**: đặt URL HTTPS nhận kết quả và cất khoá ký.
+
+API key và khoá webhook chỉ để ở máy chủ, không đưa vào trình duyệt hay ứng dụng điện thoại.
+
+## 2. Luồng
+
+1. Máy chủ của bạn gọi `POST /api/v1/payments` với `request_id`, `amount`, `currency`.
+2. Chuyển khách tới `checkout_url`. Khách chọn cổng và trả tiền; tiền về thẳng tài khoản của bạn.
+3. Webhook `payment.paid` tới máy chủ của bạn.
+4. Kiểm tra chữ ký, rồi gọi `GET /api/v1/payments/{id}`. Chỉ giao hàng khi `status` là `paid` và `request_id`, `amount`, `paid_amount`, `currency` đều khớp đơn.
+5. Khách quay về `return_url` kèm `payment_id` và `status`. Hai tham số này **chỉ để hiển thị**, ai cũng sửa được trên URL.
+
+Số tiền là số nguyên theo đơn vị nhỏ nhất: `100000` VND là 100.000 đồng, `1234` USD là 12,34 USD.
+
+### request_id
+
+- Suy ra từ mã đơn, ví dụ `order-1042`. Mất mạng thì gửi lại **nguyên mã và nguyên nội dung**: bạn nhận lại đúng thanh toán cũ. Cùng mã mà khác nội dung thì bị từ chối (`request_id_conflict`).
+- Thanh toán đã `failed` hoặc `expired` mà khách muốn trả lại thì dùng mã mới, ví dụ `order-1042-2`. Đừng quên mã cũ: tiền có thể về muộn và khoản cũ chuyển thành `paid`.
+
+### Trạng thái
+
+| `status` | Nghĩa | Bạn làm gì |
+|---|---|---|
+| `pending` | Chờ khách trả | Chờ |
+| `paid` | Cổng đã xác nhận | So khớp rồi giao hàng |
+| `failed`, `expired` | Chưa thu được | Cho khách trả lại; vẫn có thể thành `paid` |
+| `review` | Tiền về nhưng lệch số, chờ người duyệt | Đừng giao hàng |
+
+Khoản `review` được duyệt thì thành `paid` với `paid_amount` khác `amount`. Hãy để người của bạn quyết định, đừng tự giao.
+
+## 3. Ký yêu cầu
+
+API key có dạng `pgs_<id>_<bí mật>`. Mỗi yêu cầu gửi bốn header:
+
+| Header | Giá trị |
+|---|---|
+| `X-Key-Id` | `<id>`, phần giữa của key |
+| `X-Timestamp` | Giây Unix, lệch không quá 5 phút |
+| `X-Nonce` | Chuỗi ngẫu nhiên 16 đến 64 ký tự, **mới cho mỗi lần gửi**, kể cả khi gửi lại |
+| `X-Signature` | HMAC-SHA256 dạng hex chữ thường, khoá là **nguyên chuỗi API key** |
+
+Chuỗi được ký gồm sáu dòng nối bằng `\n`, không có `\n` ở cuối:
+
+```text
+v1
+<X-Timestamp>
+<X-Nonce>
+<PHƯƠNG THỨC>
+<đường dẫn kèm query, đúng như gửi đi>
+<sha256 của nội dung, dạng hex; nội dung rỗng thì là sha256 của chuỗi rỗng>
+```
+
+Nếu core đứng sau reverse proxy, proxy không được sửa đường dẫn hay query.
+
+## 4. Nhận webhook
+
+Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 của `<t>.<nguyên văn nội dung>`, khoá là nguyên chuỗi `whsec_…`.
+
+1. Kiểm tra chữ ký trên **nguyên văn** nội dung, trước khi đọc JSON, bằng hàm so sánh thời gian cố định.
+2. Từ chối tin có `t` lệch quá 5 phút.
+3. Trong 48 giờ sau khi đổi khoá, header có **hai phần `v1`**; một phần khớp là đủ.
+4. Một tin có thể tới nhiều lần, cả cùng lúc. Giao hàng bằng một thao tác chỉ thành công một lần, ví dụ `UPDATE … SET paid=1 WHERE id=? AND paid=0`.
+5. Không dựa vào thứ tự tin. Đơn đã trả thì bỏ qua `expired`, `failed` tới sau.
+6. Webhook có thể tới **trước** khi bạn nhận câu trả lời tạo thanh toán. Hãy tìm đơn theo `request_id`.
+7. Trả 2xx trong 10 giây. Loại sự kiện và trường chưa biết thì bỏ qua và vẫn trả 2xx.
+
+| Loại | Khi nào |
+|---|---|
+| `payment.paid` | Đã thu tiền |
+| `payment.failed`, `payment.expired` | Chưa thu được |
+| `payment.duplicate` | Khách trả hai lần; hoàn `duplicate_amount` cho khách trên trang của cổng |
+| `card.saved`, `autopay.paused` | Lưu thẻ xong; lịch trừ thẻ bị dừng |
+| `ping` | Bấm **Gửi thử** |
+
+## 5. Credit
+
+Số dư credit do **bạn** giữ. Core chỉ tính, khoá và báo.
+
+1. `POST /api/v1/credit_quotes` để hiện trước số credit.
+2. Tạo thanh toán kèm `"credit": {}` để tính theo quy tắc đã đặt, hoặc `"credit": {"amount": 1200, "unit": "xu"}` nếu bạn tự tính. Số credit được khoá từ lúc này.
+3. Khi `paid`, cộng `credit.amount` cho khách, dùng `id` của thanh toán để không cộng hai lần.
+4. Gọi `POST /api/v1/payments/{id}/credit_ack`. Chưa gọi thì trang quản trị cảnh báo, để không khách nào mất credit mà không ai biết.
+
+Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/payments` kèm `card_id`. Việc này cần một key **khác**, có quyền `card:charge` và hạn mức mỗi ngày, đặt ở máy chủ của bạn chứ không trong plugin.
+
+## 6. Bộ kiểm thử chung
+
+Bộ này đóng vai core, cố tình gây lỗi rồi xem ứng dụng có giao đúng đơn, đúng một lần hay không: chữ ký sai, tin cũ, tin lặp, sai tiền, sai tiền tệ, sai mã đơn, mất câu trả lời, webhook tới sớm và các trường hợp khác. Không cần database.
+
+Ở bản thử nghiệm, ứng dụng mở hai đường dẫn để bộ kiểm thử điều khiển. **Đừng mở chúng ở bản chạy thật.**
+
+| Đường dẫn | Việc |
+|---|---|
+| `POST /orders` với `{"order_id","amount","currency"}` | Tạo đơn nếu chưa có, tạo thanh toán ở core, trả `{"checkout_url"}`. Core lỗi thì trả mã 5xx. Gọi lại cùng đơn là khách bấm thanh toán lần nữa |
+| `GET /orders/{order_id}` | Trả `{"paid": true, "times_paid": 1}`; `times_paid` là số lần đã giao hàng |
+
+```sh
+# Ứng dụng mẫu, với khoá cố định của bộ kiểm thử
+CORE_URL=http://127.0.0.1:18099 API_KEY=pgs_KITKEYID_chi-dung-cho-bo-kiem-thu \
+WEBHOOK_SECRET=whsec_chi-dung-cho-bo-kiem-thu python3 examples/python/app.py &
+
+bin/server conformance -app http://127.0.0.1:9000 -webhook http://127.0.0.1:9000/webhook
+```
+
+Ứng dụng giao hàng qua hàng đợi thì tăng `-quiet`, ví dụ `-quiet 5s`, để bộ kiểm thử kịp thấy lỗi giao nhầm. Lệnh thoát với mã khác 0 khi có tình huống chưa đạt, nên dùng được trong CI.

@@ -1,8 +1,8 @@
 # PaymentGateway
 
-Dịch vụ Go nối nhiều cổng thanh toán / ví điện tử vào một API nạp tiền duy nhất, cho nhiều merchant tách biệt.
+Cầu nối giữa ứng dụng của bạn và nhiều cổng thanh toán: một API, một trang thanh toán, một loại webhook. Key cổng đứng tên bạn và tiền về thẳng tài khoản của bạn; dịch vụ không nhận hay giữ tiền.
 
-Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md)
+Tài liệu: [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
 
 ## Tiến độ
 
@@ -11,6 +11,7 @@ Tài liệu: [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TEC
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [x] **M6 Tự động nạp**: lưu thẻ, nạp định kỳ, nạp khi số dư dưới ngưỡng, trừ số dư (hiện chỉ có Stripe, chưa thử với tài khoản thật)
+- [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
@@ -26,6 +27,8 @@ cp .env.example .env          # rồi điền POSTGRES_PASSWORD và MASTER_KEYS 
 docker compose up -d --build --wait
 docker compose exec app /server create-admin -email ban@example.com   # in mật khẩu một lần
 ```
+
+Lần đăng nhập đầu phải thiết lập ứng dụng xác thực (Google Authenticator, 1Password…).
 
 Mở http://localhost:8080/admin/. Cổng 8080 chỉ mở trên máy chạy Docker. Khi đưa ra ngoài, đặt sau reverse proxy HTTPS, đặt `PUBLIC_URL=https://…`, `APP_ENV=production` và bỏ `ENABLE_MOCK`.
 
@@ -50,17 +53,19 @@ Trong giao diện: tạo merchant, thêm kênh, tạo API key. Có thể làm b�
 
 ```sh
 bin/server create-merchant -code shop-a -name 'Shop A'
-bin/server create-api-key  -merchant shop-a -name backend          # in ra API key
+bin/server create-api-key  -merchant shop-a -name thu -bearer      # in ra API key
 echo '{"secret":"doi-khoa-nay"}' | bin/server create-channel \
   -merchant shop-a -code mock-main -provider mock -min 1000 -max 50000000
 ```
 
+`-bearer` cho phép gửi thẳng key, tiện thử bằng curl. Khi chạy thật hãy bỏ nó: key mặc định phải [ký từng yêu cầu](docs/INTEGRATION.md#3-ký-yêu-cầu).
+
 ```sh
-curl localhost:8080/api/v1/topups -H "Authorization: Bearer $API_KEY" -d '{
-  "request_id":"order-1", "account_ref":"user-42", "channel":"mock-main", "amount":100000}'
+curl localhost:8080/api/v1/payments -H "Authorization: Bearer $API_KEY" -d '{
+  "request_id":"order-1", "amount":100000, "currency":"VND", "description":"Đơn hàng 1"}'
 ```
 
-Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/wallets/user-42`.
+Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem tab **Thanh toán**.
 
 ## Cấu hình
 
@@ -73,6 +78,8 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ thử của VNPAY, MoMo, ZaloPay và khoá thử của Stripe |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
+| `TRUSTED_PROXIES` | | Dải IP của reverse proxy, ví dụ `10.0.0.0/8`. **Cần đặt khi chạy sau proxy**, nếu không mọi khách trông như cùng một IP |
+| `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm. Bỏ trống là không gửi |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập |
 
 **Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
@@ -86,7 +93,22 @@ Mở `pay_url` để giả lập thanh toán, rồi xem số dư tại `/api/v1/
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
 | Người xem | Xem và xuất giao dịch, xem và xuất lịch sử số dư, xem kết quả đối soát |
 
-Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP kết nối, trong bộ nhớ của từng tiến trình. Sau reverse proxy, mọi người dùng chung IP của proxy nên giới hạn thực tế chỉ theo email.
+### Đăng nhập và thao tác nhạy cảm
+
+- Mọi tài khoản phải bật xác thực hai bước. Mất điện thoại thì dùng mã dự phòng, nhờ quản trị nền tảng gỡ, hoặc chạy `bin/server reset-2fa -email …`.
+- Sửa key cổng, tạo API key, đổi webhook, tên miền, thành viên, duyệt lệch tiền và hoàn tiền phải nhập lại mã nếu lần nhập trước đã quá 10 phút (30 phút với form đang điền dở).
+- Có `SMTP_URL` thì người có vai trò Quản trị của merchant nhận email khi các mục trên thay đổi; chủ tài khoản nhận email khi mật khẩu hoặc xác thực hai bước thay đổi.
+- Sai mật khẩu hoặc sai mã 10 lần trong 15 phút thì bị chặn. Giới hạn này và giới hạn tốc độ API được đếm riêng trong từng tiến trình.
+
+## API key
+
+| Quyền | Được làm |
+|---|---|
+| `checkout:create`, `payment:read` | Mặc định, dùng cho plugin: tạo và xem thanh toán, tính credit |
+| `card:charge` | Lưu thẻ, trừ thẻ, đặt lịch. Bắt buộc có hạn mức mỗi ngày; một lịch chỉ tính vào hạn mức của ngày đặt lịch. Đừng đặt trong plugin |
+| `wallet` | Chỉ khi bật chế độ giữ số dư |
+
+Key tạo trước bản này vẫn dùng được với đủ quyền như cũ. Hãy tạo key mới đúng quyền rồi thu hồi key cũ.
 
 ## Nối payOS
 
@@ -145,58 +167,39 @@ Giới hạn đăng nhập sai (10 lần trong 15 phút) tính theo email và IP
 - Trang thanh toán Stripe có hạn tối thiểu 30 phút, dài hơn hạn 15 phút của giao dịch trong app. Tiền trả sau khi giao dịch hết hạn vẫn được cộng.
 - Hoàn tiền và khiếu nại (chargeback) làm trong Stripe **không** tự trừ số dư. Nếu đã hoàn tiền cho một giao dịch chưa được cộng thì đừng bấm đồng bộ, vì Stripe vẫn báo phiên đó là đã trả.
 
-## Lưu thẻ, nạp định kỳ và nạp theo ngưỡng
+## Lưu thẻ và trừ thẻ định kỳ
 
-Hiện chỉ kênh **Stripe** (và cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn.
+Hiện chỉ kênh **Stripe** (và cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn. Key phải có quyền `card:charge`:
 
 ```sh
+bin/server create-api-key -merchant shop-a -name may-chu -bearer \
+  -scopes checkout:create,payment:read,card:charge -daily-limit VND=10000000
+
 H="Authorization: Bearer $API_KEY"; A=localhost:8080/api/v1
 # 1. Lấy setup_url rồi chuyển khách tới đó nhập thẻ. Không trừ tiền.
-curl $A/cards -H "$H" -d '{"account_ref":"user-42","channel":"stripe-main","return_url":"https://shop.example/the"}'
-# 2a. Nạp 200.000 khi số dư xuống dưới 50.000, tối đa 3 lần trong 24 giờ
-curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","card_id":"card_…","type":"threshold","threshold":50000,"amount":200000,"max_per_day":3}'
-# 2b. Hoặc nạp 100.000 mỗi tháng (every: day, week, month)
-curl $A/autopays -H "$H" -d '{"request_id":"auto-2","account_ref":"user-42","card_id":"card_…","type":"schedule","every":"month","amount":100000,"start_at":"2027-01-01T09:00:00+07:00"}'
-# 3. Trừ số dư khi khách tiêu tiền
-curl $A/wallets/user-42/debits -H "$H" -d '{"request_id":"mua-1","amount":30000,"currency":"VND"}'
-# 4. Hoàn lại một phần hoặc toàn bộ lần trừ đó
-curl $A/wallets/user-42/refunds -H "$H" -d '{"request_id":"hoan-1","debit_request_id":"mua-1","amount":10000}'
+curl $A/cards -H "$H" -d '{"account_ref":"user-42","channel":"stripe-main"}'
+# 2a. Trừ thẻ ngay, ví dụ khi khách sắp hết credit
+curl $A/payments -H "$H" -d '{"request_id":"nap-1","amount":200000,"currency":"VND","account_ref":"user-42","card_id":"card_…"}'
+# 2b. Hoặc trừ 100.000 mỗi tháng (every: day, week, month)
+curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","card_id":"card_…","type":"schedule","every":"month","amount":100000}'
 ```
 
-- Hoàn lại được nhiều lần cho tới hết số đã trừ; `refunded_amount` trong phản hồi là tổng đã hoàn. Tiền chỉ cộng lại vào số dư, không trả về thẻ của khách.
-- Mọi lần nạp, trừ và hoàn xem và xuất CSV được ở trang **Lịch sử số dư**. Người có quyền Quản trị hoàn được ngay trên trang này, phải ghi lý do; app gửi `debit.refunded` về hệ thống của bạn.
-- Có thể trừ thẻ đã lưu ngay lập tức bằng cách thêm `card_id` vào `POST /topups`; kết quả nằm ở `status` của phản hồi.
-- `GET /cards?account_ref=`, `DELETE /cards/{id}` (huỷ luôn các lịch dùng thẻ đó), `GET /autopays?account_ref=`, `POST /autopays/{id}/pause`, `/resume`, `/cancel`. Muốn đổi số tiền hay ngưỡng thì huỷ rồi tạo lại.
-- Mọi thao tác trên lịch cũng làm được ở trang **Tự động nạp**; tạo, dừng, huỷ và gỡ thẻ cần quyền Quản trị.
+- Mỗi kỳ sinh một thanh toán và gửi `payment.paid` hoặc `payment.failed`.
+- Dừng, chạy lại, huỷ lịch và gỡ thẻ làm được qua API hoặc ở tab **Thẻ và định kỳ**. Muốn đổi số tiền thì huỷ rồi tạo lại.
 - Trừ thẻ lỗi thì thử lại sau 24 giờ. Lỗi 3 lần liên tiếp, thẻ hết hạn hoặc ngân hàng đòi xác thực thì lịch tạm dừng và gửi `autopay.paused`. Khi đó hãy mời khách lưu lại thẻ và tạo lịch mới.
 - **Bạn phải có sự đồng ý của khách** trước khi trừ thẻ tự động: nêu rõ số tiền, khi nào trừ và cách huỷ, và giữ lại bằng chứng. Stripe yêu cầu điều này.
 - Thẻ thử của Stripe: `4242 4242 4242 4242` trừ được; `4000 0027 6000 3184` luôn đòi xác thực nên lịch sẽ tạm dừng; `4000 0000 0000 0341` lưu được nhưng trừ thì bị từ chối.
 
-## Webhook về hệ thống của merchant
+## Webhook về hệ thống của bạn
 
-Đặt URL ở tab **Webhook**. Khoá ký hiện ra một lần. Dịch vụ gửi `POST` JSON khi giao dịch có kết quả:
+Đặt URL ở tab **Webhook**; khoá ký hiện ra một lần. Cách kiểm tra chữ ký và các điều phải làm khi nhận tin nằm ở [docs/INTEGRATION.md](docs/INTEGRATION.md#4-nhận-webhook), code mẫu ở [examples/python/paymentgateway.py](examples/python/paymentgateway.py).
 
-```json
-{"event_id":"evt_…","type":"topup.paid","created_at":"…","data":{"ref":"…","request_id":"order-1","account_ref":"user-42","status":"paid","amount":100000,"paid_amount":100000,"currency":"VND"}}
-```
+- Tin lỗi được gửi lại tối đa 10 lần trong khoảng 11 giờ, sau đó nằm ở mục "không gửi được" để gửi lại bằng tay.
+- Bấm **Đổi khoá ký** thì trong 48 giờ mỗi tin được ký bằng cả hai khoá. Nếu khoá cũ đã lộ, bấm **Ngừng khoá cũ ngay**.
 
-`data` có cùng dạng với `GET /api/v1/topups/{ref}`, trừ link và mã QR thanh toán. Loại sự kiện: `topup.paid`, `topup.failed`, `topup.expired`, `card.saved` khi khách lưu thẻ xong, `autopay.paused` khi lịch tự nạp bị dừng vì lỗi, `debit.refunded` khi một lần trừ được hoàn từ trang quản trị (ba loại này có `data` như API tương ứng), và `ping` khi gửi thử. Hoàn qua API thì không gửi `debit.refunded`. Khách trả lệch tiền thì chỉ báo sau khi có người duyệt; hãy dùng `paid_amount` chứ không phải `amount`.
+## Chế độ giữ số dư (tắt mặc định)
 
-Phía nhận cần:
-
-1. Kiểm tra `X-Signature` trên **nguyên văn** nội dung nhận được, trước khi đọc JSON.
-2. Bỏ qua `event_id` đã xử lý, vì một tin có thể tới nhiều lần.
-3. Không dựa vào thứ tự tin. `topup.paid` có thể tới sau `topup.expired` hoặc `topup.failed` nếu tiền về muộn; khi đó `paid` là kết quả đúng.
-4. Trả HTTP 2xx trong 10 giây. Trường hợp khác (kể cả redirect) tính là lỗi và được gửi lại, tối đa 10 lần trong khoảng 11 giờ. Sau đó tin nằm ở mục "không gửi được" để gửi lại bằng tay.
-
-```python
-import hashlib, hmac, time
-
-def verify(key: str, header: str, body: bytes) -> bool:
-    t, v1 = (p.split("=", 1)[1] for p in header.split(","))
-    want = hmac.new(key.encode(), t.encode() + b"." + body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(want, v1) and abs(time.time() - int(t)) < 300
-```
+Bản đầu của dịch vụ có ví: nạp số dư, trừ, hoàn, sổ cái và tự nạp theo ngưỡng (`/topups`, `/wallets`). Chế độ này tắt với merchant mới, và vẫn bật với merchant đã có giao dịch trước khi nâng cấp. Quản trị nền tảng bật tắt ở tab **Tích hợp**. Các API này không nằm trong OpenAPI và không nên dùng cho plugin mới.
 
 ## Đối soát
 
@@ -209,5 +212,7 @@ def verify(key: str, header: str, body: bytes) -> bool:
 ```sh
 TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' go test -race ./...
 ```
+
+Bộ kiểm thử cho plugin viết bằng ngôn ngữ khác: xem [docs/INTEGRATION.md](docs/INTEGRATION.md#6-bộ-kiểm-thử-chung).
 
 Test tạo và xoá database riêng (`pgw_test_*`). Không đặt biến này thì test tích hợp bị bỏ qua.

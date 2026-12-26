@@ -1,0 +1,2037 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PaymentGateway API",
+    "version": "1.0.0",
+    "description": "Cầu nối giữa ứng dụng của bạn và các cổng thanh toán. Hướng dẫn, cách ký và cách kiểm tra webhook: docs/INTEGRATION.md. Trong v1 chỉ thêm trường và loại sự kiện, không bớt; chương trình của bạn phải bỏ qua thứ chưa biết."
+  },
+  "servers": [
+    {
+      "url": "https://{core}",
+      "variables": {
+        "core": {
+          "default": "pay.example.com",
+          "description": "Địa chỉ core: bản private của bạn hoặc bản trung tâm."
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "keyId": [],
+      "timestamp": [],
+      "nonce": [],
+      "signature": []
+    },
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/api/v1/payments": {
+      "post": {
+        "operationId": "createPayment",
+        "summary": "Tạo thanh toán",
+        "x-scope": "checkout:create, hoặc card:charge khi có card_id",
+        "description": "Tạo xong thì chuyển khách tới checkout_url. Có card_id thì thẻ bị trừ ngay và kết quả nằm ở status; status vẫn pending nghĩa là chưa rõ kết quả, hãy chờ webhook.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentRequest"
+              },
+              "example": {
+                "request_id": "DH-1042",
+                "amount": 100000,
+                "currency": "VND",
+                "description": "Đơn hàng 1042",
+                "return_url": "https://shop.example/cam-on"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Đã tạo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "request_id này đã tạo trước đó với cùng nội dung; trả lại bản cũ, không tạo thêm.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listPayments",
+        "summary": "Danh sách thanh toán, mới nhất trước",
+        "x-scope": "payment:read",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo trạng thái.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Tìm theo mã.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credit_unacked",
+            "in": "query",
+            "required": false,
+            "description": "true: khoản đã trả nhưng bạn chưa xác nhận cộng credit.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Số dòng mỗi trang.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Giá trị next_after của trang trước.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Một trang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/payments/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getPayment",
+        "summary": "Xem một thanh toán",
+        "x-scope": "payment:read",
+        "description": "Luôn gọi trước khi giao hàng, rồi so request_id, paid_amount và currency với đơn.",
+        "responses": {
+          "200": {
+            "description": "Thanh toán.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/payments/{id}/credit_ack": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "ackCredit",
+        "summary": "Xác nhận đã cộng credit cho khách",
+        "x-scope": "checkout:create",
+        "description": "Gọi lại nhiều lần không sao. Khoản đã trả mà chưa xác nhận sẽ hiện cảnh báo trong trang quản trị.",
+        "responses": {
+          "200": {
+            "description": "Thanh toán.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/credit_quotes": {
+      "post": {
+        "operationId": "quoteCredit",
+        "summary": "Tính số credit cho một số tiền",
+        "x-scope": "checkout:create",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequest"
+              },
+              "example": {
+                "amount": 100000,
+                "currency": "VND"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Số credit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/credit_rules": {
+      "get": {
+        "operationId": "listCreditRules",
+        "summary": "Quy tắc quy đổi đang áp dụng",
+        "x-scope": "checkout:create",
+        "responses": {
+          "200": {
+            "description": "Quy tắc.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditRuleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/channels": {
+      "get": {
+        "operationId": "listChannels",
+        "summary": "Các kênh đang mở",
+        "x-scope": "payment:read",
+        "responses": {
+          "200": {
+            "description": "Kênh.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/transactions": {
+      "get": {
+        "operationId": "listTransactions",
+        "summary": "Danh sách giao dịch với cổng",
+        "x-scope": "payment:read",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo trạng thái.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account_ref",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo khách.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo kênh.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Từ lúc, RFC 3339.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Trước lúc, RFC 3339.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Số dòng mỗi trang.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Giá trị next_after của trang trước.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Một trang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/cards": {
+      "post": {
+        "operationId": "setupCard",
+        "summary": "Mời khách lưu thẻ",
+        "x-scope": "card:charge",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Chuyển khách tới setup_url. Không trừ tiền.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "502": {
+            "$ref": "#/components/responses/E502"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listCards",
+        "summary": "Thẻ đang dùng được của một khách",
+        "x-scope": "card:charge",
+        "parameters": [
+          {
+            "name": "account_ref",
+            "in": "query",
+            "required": true,
+            "description": "Mã khách ở hệ thống của bạn.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thẻ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getCard",
+        "summary": "Xem một thẻ",
+        "x-scope": "card:charge",
+        "responses": {
+          "200": {
+            "description": "Thẻ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeCard",
+        "summary": "Gỡ thẻ và huỷ các lịch dùng thẻ đó",
+        "x-scope": "card:charge",
+        "responses": {
+          "200": {
+            "description": "Đã gỡ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedCard"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/autopays": {
+      "post": {
+        "operationId": "createAutopay",
+        "summary": "Đặt lịch trừ thẻ",
+        "x-scope": "card:charge",
+        "description": "Bạn phải có sự đồng ý của khách. Mỗi kỳ sinh một thanh toán và gửi payment.paid hoặc payment.failed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutopayRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Đã tạo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autopay"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "request_id này đã tạo trước đó với cùng nội dung; trả lại bản cũ, không tạo thêm.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autopay"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listAutopays",
+        "summary": "Lịch của một khách",
+        "x-scope": "card:charge",
+        "parameters": [
+          {
+            "name": "account_ref",
+            "in": "query",
+            "required": true,
+            "description": "Mã khách ở hệ thống của bạn.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lịch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutopayList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/autopays/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAutopay",
+        "summary": "Xem một lịch",
+        "x-scope": "card:charge",
+        "responses": {
+          "200": {
+            "description": "Lịch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autopay"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/api/v1/autopays/{id}/{action}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "action",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "cancel"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "operationId": "setAutopay",
+        "summary": "Tạm dừng, chạy lại hoặc huỷ lịch",
+        "x-scope": "card:charge",
+        "responses": {
+          "200": {
+            "description": "Lịch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autopay"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "payment": {
+      "post": {
+        "summary": "payment.paid, payment.failed, payment.expired, payment.duplicate",
+        "description": "payment.paid: hỏi lại GET /payments/{id} rồi mới giao hàng. payment.paid có thể tới sau failed hoặc expired khi tiền về muộn. payment.duplicate: khách trả hai lần, xem duplicate_amount.",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "t=<giây Unix>,v1=<hex>; đang đổi khoá thì có hai phần v1.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Event-Id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "event_id",
+                  "type",
+                  "created_at",
+                  "data"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Bỏ qua tin có mã đã xử lý."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "payment.paid",
+                      "payment.failed",
+                      "payment.expired",
+                      "payment.duplicate"
+                    ]
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Lúc phát sinh."
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Payment"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Đã nhận. Mã khác, redirect hoặc quá 10 giây là lỗi và tin được gửi lại, tối đa 10 lần trong khoảng 11 giờ."
+          }
+        },
+        "security": []
+      }
+    },
+    "card": {
+      "post": {
+        "summary": "card.saved",
+        "description": "Khách đã lưu thẻ xong.",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "t=<giây Unix>,v1=<hex>; đang đổi khoá thì có hai phần v1.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Event-Id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "event_id",
+                  "type",
+                  "created_at",
+                  "data"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Bỏ qua tin có mã đã xử lý."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "card.saved"
+                    ]
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Lúc phát sinh."
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Card"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Đã nhận. Mã khác, redirect hoặc quá 10 giây là lỗi và tin được gửi lại, tối đa 10 lần trong khoảng 11 giờ."
+          }
+        },
+        "security": []
+      }
+    },
+    "autopay": {
+      "post": {
+        "summary": "autopay.paused",
+        "description": "Lịch bị dừng vì trừ thẻ lỗi.",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "t=<giây Unix>,v1=<hex>; đang đổi khoá thì có hai phần v1.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Event-Id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "event_id",
+                  "type",
+                  "created_at",
+                  "data"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Bỏ qua tin có mã đã xử lý."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "autopay.paused"
+                    ]
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Lúc phát sinh."
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Autopay"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Đã nhận. Mã khác, redirect hoặc quá 10 giây là lỗi và tin được gửi lại, tối đa 10 lần trong khoảng 11 giờ."
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "keyId": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Key-Id",
+        "description": "Phần giữa của API key pgs_<id>_<bí mật>."
+      },
+      "timestamp": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Timestamp",
+        "description": "Giây Unix, lệch tối đa 5 phút."
+      },
+      "nonce": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Nonce",
+        "description": "Ngẫu nhiên, 16 đến 64 ký tự, mỗi lần gửi một giá trị mới."
+      },
+      "signature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Signature",
+        "description": "HMAC-SHA256 dạng hex. Cách tính: docs/INTEGRATION.md; bộ mẫu: docs/api/vectors.json."
+      },
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Chỉ cho key pgk_… tạo ở chế độ gửi thẳng. Kém an toàn hơn."
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "Yêu cầu không hợp lệ: invalid_request, amount_out_of_range, channel_disabled.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "unauthorized: key hoặc chữ ký sai, quá giờ, hoặc nonce đã dùng.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "insufficient_scope, ip_not_allowed, key_limit_exceeded hoặc feature_disabled.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "not_found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "request_id_conflict: request_id đã dùng cho nội dung khác.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E429": {
+        "description": "rate_limited. Chờ số giây trong Retry-After.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "E502": {
+        "description": "provider_error: cổng thanh toán từ chối hoặc không phản hồi. Gửi lại được với cùng request_id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Mã cố định để chương trình xử lý.",
+                "examples": [
+                  "invalid_request",
+                  "unauthorized",
+                  "insufficient_scope",
+                  "request_id_conflict",
+                  "amount_out_of_range"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "Câu tiếng Việt cho người đọc; có thể thay đổi."
+              }
+            }
+          }
+        }
+      },
+      "PaymentRequest": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Mã chống trùng của bạn, duy nhất trong merchant. Gửi lại vì mất mạng thì dùng nguyên mã và nguyên nội dung.",
+            "maxLength": 100
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Đơn vị nhỏ nhất: đồng với VND, cent với USD. 1234 USD ở đây là 12,34 USD.",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "account_ref": {
+            "type": "string",
+            "description": "Mã khách ở hệ thống của bạn. Bắt buộc khi có card_id.",
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "description": "Hiện cho khách trên trang thanh toán.",
+            "maxLength": 200
+          },
+          "return_url": {
+            "type": "string",
+            "description": "Trang đưa khách về. Tên miền phải được khai trong phần Tích hợp.",
+            "format": "uri"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Chỉ cho trả qua kênh này. Bỏ trống thì khách tự chọn."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hạn thanh toán, tính bằng giây. Mặc định 1800.",
+            "minimum": 300,
+            "maximum": 86400
+          },
+          "card_id": {
+            "type": "string",
+            "description": "Trừ ngay thẻ đã lưu. Cần quyền card:charge."
+          },
+          "credit": {
+            "$ref": "#/components/schemas/CreditRequest"
+          }
+        }
+      },
+      "CreditRequest": {
+        "type": "object",
+        "description": "Có mặt là khoản này đổi ra credit. Để {} thì tính theo quy tắc đã đặt; tự tính thì điền cả amount và unit.",
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số credit."
+          },
+          "unit": {
+            "type": "string",
+            "description": "Tên đơn vị.",
+            "maxLength": 30
+          }
+        }
+      },
+      "Credit": {
+        "type": "object",
+        "required": [
+          "amount",
+          "unit"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số credit cần cộng cho khách."
+          },
+          "unit": {
+            "type": "string",
+            "description": "Tên đơn vị."
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Phiên bản quy tắc đã dùng. Không có khi bạn tự tính."
+          }
+        }
+      },
+      "Payment": {
+        "type": "object",
+        "required": [
+          "id",
+          "request_id",
+          "status",
+          "amount",
+          "currency",
+          "paid_amount",
+          "description",
+          "credit",
+          "created_at",
+          "expires_at",
+          "paid_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "examples": [
+              "pay_7Q2M…"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "pending: chờ trả. paid: cổng đã xác nhận. failed, expired: chưa thu được, vẫn có thể chuyển thành paid nếu tiền về muộn. review: tiền về nhưng không khớp, chờ người duyệt; đừng giao hàng.",
+            "enum": [
+              "pending",
+              "paid",
+              "failed",
+              "expired",
+              "review"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số tiền đã yêu cầu. Đơn vị nhỏ nhất: đồng với VND, cent với USD. 1234 USD ở đây là 12,34 USD."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "paid_amount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Số tiền thực nhận. So với tiền đơn trước khi giao hàng."
+          },
+          "account_ref": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "credit": {
+            "description": "null nếu khoản này không đổi ra credit. Đã khoá từ lúc tạo.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credit_acked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc bạn xác nhận đã cộng credit."
+          },
+          "checkout_url": {
+            "type": "string",
+            "description": "Chuyển khách tới đây bằng HTTP redirect. Chỉ có khi còn trả được.",
+            "format": "uri"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Kênh khách đã trả."
+          },
+          "transaction_ref": {
+            "type": "string",
+            "description": "Mã giao dịch gửi cho cổng, dùng khi tra cứu với cổng."
+          },
+          "provider_txn_id": {
+            "type": "string",
+            "description": "Mã giao dịch của cổng."
+          },
+          "duplicate_amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền khách trả thừa do trả hai lần; cần hoàn lại cho khách."
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "autopay_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc tạo."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Hạn trả."
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Lúc trả."
+          }
+        }
+      },
+      "PaymentPage": {
+        "type": "object",
+        "required": [
+          "data",
+          "next_after"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "next_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null là hết."
+          }
+        }
+      },
+      "QuoteRequest": {
+        "type": "object",
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Đơn vị nhỏ nhất: đồng với VND, cent với USD. 1234 USD ở đây là 12,34 USD.",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          }
+        }
+      },
+      "Quote": {
+        "type": "object",
+        "required": [
+          "amount",
+          "currency",
+          "credit"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "credit": {
+            "$ref": "#/components/schemas/Credit"
+          }
+        }
+      },
+      "CreditRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "currency",
+          "unit",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc bắt đầu áp dụng."
+          },
+          "per_amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Mỗi per_amount tiền được credits credit, làm tròn xuống."
+          },
+          "credits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bonuses": {
+            "type": "array",
+            "description": "Thưởng thêm phần trăm khi số tiền đạt mức; lấy mức cao nhất đạt được.",
+            "items": {
+              "type": "object",
+              "required": [
+                "min_amount",
+                "percent"
+              ],
+              "properties": {
+                "min_amount": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "percent": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "packages": {
+            "type": "array",
+            "description": "Số tiền trùng đúng một gói thì lấy số credit của gói, không cộng thưởng.",
+            "items": {
+              "type": "object",
+              "required": [
+                "amount",
+                "credits"
+              ],
+              "properties": {
+                "amount": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "credits": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreditRuleList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreditRule"
+            }
+          }
+        }
+      },
+      "Channel": {
+        "type": "object",
+        "required": [
+          "code",
+          "provider",
+          "name",
+          "currency",
+          "min_amount",
+          "max_amount"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "min_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_amount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ChannelList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          }
+        }
+      },
+      "CardRequest": {
+        "type": "object",
+        "required": [
+          "account_ref",
+          "channel"
+        ],
+        "properties": {
+          "account_ref": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "channel": {
+            "type": "string",
+            "description": "Kênh có hỗ trợ lưu thẻ."
+          },
+          "return_url": {
+            "type": "string",
+            "description": "Trang đưa khách về.",
+            "format": "uri"
+          }
+        }
+      },
+      "Card": {
+        "type": "object",
+        "required": [
+          "id",
+          "account_ref",
+          "channel",
+          "currency",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "account_ref": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Chỉ thẻ active mới trừ được."
+          },
+          "brand": {
+            "type": "string"
+          },
+          "last4": {
+            "type": "string"
+          },
+          "exp_month": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exp_year": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "setup_url": {
+            "type": "string",
+            "description": "Chuyển khách tới đây để nhập thẻ.",
+            "format": "uri"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc tạo."
+          }
+        }
+      },
+      "CardList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            }
+          }
+        }
+      },
+      "RemovedCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "const": "removed"
+          }
+        }
+      },
+      "AutopayRequest": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "account_ref",
+          "card_id",
+          "type",
+          "amount"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "account_ref": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "schedule: trừ theo lịch. threshold chỉ dùng khi merchant bật chế độ giữ số dư.",
+            "enum": [
+              "schedule",
+              "threshold"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Đơn vị nhỏ nhất: đồng với VND, cent với USD. 1234 USD ở đây là 12,34 USD.",
+            "minimum": 1
+          },
+          "every": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ]
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lần trừ đầu tiên. Mặc định là ngay bây giờ."
+          },
+          "credit": {
+            "type": "boolean",
+            "description": "Mỗi kỳ đổi ra credit theo quy tắc lúc đó."
+          },
+          "threshold": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chỉ cho loại threshold."
+          },
+          "max_per_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chỉ cho loại threshold.",
+            "minimum": 1,
+            "maximum": 24
+          }
+        }
+      },
+      "Autopay": {
+        "type": "object",
+        "required": [
+          "id",
+          "request_id",
+          "account_ref",
+          "card_id",
+          "type",
+          "amount",
+          "currency",
+          "start_at",
+          "status",
+          "failures",
+          "next_run_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "account_ref": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "threshold": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "every": {
+            "type": "string"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Mốc của lịch."
+          },
+          "max_per_day": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "paused_reason": {
+            "type": "string"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số lần lỗi liên tiếp."
+          },
+          "next_run_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lần chạy tới."
+          },
+          "credit": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc tạo."
+          }
+        }
+      },
+      "AutopayList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Autopay"
+            }
+          }
+        }
+      },
+      "Transaction": {
+        "description": "Một lần khách thử trả qua một cổng. Một thanh toán có thể có nhiều giao dịch. Dùng để đối chiếu sổ sách, không dùng để quyết định giao hàng.",
+        "type": "object",
+        "required": [
+          "ref",
+          "request_id",
+          "account_ref",
+          "channel",
+          "status",
+          "amount",
+          "paid_amount",
+          "currency",
+          "description",
+          "created_at",
+          "expires_at",
+          "paid_at"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "account_ref": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "pending: chờ trả. paid: cổng đã xác nhận. failed, expired: chưa thu được, vẫn có thể chuyển thành paid nếu tiền về muộn. review: tiền về nhưng không khớp, chờ người duyệt; đừng giao hàng.",
+            "enum": [
+              "pending",
+              "paid",
+              "failed",
+              "expired",
+              "review"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_amount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "provider_txn_id": {
+            "type": "string"
+          },
+          "pay_url": {
+            "type": "string"
+          },
+          "qr_data": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "autopay_id": {
+            "type": "string"
+          },
+          "payment_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Lúc tạo."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Hạn trả."
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Lúc trả."
+          }
+        }
+      },
+      "TransactionPage": {
+        "type": "object",
+        "required": [
+          "data",
+          "next_after"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transaction"
+            }
+          },
+          "next_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null là hết."
+          }
+        }
+      }
+    }
+  }
+}

@@ -2,6 +2,8 @@
 
 Trạng thái: **đã chốt, đang triển khai** · Cập nhật: 2026-12-25 · Yêu cầu: [SPEC.md](SPEC.md)
 
+> **Bổ sung 2026-12-27.** Dịch vụ chuyển sang cầu nối thanh toán, xem [mục 11](#11-thanh-toán-không-qua-ví). Các mục về số dư và sổ cái áp dụng cho chế độ giữ số dư, nay tắt mặc định.
+
 ## 1. Tổng quan
 
 ```mermaid
@@ -43,6 +45,8 @@ internal/recon/        so khớp API, đọc file CSV
 internal/jobs/         quét giao dịch, gửi webhook, đối soát hằng ngày
 internal/account/       tài khoản, phiên đăng nhập, vai trò theo merchant
 internal/audit/         nhật ký thao tác
+internal/mail/          gửi email báo thay đổi
+internal/conformance/   core giả để kiểm tra plugin
 internal/admin/         giao diện quản trị (không dùng JavaScript)
 internal/web/           API, webhook, trang khách quay về
 ```
@@ -355,3 +359,26 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 | M3 Quản trị | Đăng nhập, merchant và phân quyền, cấu hình kênh, giao dịch, duyệt lệch tiền, API key, nhật ký | Cấu hình được một kênh hoàn toàn qua giao diện |
 | M4 Đối soát | API, file CSV, chạy hằng ngày | Tiêu chí 6 đạt |
 | M5 Sẵn sàng chạy | Webhook gửi đi, Docker, tài liệu vận hành, sandbox | Tiêu chí 8 đạt |
+
+## 11. Thanh toán không qua ví
+
+**Dữ liệu.** `payments` là khoản cần thu của merchant; mỗi lần khách bấm một cổng là một dòng `transactions` có `payment_id`. Nhờ vậy năm adapter, webhook, bộ quét và đối soát giữ nguyên. `settle()` vẫn là đường duy nhất ghi nhận tiền; giao dịch có `payment_id` thì cập nhật thanh toán thay vì cộng ví.
+
+| Tình huống | Xử lý |
+|---|---|
+| Khách trả hai lần qua hai cổng | Khoản đầu quyết định; khoản sau cộng vào `duplicate_amount`, báo `payment.duplicate` và hiện cảnh báo tới khi có người xác nhận đã hoàn |
+| Hết hạn rồi tiền mới về | Chuyển sang `paid` và báo `payment.paid` |
+| Lệch tiền | `review`, chờ người duyệt; credit tính lại trên số thực nhận theo quy tắc đã khoá |
+| Gửi lại yêu cầu tạo | So `request_hash`: giống thì trả bản cũ, khác thì từ chối |
+
+**Credit.** `credit_rules` chỉ thêm dòng, không sửa. Thanh toán giữ số credit, đơn vị và mã quy tắc lúc tạo.
+
+**API key.** Bản ghi có `scopes`, `allowed_ips`, `daily_limits`, `expires_at`. Key ký được lưu dạng mã hoá vì phải dùng lại để tính HMAC; key gửi thẳng chỉ lưu dạng băm. Nonce đã dùng nằm ở `api_nonces`, có ràng buộc duy nhất nên một yêu cầu bị chép lại chỉ qua được một lần, kể cả khi tới nhiều bản cùng lúc. Hạn mức trừ thẻ khoá dòng key rồi mới cộng, nên gọi đồng thời không vượt được.
+
+**Trang `/pay/{id}`.** Mã ngẫu nhiên 128 bit, CSP không cho script, không cho nhúng iframe. Chọn cổng là POST có kiểm tra cùng nguồn.
+
+**Đăng nhập.** Phiên chỉ dùng được khi `confirmed_at` khác null, tức là đã nhập mã hai bước. Nhập mã xong thì đổi token phiên. `totp_last_step` chặn dùng lại mã. Thao tác nhạy cảm bọc bởi `sensitive()`, so tuổi của `confirmed_at`.
+
+**Email.** `audit.Write` ghi thư vào bảng `mails` trong cùng transaction với thay đổi, nên không có thay đổi nào lọt mà không báo. Thư quá 24 giờ chưa gửi được thì bỏ.
+
+**Hợp đồng.** Test so `docs/api/openapi.json` với route, quyền và các trường JSON trong code. `internal/conformance` đóng vai core giả; test của nó chạy một ứng dụng mẫu đúng và 13 ứng dụng cố tình sai để chắc rằng mỗi lỗi đều bị bắt.

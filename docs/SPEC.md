@@ -2,6 +2,8 @@
 
 Trạng thái: **đã chốt các lựa chọn ở mục 7** · Cập nhật: 2026-12-25 · Thiết kế kỹ thuật: [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)
 
+> **Hướng đi đã đổi ngày 2026-12-26.** Dịch vụ là **cầu nối thanh toán**, không phải ví: xem [PLUGIN_PLAN.md](PLUGIN_PLAN.md) và [INTEGRATION.md](INTEGRATION.md). Phần nạp tiền, số dư, trừ và hoàn số dư dưới đây mô tả chế độ giữ số dư, nay tắt mặc định. Phần cổng, cấu hình, đối soát và phân quyền vẫn đúng.
+
 ## 1. Mục tiêu
 
 Một dịch vụ viết bằng Go, đứng giữa hệ thống của bạn và các cổng thanh toán / ví điện tử. Hệ thống của bạn chỉ gọi **một API duy nhất** để nạp tiền (topup). Việc khác biệt giữa các cổng nằm trọn trong dịch vụ này.

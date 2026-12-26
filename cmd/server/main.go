@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/admin"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/conformance"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/momo"
@@ -45,6 +47,7 @@ const usage = `Cách dùng: server [lệnh]
   create-merchant  -code -name
   create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
+  conformance      -app -webhook [-listen] [-base] [-quiet]; kiểm tra một plugin bằng core giả, không cần database
   healthcheck      kiểm tra dịch vụ đang chạy trên máy này
   rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS`
 
@@ -62,6 +65,9 @@ func run() error {
 	}
 	if cmd == "healthcheck" { // cho Docker: image không có shell hay curl
 		return healthcheck()
+	}
+	if cmd == "conformance" { // kiểm tra plugin, không cần database
+		return runConformance(args)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	merchant := fs.String("merchant", "", "mã merchant")
@@ -187,6 +193,38 @@ func run() error {
 			}, log)
 	}
 	return nil
+}
+
+func runConformance(args []string) error {
+	fs := flag.NewFlagSet("conformance", flag.ExitOnError)
+	app := fs.String("app", "http://127.0.0.1:9000", "địa chỉ ứng dụng cần kiểm tra, có hai đường dẫn thử /orders")
+	hook := fs.String("webhook", "http://127.0.0.1:9000/webhook", "nơi ứng dụng nhận webhook")
+	listen := fs.String("listen", "127.0.0.1:18099", "địa chỉ core giả")
+	base := fs.String("base", "", "địa chỉ ứng dụng dùng để gọi core giả, mặc định là http://<listen>")
+	quiet := fs.Duration("quiet", time.Second, "chờ bao lâu để chắc ứng dụng không giao hàng sai; tăng lên nếu ứng dụng xử lý qua hàng đợi")
+	fs.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	kit := conformance.New(cmp.Or(*base, "http://"+*listen), conformance.Config{App: *app, Webhook: *hook, Quiet: *quiet})
+	l, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: kit, ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(l)
+	defer srv.Close()
+	fmt.Printf("core giả:      %s\nAPI key:       %s\nkhoá webhook:  %s\n\n", cmp.Or(*base, "http://"+*listen), conformance.APIKey, conformance.WebhookSecret)
+	failed := kit.Run(ctx, func(r conformance.Result) {
+		if r.Err != nil {
+			fmt.Printf("HỎNG  %s\n      %s\n", r.Name, strings.ReplaceAll(r.Err.Error(), "\n", "\n      "))
+			return
+		}
+		fmt.Println("đạt  ", r.Name)
+	})
+	if failed > 0 {
+		return fmt.Errorf("%d tình huống chưa đạt", failed)
+	}
+	return ctx.Err()
 }
 
 func serve(ctx context.Context, addr string, h http.Handler, background []func(context.Context), log *slog.Logger) error {

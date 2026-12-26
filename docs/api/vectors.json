@@ -1,0 +1,107 @@
+{
+  "about": "Bộ mẫu để kiểm tra hàm ký và hàm kiểm tra chữ ký ở mọi ngôn ngữ. Cách tính: docs/INTEGRATION.md. Khoá ở đây là khoá giả.",
+  "requests": [
+    {
+      "name": "tạo thanh toán",
+      "key": "pgs_ABCDEFGH234567_vi-du-khong-phai-key-that",
+      "keyid": "ABCDEFGH234567",
+      "timestamp": "1798300800",
+      "nonce": "n0nce-0000000001",
+      "method": "POST",
+      "uri": "/api/v1/payments",
+      "body": "{\"request_id\":\"DH-9\",\"amount\":250000,\"currency\":\"VND\",\"description\":\"Đơn số 9\"}",
+      "string_to_sign": "v1\n1798300800\nn0nce-0000000001\nPOST\n/api/v1/payments\n6a206a7e19b24033e28965eaee630c22c5f4862d3c464f3efae1220b9382868f",
+      "signature": "097dfa09e45809d5c2313ef960bc2de81a23f1d72606f89f2fff14e6d0ab2d2e"
+    },
+    {
+      "name": "không có nội dung",
+      "key": "pgs_ABCDEFGH234567_vi-du-khong-phai-key-that",
+      "keyid": "ABCDEFGH234567",
+      "timestamp": "1798300800",
+      "nonce": "n0nce-0000000002",
+      "method": "GET",
+      "uri": "/api/v1/payments/pay_1",
+      "body": "",
+      "string_to_sign": "v1\n1798300800\nn0nce-0000000002\nGET\n/api/v1/payments/pay_1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "7066ac5643f765ebe1f41fc5350ae450b996051906508ce376119ba0a0ce474f"
+    },
+    {
+      "name": "có query, giữ nguyên cách mã hoá và thứ tự",
+      "key": "pgs_ABCDEFGH234567_vi-du-khong-phai-key-that",
+      "keyid": "ABCDEFGH234567",
+      "timestamp": "1798300800",
+      "nonce": "n0nce-0000000003",
+      "method": "GET",
+      "uri": "/api/v1/payments?status=paid&q=a%20b&limit=5",
+      "body": "",
+      "string_to_sign": "v1\n1798300800\nn0nce-0000000003\nGET\n/api/v1/payments?status=paid&q=a%20b&limit=5\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "15901ba58cb5c33b8538632a9f9941b10f3efcd086cf98251984f2d8dad03069"
+    }
+  ],
+  "webhooks": [
+    {
+      "name": "đúng",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300805,
+      "valid": true
+    },
+    {
+      "name": "đang đổi khoá: phần v1 thứ hai khớp",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=7c11361e90f1cd16db50f30280b4935bbb727ef82bd505eccef2edc3891c2f97,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300800,
+      "valid": true
+    },
+    {
+      "name": "đang đổi khoá: phần v1 đầu khớp",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a,v1=7c11361e90f1cd16db50f30280b4935bbb727ef82bd505eccef2edc3891c2f97",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300800,
+      "valid": true
+    },
+    {
+      "name": "sai khoá",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=7c11361e90f1cd16db50f30280b4935bbb727ef82bd505eccef2edc3891c2f97",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300800,
+      "valid": false
+    },
+    {
+      "name": "nội dung bị sửa",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}} ",
+      "now": 1798300800,
+      "valid": false
+    },
+    {
+      "name": "đổi giờ trong header",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300801,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300800,
+      "valid": false
+    },
+    {
+      "name": "ký cách đây 301 giây",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800,v1=fa5d9e66fd8b40e35d06b60fac24315db0e73b29683d1a8fb81b6330e11f117a",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798301101,
+      "valid": false
+    },
+    {
+      "name": "không có chữ ký",
+      "secret": "whsec_vi-du-khong-phai-khoa-that",
+      "header": "t=1798300800",
+      "body": "{\"event_id\":\"evt_1\",\"type\":\"payment.paid\",\"created_at\":\"2026-12-26T16:00:00Z\",\"data\":{\"id\":\"pay_1\",\"description\":\"Đơn số 9\"}}",
+      "now": 1798300800,
+      "valid": false
+    }
+  ]
+}
