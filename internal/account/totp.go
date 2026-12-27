@@ -235,14 +235,14 @@ func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (n int, er
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	for _, r := range all {
-		if keys.IsCurrent(r.Enc) {
-			continue
-		}
-		plain, err := keys.Decrypt(r.Enc, totpAAD(r.ID))
+		enc, changed, err := keys.Reseal(r.Enc, totpAAD(r.ID))
 		if err != nil {
 			return n, fmt.Errorf("khoá hai bước của tài khoản %d: %w", r.ID, err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE admin_users SET totp_secret=$2 WHERE id=$1`, r.ID, keys.Encrypt(plain, totpAAD(r.ID))); err != nil {
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE admin_users SET totp_secret=$2 WHERE id=$1`, r.ID, enc); err != nil {
 			return n, err
 		}
 		n++

@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -17,11 +18,12 @@ const version = "v1"
 type Keyring struct {
 	active string
 	aeads  map[string]cipher.AEAD
+	raw    map[string][]byte // để suy ra khoá của bản sao lưu
 }
 
 // ParseKeyring đọc chuỗi dạng "k2:<base64>,k1:<base64>", mỗi khoá 32 byte.
 func ParseKeyring(s string) (*Keyring, error) {
-	k := &Keyring{aeads: map[string]cipher.AEAD{}}
+	k := &Keyring{aeads: map[string]cipher.AEAD{}, raw: map[string][]byte{}}
 	for part := range strings.SplitSeq(s, ",") {
 		id, b64, ok := strings.Cut(strings.TrimSpace(part), ":")
 		if !ok || id == "" {
@@ -41,6 +43,7 @@ func ParseKeyring(s string) (*Keyring, error) {
 		if k.aeads[id], err = cipher.NewGCM(block); err != nil {
 			return nil, err
 		}
+		k.raw[id] = raw
 		if k.active == "" {
 			k.active = id
 		}
@@ -76,6 +79,25 @@ func (k *Keyring) Decrypt(s, aad string) (string, error) {
 		return "", errors.New("không giải mã được: sai khoá hoặc sai ngữ cảnh")
 	}
 	return string(plain), nil
+}
+
+// Reseal kiểm tra bản mã giải được, và mã hoá lại nếu nó còn dùng khoá cũ.
+func (k *Keyring) Reseal(s, aad string) (out string, changed bool, err error) {
+	plain, err := k.Decrypt(s, aad)
+	if err != nil || k.IsCurrent(s) {
+		return s, false, err
+	}
+	return k.Encrypt(plain, aad), true, nil
+}
+
+// HasTail cho biết tail có đúng là 8 ký tự cuối của khoá đang hoạt động không. Dùng để hỏi
+// người cài đã cất bản sao khoá chưa mà không bắt họ dán cả khoá vào trình duyệt. Có người tính cả
+// dấu = ở cuối vào 8 ký tự, nên 7 ký tự thật cũng nhận.
+func (k *Keyring) HasTail(tail string) bool {
+	full := strings.TrimRight(base64.StdEncoding.EncodeToString(k.raw[k.active]), "=")
+	tail = strings.TrimRight(strings.TrimSpace(tail), "=")
+	n := len(tail)
+	return (n == 7 || n == 8) && subtle.ConstantTimeCompare([]byte(tail), []byte(full[len(full)-n:])) == 1
 }
 
 // IsCurrent cho biết bản mã đã dùng khoá đang hoạt động hay chưa.

@@ -173,14 +173,14 @@ func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, erro
 	for _, r := range all {
 		dirty := false
 		for _, v := range []*string{&r.Secret, &r.Old} {
-			if *v == "" || keys.IsCurrent(*v) {
+			if *v == "" {
 				continue
 			}
-			plain, err := keys.Decrypt(*v, aad(r.ID))
+			enc, changed, err := keys.Reseal(*v, aad(r.ID))
 			if err != nil {
 				return 0, fmt.Errorf("khoá webhook của merchant %d: %w", r.ID, err)
 			}
-			*v, dirty = keys.Encrypt(plain, aad(r.ID)), true
+			*v, dirty = enc, dirty || changed
 		}
 		if !dirty {
 			continue

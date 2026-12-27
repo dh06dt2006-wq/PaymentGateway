@@ -18,9 +18,11 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	appconfig "github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
@@ -67,7 +69,7 @@ func setup(t *testing.T) *env {
 	ctx, cancel := context.WithCancel(e.ctx)
 	e.rec = recon.New(ctx, e.db, e.svc, log)
 	t.Cleanup(func() { cancel(); e.rec.Wait() })
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, false, log))
+	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, System{Version: "v-test", Check: ops.Checker{DB: e.db, Svc: e.svc, Cfg: appconfig.Config{PublicURL: "http://127.0.0.1:1"}}.Run}, false, log))
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
 	for _, code := range []string{"a", "b"} {
@@ -215,6 +217,8 @@ func TestRolesAndIsolation(t *testing.T) {
 		{"POST", "/admin/m/a/t/" + rb + "/sync", [3]int{403, 404, 404}},
 		{"POST", "/admin/m/b/keys", [3]int{404, 404, 404}},
 		{"GET", "/admin/users", [3]int{404, 404, 404}},
+		{"GET", "/admin/system", [3]int{404, 404, 404}},
+		{"POST", "/admin/system/restored", [3]int{404, 404, 404}},
 		{"POST", "/admin/merchants", [3]int{404, 404, 404}},
 		{"POST", "/admin/m/a/enabled", [3]int{404, 404, 404}},
 	} {

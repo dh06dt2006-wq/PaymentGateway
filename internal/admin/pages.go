@@ -13,6 +13,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
 
@@ -21,6 +22,7 @@ import (
 type homeData struct {
 	Merchants  []account.Merchant
 	Code, Name string
+	State      ops.State // chỉ nạp cho quản trị nền tảng
 }
 
 func (u *ui) home(w http.ResponseWriter, r *http.Request, p page) { u.showHome(w, r, p, homeData{}) }
@@ -30,6 +32,12 @@ func (u *ui) showHome(w http.ResponseWriter, r *http.Request, p page, d homeData
 	if d.Merchants, err = u.acc.Merchants(r.Context(), p.User); err != nil {
 		u.fail(w, r, p, err)
 		return
+	}
+	if p.User.IsPlatformAdmin {
+		if d.State, err = ops.Load(r.Context(), u.db); err != nil {
+			u.fail(w, r, p, err)
+			return
+		}
 	}
 	p.Nav, p.Data = "home", d
 	u.render(w, r, statusFor(p), "home.html", p)

@@ -30,6 +30,7 @@ type ui struct {
 	acc    *account.Service
 	rec    *recon.Service
 	hooks  *notify.Service
+	sys    System
 	secure bool
 	log    *slog.Logger
 	pages  map[string]*template.Template
@@ -55,8 +56,8 @@ var messages = map[string]string{
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
-func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *recon.Service, hooks *notify.Service, secure bool, log *slog.Logger) http.Handler {
-	u := &ui{db: db, svc: svc, acc: acc, rec: rec, hooks: hooks, secure: secure, log: log, pages: map[string]*template.Template{}}
+func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *recon.Service, hooks *notify.Service, sys System, secure bool, log *slog.Logger) http.Handler {
+	u := &ui{db: db, svc: svc, acc: acc, rec: rec, hooks: hooks, sys: sys, secure: secure, log: log, pages: map[string]*template.Template{}}
 	layout := template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	names, _ := files.ReadDir("templates")
 	for _, f := range names {
@@ -74,6 +75,8 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 		u.render(w, r, http.StatusOK, "login.html", page{})
 	})
 	mux.HandleFunc("POST /admin/login", u.login)
+	mux.HandleFunc("GET /admin/setup", u.setup)
+	mux.HandleFunc("POST /admin/setup", u.setup)
 	mux.HandleFunc("GET /admin/{$}", u.user(u.home))
 	mux.HandleFunc("POST /admin/logout", u.logout)
 	mux.HandleFunc("GET /admin/2fa", u.twoFactor)
@@ -86,6 +89,8 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("GET /admin/users", u.platform(u.users))
 	mux.HandleFunc("POST /admin/users", u.platform(u.sensitive(u.users)))
 	mux.HandleFunc("POST /admin/users/{id}/{action}", u.platform(u.sensitive(u.userAction)))
+	mux.HandleFunc("GET /admin/system", u.platform(u.system))
+	mux.HandleFunc("POST /admin/system/restored", u.platform(u.sensitive(u.ackRestore)))
 	mux.HandleFunc("GET /admin/audit", u.platform(u.platformAudit))
 
 	m := func(pattern string, need account.Role, h pageFunc) { mux.HandleFunc(pattern, u.merchant(need, h)) }
@@ -366,7 +371,7 @@ var funcs = template.FuncMap{
 		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
 	"entry": label(map[string]string{payment.EntryTopup: "Nạp tiền", payment.EntryDebit: "Trừ số dư", payment.EntryRefund: "Hoàn lại"}),
 	"every": label(map[string]string{"day": "Hằng ngày", "week": "Hằng tuần", "month": "Hằng tháng"}),
-	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
+	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "restored": "dữ liệu vừa được khôi phục; kiểm tra ở cổng xem kỳ này đã trừ chưa rồi mới chạy tiếp", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
 		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
 		payment.CodeDisabled: "kênh đang tắt", payment.CodeInvalid: "yêu cầu không còn hợp lệ, xem thẻ và quy tắc credit", payment.CodeNotFound: "thẻ không còn dùng được", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
@@ -380,6 +385,6 @@ var funcs = template.FuncMap{
 		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
-		"user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
+		"system.restore": "Khôi phục từ bản sao lưu", "system.restore_ack": "Xác nhận đã kiểm tra sau khôi phục", "user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.totp_enable": "Bật xác thực hai bước", "user.totp_reset": "Gỡ xác thực hai bước", "user.recovery_code": "Dùng mã dự phòng", "user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

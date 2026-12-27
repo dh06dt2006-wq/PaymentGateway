@@ -35,6 +35,7 @@
   <a href="/admin/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Merchant</a>
   {{if .User.IsPlatformAdmin}}
   <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Tài khoản</a>
+  <a href="/admin/system" {{if eq .Nav "system"}}aria-current="page"{{end}}>Hệ thống</a>
   <a href="/admin/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký nền tảng</a>
   {{end}}
 {{end}}

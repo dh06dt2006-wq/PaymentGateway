@@ -66,9 +66,44 @@ func (l *Limits) load() error {
 	return nil
 }
 
+// WithDatabase đổi tên database trong URL kết nối.
+func WithDatabase(raw, name string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return "", errors.New("DATABASE_URL phải có dạng postgres://…")
+	}
+	u.Path = "/" + name
+	return u.String(), nil
+}
+
+// loadSecret đọc biến name, hoặc nội dung file ở name_FILE. Để trong file thì giá trị không hiện
+// ra ở docker inspect hay danh sách tiến trình.
+func loadSecret(name string) (string, error) {
+	path := os.Getenv(name + "_FILE")
+	if path == "" {
+		return os.Getenv(name), nil
+	}
+	if os.Getenv(name) != "" {
+		return "", fmt.Errorf("chỉ đặt một trong hai: %s hoặc %s_FILE", name, name)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s_FILE: %w", name, err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
 func Load() (Config, error) {
+	secrets := map[string]string{}
+	for _, name := range []string{"DATABASE_URL", "MASTER_KEYS", "SMTP_URL"} {
+		v, err := loadSecret(name)
+		if err != nil {
+			return Config{}, err
+		}
+		secrets[name] = v
+	}
 	c := Config{
-		DatabaseURL:          os.Getenv("DATABASE_URL"),
+		DatabaseURL:          secrets["DATABASE_URL"],
 		PublicURL:            strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
 		ListenAddr:           ListenAddr(),
 		EnableMock:           os.Getenv("ENABLE_MOCK") == "true",
@@ -100,7 +135,7 @@ func Load() (Config, error) {
 		return c, errors.New("cổng giả lập nhớ đơn trong bộ nhớ nên chỉ dùng được với ROLE=all và REPLICAS=1")
 	}
 	var merr error
-	if c.Mail, merr = mail.ParseURL(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM")); merr != nil {
+	if c.Mail, merr = mail.ParseURL(secrets["SMTP_URL"], os.Getenv("MAIL_FROM")); merr != nil {
 		return c, merr
 	}
 	c.ReconAt = time.Hour
@@ -116,7 +151,7 @@ func Load() (Config, error) {
 		c.ReconAt = time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
 	}
 	var err error
-	if c.Keys, err = secret.ParseKeyring(os.Getenv("MASTER_KEYS")); err != nil {
+	if c.Keys, err = secret.ParseKeyring(secrets["MASTER_KEYS"]); err != nil {
 		return c, fmt.Errorf("MASTER_KEYS: %w", err)
 	}
 	u, err := url.Parse(c.PublicURL)

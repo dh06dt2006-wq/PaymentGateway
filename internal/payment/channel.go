@@ -42,21 +42,28 @@ func uniqueViolation(err error, constraint string) bool {
 	return errors.As(err, &pe) && pe.Code == "23505" && (constraint == "" || pe.ConstraintName == constraint)
 }
 
-func (s *Service) CreateMerchant(ctx context.Context, by audit.Actor, code, name string) (int64, error) {
+func (s *Service) CreateMerchant(ctx context.Context, by audit.Actor, code, name string) (id int64, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		id, err = CreateMerchantTx(ctx, tx, by, code, name)
+		return err
+	})
+	return id, err
+}
+
+// CreateMerchantTx tạo merchant trong transaction có sẵn.
+func CreateMerchantTx(ctx context.Context, tx pgx.Tx, by audit.Actor, code, name string) (int64, error) {
 	if !codePattern.MatchString(code) || strings.TrimSpace(name) == "" {
 		return 0, errf(CodeInvalid, "merchant cần mã (a-z, 0-9, -) và tên")
 	}
 	var id int64
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO merchants (code, name) VALUES ($1,$2) RETURNING id`, code, name).Scan(&id); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, id, "merchant.create", code, name)
-	})
+	err := tx.QueryRow(ctx, `INSERT INTO merchants (code, name) VALUES ($1,$2) RETURNING id`, code, name).Scan(&id)
 	if uniqueViolation(err, "") {
 		return 0, errf(CodeInvalid, "mã merchant %q đã tồn tại", code)
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	return id, audit.Write(ctx, tx, by, id, "merchant.create", code, name)
 }
 
 func (s *Service) MerchantID(ctx context.Context, code string) (int64, error) {
@@ -174,6 +181,17 @@ func (s *Service) open(c Channel) (gateway.Provider, gateway.Config, error) {
 // RotateKeys mã hoá lại mọi bí mật bằng khoá chính đang hoạt động.
 // Tất cả hoặc không gì cả: lỗi giữa chừng sẽ rollback.
 func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, err error) {
+	return s.reseal(ctx, by, false)
+}
+
+// VerifySecrets thử giải mã mọi khoá trong database mà không sửa gì. Trả số bản ghi còn dùng khoá chính cũ.
+func (s *Service) VerifySecrets(ctx context.Context) (stale int, err error) {
+	return s.reseal(ctx, audit.CLI, true)
+}
+
+var errDryRun = errors.New("chỉ kiểm tra")
+
+func (s *Service) reseal(ctx context.Context, by audit.Actor, dryRun bool) (changed int, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+channelCols+` FROM channels ORDER BY id FOR UPDATE`)
 		if err != nil {
@@ -186,15 +204,11 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 		for _, c := range chans {
 			dirty := false
 			for k, v := range c.secrets {
-				if s.keys.IsCurrent(v) {
-					continue
-				}
-				plain, err := s.keys.Decrypt(v, secretAAD(c.UID, k))
+				enc, changed, err := s.keys.Reseal(v, secretAAD(c.UID, k))
 				if err != nil {
 					return fmt.Errorf("kênh %s, trường %s: %w", c.UID, k, err)
 				}
-				c.secrets[k] = s.keys.Encrypt(plain, secretAAD(c.UID, k))
-				dirty = true
+				c.secrets[k], dirty = enc, dirty || changed
 			}
 			if !dirty {
 				continue
@@ -214,14 +228,14 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 			return err
 		}
 		for _, k := range sks {
-			if s.keys.IsCurrent(k.Secret) {
-				continue
-			}
-			plain, err := s.keys.Decrypt(k.Secret, keyAAD(k.KeyID))
+			enc, stale, err := s.keys.Reseal(k.Secret, keyAAD(k.KeyID))
 			if err != nil {
 				return fmt.Errorf("khoá ký của API key %d: %w", k.ID, err)
 			}
-			if _, err := tx.Exec(ctx, `UPDATE api_keys SET sign_secret=$2 WHERE id=$1`, k.ID, s.keys.Encrypt(plain, keyAAD(k.KeyID))); err != nil {
+			if !stale {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE api_keys SET sign_secret=$2 WHERE id=$1`, k.ID, enc); err != nil {
 				return err
 			}
 			changed++
@@ -235,8 +249,14 @@ func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, 
 			return err
 		}
 		changed += n
+		if dryRun {
+			return errDryRun
+		}
 		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d khoá", changed))
 	})
+	if err == errDryRun {
+		err = nil
+	}
 	return changed, err
 }
 

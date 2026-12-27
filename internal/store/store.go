@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,8 +29,47 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return db, nil
 }
 
+func names() ([]string, error) { return fs.Glob(migrations, "migrations/*.sql") } // đã sắp xếp theo tên
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func diff(ctx context.Context, db querier, names []string) (pending, unknown []string, err error) {
+	rows, _ := db.Query(ctx, `SELECT name FROM schema_migrations ORDER BY name`)
+	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range names {
+		if !slices.Contains(done, n) {
+			pending = append(pending, n)
+		}
+	}
+	for _, n := range done {
+		if !slices.Contains(names, n) {
+			unknown = append(unknown, n)
+		}
+	}
+	return pending, unknown, nil
+}
+
+// Status cho biết các bước nâng cấp chưa chạy, và các bước database đã có mà bản này không biết.
+func Status(ctx context.Context, db querier) (pending, unknown []string, err error) {
+	all, err := names()
+	if err != nil {
+		return nil, nil, err
+	}
+	var fresh bool
+	rows, _ := db.Query(ctx, `SELECT to_regclass('schema_migrations') IS NULL`)
+	if fresh, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool]); err != nil || fresh {
+		return all, nil, err
+	}
+	return diff(ctx, db, all)
+}
+
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
-	names, err := fs.Glob(migrations, "migrations/*.sql") // đã sắp xếp theo tên
+	names, err := names()
 	if err != nil {
 		return err
 	}
@@ -42,14 +82,14 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 			(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 			return err
 		}
-		for _, name := range names {
-			var done bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name=$1)`, name).Scan(&done); err != nil {
-				return err
-			}
-			if done {
-				continue
-			}
+		pending, unknown, err := diff(ctx, tx, names)
+		if err != nil {
+			return err
+		}
+		if len(unknown) > 0 { // chạy tiếp thì bản cũ có thể ghi sai vào cấu trúc nó không biết
+			return fmt.Errorf("database đã được nâng cấp bởi bản mới hơn (có %s). Hãy chạy đúng bản đó, hoặc khôi phục bản sao lưu lấy trước khi nâng cấp", unknown[len(unknown)-1])
+		}
+		for _, name := range pending {
 			sql, err := migrations.ReadFile(name)
 			if err != nil {
 				return err

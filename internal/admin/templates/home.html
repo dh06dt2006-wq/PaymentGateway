@@ -2,6 +2,8 @@
 {{define "main"}}
 <h1>Merchant</h1>
 {{$platform := .User.IsPlatformAdmin}}
+{{if .Data.State.RestoredFrom}}<p class="note warn"><a href="/admin/system">Dữ liệu vừa được khôi phục từ bản sao lưu</a>, còn việc cần kiểm tra trước khi thu tiền tiếp.</p>{{end}}
+{{if .Data.State.StaleBackup}}<p class="note bad"><a href="/admin/system">Đã hơn 2 ngày không có bản sao lưu mới</a>.</p>{{end}}
 {{if .Data.Merchants}}
 <div class="scroll"><table>
 <thead><tr><th>Tên</th><th>Mã</th><th>Quyền của bạn</th><th>Tình trạng</th>{{if $platform}}<th></th>{{end}}</tr></thead>

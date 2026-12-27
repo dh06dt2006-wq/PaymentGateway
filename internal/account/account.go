@@ -92,25 +92,45 @@ func newPassword() (string, []byte, error) {
 	return p, h, err
 }
 
-// CreateUser tạo tài khoản với mật khẩu ngẫu nhiên, trả về đúng một lần.
-func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, platform bool) (string, error) {
+func cleanEmail(email string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
 		return "", Error("Email không hợp lệ.")
+	}
+	return email, nil
+}
+
+func checkPassword(p string) error {
+	if len(p) < minPassword || len(p) > maxPassword {
+		return Error("Mật khẩu phải dài từ 12 đến 72 ký tự.")
+	}
+	return nil
+}
+
+func insertUser(ctx context.Context, tx pgx.Tx, by audit.Actor, email string, hash []byte, platform bool) (id int64, err error) {
+	if err := tx.QueryRow(ctx, `INSERT INTO admin_users (email, password_hash, is_platform_admin) VALUES ($1,$2,$3) RETURNING id`, email, hash, platform).Scan(&id); err != nil {
+		return 0, err
+	}
+	detail := ""
+	if platform {
+		detail = "quản trị nền tảng"
+	}
+	return id, audit.Write(ctx, tx, by, 0, "user.create", email, detail)
+}
+
+// CreateUser tạo tài khoản với mật khẩu ngẫu nhiên, trả về đúng một lần.
+func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, platform bool) (string, error) {
+	email, err := cleanEmail(email)
+	if err != nil {
+		return "", err
 	}
 	pw, hash, err := newPassword()
 	if err != nil {
 		return "", err
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO admin_users (email, password_hash, is_platform_admin) VALUES ($1,$2,$3)`, email, hash, platform); err != nil {
-			return err
-		}
-		detail := ""
-		if platform {
-			detail = "quản trị nền tảng"
-		}
-		return audit.Write(ctx, tx, by, 0, "user.create", email, detail)
+		_, err := insertUser(ctx, tx, by, email, hash, platform)
+		return err
 	})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
@@ -166,8 +186,8 @@ func (s *Service) SetUserEnabled(ctx context.Context, by audit.Actor, id int64, 
 
 // ChangePassword đổi mật khẩu của chính người dùng và huỷ mọi phiên.
 func (s *Service) ChangePassword(ctx context.Context, u User, old, new string) error {
-	if len(new) < minPassword || len(new) > maxPassword {
-		return Error("Mật khẩu mới phải dài từ 12 đến 72 ký tự.")
+	if err := checkPassword(new); err != nil {
+		return err
 	}
 	key := "pw:" + u.Email
 	if err := s.attempt(ctx, key); err != nil {

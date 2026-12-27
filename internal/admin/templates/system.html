@@ -1,0 +1,23 @@
+{{define "title"}}Hệ thống{{end}}
+{{define "main"}}{{$s := .Data.State}}
+<h1>Hệ thống</h1>
+{{if $s.RestoredFrom}}<section class="note warn">
+<p><strong>Dữ liệu vừa được khôi phục từ bản lúc {{time $s.RestoredFrom}}.</strong> Hệ thống không biết gì về những việc xảy ra sau lúc đó. Hãy làm lần lượt:</p>
+<ol>
+  <li>Đối soát từng kênh từ ngày {{date $s.RestoredFrom}} để tìm khoản khách đã trả mà ở đây không có.</li>
+  <li>Xem trang <strong>Thẻ và định kỳ</strong>. Mọi lịch trừ thẻ đã bị tạm dừng; đối chiếu với cổng xem kỳ này đã trừ chưa rồi mới chạy tiếp.</li>
+  <li>Thu hồi lại các API key, thẻ và tài khoản mà bạn đã gỡ sau lúc đó, vì chúng dùng lại được.</li>
+  <li>Đăng nhập lại; mọi phiên cũ đã bị huỷ.</li>
+</ol>
+<form method="post" action="/admin/system/restored"><button class="plain">Đã làm xong</button></form>
+</section>{{end}}
+<dl>
+  <dt>Phiên bản</dt><dd>{{.Data.Version}}</dd>
+  <dt>Sao lưu gần nhất</dt><dd>{{if $s.Backup}}{{time $s.Backup}}{{else}}Chưa có{{end}}</dd>
+  <dt>Thử khôi phục gần nhất</dt><dd>{{if $s.Verified}}{{time $s.Verified}}{{else}}Chưa có{{end}}</dd>
+</dl>
+<h2>Tự kiểm tra</h2>
+<ul class="checks">{{range .Data.Results}}
+<li><span class="badge {{if eq .Level 0}}paid{{else if eq .Level 1}}review{{else}}failed{{end}}">{{.Mark}}</span> <strong>{{.Name}}</strong><p>{{.Detail}}</p></li>{{end}}
+</ul>
+{{end}}

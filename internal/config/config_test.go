@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -26,5 +28,35 @@ func TestScaleOptions(t *testing.T) {
 				t.Error("phải từ chối")
 			}
 		})
+	}
+}
+
+func TestSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, v string) string {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, name)
+	}
+	t.Setenv("PUBLIC_URL", "http://localhost")
+	t.Setenv("DATABASE_URL_FILE", put("db", "postgres://a:b@db/x?sslmode=disable\n"))
+	t.Setenv("MASTER_KEYS_FILE", put("keys", "k1:"+base64.StdEncoding.EncodeToString(make([]byte, 32))+"\n"))
+	t.Setenv("SMTP_URL_FILE", put("smtp", "\n"))
+	c, err := Load()
+	if err != nil || c.DatabaseURL != "postgres://a:b@db/x?sslmode=disable" || c.Mail != nil {
+		t.Fatal(c, err)
+	}
+	if u, err := WithDatabase(c.DatabaseURL, "thu"); err != nil || u != "postgres://a:b@db/thu?sslmode=disable" {
+		t.Error(u, err)
+	}
+	t.Setenv("DATABASE_URL", "x")
+	if _, err := Load(); err == nil {
+		t.Error("đặt cả hai thì không biết dùng cái nào")
+	}
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("MASTER_KEYS_FILE", dir+"/khong-co")
+	if _, err := Load(); err == nil {
+		t.Error("thiếu file phải báo")
 	}
 }

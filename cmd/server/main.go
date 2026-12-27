@@ -42,6 +42,8 @@ import (
 
 const usage = `Cách dùng: server [lệnh]
   serve            chạy dịch vụ (mặc định)
+  check            tự kiểm tra cấu hình, database, khoá chính, đường mạng
+  setup-link       in link thiết lập lần đầu, khi chưa có tài khoản nào
   create-admin     -email; tạo quản trị nền tảng, in mật khẩu một lần
   reset-2fa        -email; gỡ xác thực hai bước khi mất điện thoại
   create-merchant  -code -name
@@ -49,7 +51,10 @@ const usage = `Cách dùng: server [lệnh]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
   conformance      -app -webhook [-listen] [-base] [-quiet]; kiểm tra một plugin bằng core giả, không cần database
   healthcheck      kiểm tra dịch vụ đang chạy trên máy này
-  rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS`
+  rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS
+  version          in phiên bản
+Dùng bởi kịch bản sao lưu ở deploy/private:
+  backup-seal, backup-open [-info], mark-backup, verify-data, after-restore`
 
 func main() {
 	if err := run(); err != nil {
@@ -83,6 +88,19 @@ func run() error {
 	ips := fs.String("ips", "", "IP hoặc CIDR được dùng key, cách nhau bằng dấu phẩy")
 	days := fs.Int("days", 365, "hạn dùng API key, 0 là không hết hạn")
 	bearer := fs.Bool("bearer", false, "gửi thẳng key thay vì ký từng yêu cầu")
+	if cmd == "version" {
+		fmt.Println(currentVersion())
+		return nil
+	}
+	if f, ok := opsCommands[cmd]; ok {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return f(ctx, cfg, args)
+	}
 	switch cmd {
 	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
 	default:
@@ -185,7 +203,7 @@ func run() error {
 		hooks := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log)
 		o := web.Options{Limits: cfg.Limits, Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
 		if cfg.Role.Is(config.RoleAdmin) {
-			o.Admin = admin.Handler(db, svc, account.New(db, cfg.Keys), rec, hooks, strings.HasPrefix(cfg.PublicURL, "https://"), log)
+			o.Admin = admin.Handler(db, svc, account.New(db, cfg.Keys), rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.PublicURL, "https://"), log)
 		}
 		var background []func(context.Context)
 		if cfg.Role.Is(config.RoleWorker) { // chạy nhiều bản được: mỗi việc do đúng một bản nhận
@@ -196,7 +214,7 @@ func run() error {
 				func(ctx context.Context) { mail.Run(ctx, db, cfg.Mail, log) },
 			}
 		}
-		log.Info("vai trò", "role", cfg.Role)
+		log.Info("khởi động", "version", currentVersion(), "role", cfg.Role)
 		return serve(ctx, cfg.ListenAddr, web.TrustProxies(cfg.TrustedProxies, web.Handler(svc, log, o)), background, log)
 	}
 	return nil
