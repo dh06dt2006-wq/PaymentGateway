@@ -1,0 +1,55 @@
+name: Kiểm tra
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+  schedule: # thư viện hôm nay an toàn, tuần sau có thể có lỗ hổng mới
+    - cron: "23 1 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - name: Kiểm tra mã
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go mod verify
+          go mod tidy -diff
+          shellcheck deploy/private/pgw deploy/private/db-init.sh scripts/*.sh
+      - name: Test
+        run: |
+          docker run -d --rm --name pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 -c max_connections=300 -c fsync=off
+          timeout 60 sh -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' go test -race -p 2 ./...
+
+  vulnerabilities:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  private-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - name: Cài, sao lưu, khôi phục, nâng cấp
+        run: |
+          docker buildx build --load --build-arg VERSION=smoke-1 -t pgw:smoke-1 .
+          docker buildx build --load --build-arg VERSION=smoke-2 -t pgw:smoke-2 .
+          scripts/smoke-private.sh pgw:smoke-1 pgw:smoke-2
+      - name: Build lặp lại được
+        run: |
+          docker buildx create --use --driver docker-container
+          scripts/test-image-repro.sh
