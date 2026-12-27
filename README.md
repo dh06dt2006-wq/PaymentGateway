@@ -2,7 +2,7 @@
 
 Cầu nối giữa ứng dụng của bạn và nhiều cổng thanh toán: một API, một trang thanh toán, một loại webhook. Key cổng đứng tên bạn và tiền về thẳng tài khoản của bạn; dịch vụ không nhận hay giữ tiền.
 
-Tài liệu: [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
+Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
 
 ## Tiến độ
 
@@ -13,11 +13,14 @@ Tài liệu: [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](
 - [x] **M6 Tự động nạp**: lưu thẻ, nạp định kỳ, nạp khi số dư dưới ngưỡng, trừ số dư (hiện chỉ có Stripe, chưa thử với tài khoản thật)
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe
+- [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
 
 ## Chạy thử
+
+Mục này dành cho người phát triển. Để cài lên máy chủ thật, dùng [gói private](deploy/private/README.md).
 
 Schema tự tạo khi khởi động.
 
@@ -86,6 +89,10 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | `RATE_PER_IP`, `RATE_PER_KEY`, `RATE_PER_MERCHANT` | | Số yêu cầu mỗi giây của cả hệ thống, mặc định 30, 20, 50 |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập, chỉ dùng được khi chạy một bản |
 
+`DATABASE_URL`, `MASTER_KEYS` và `SMTP_URL` đọc được từ file: đặt `MASTER_KEYS_FILE=/đường/dẫn` thay cho `MASTER_KEYS`.
+
+**Tự kiểm tra**: `bin/server check` soi cấu hình, database, khoá chính, đường ra các cổng và lịch sao lưu mà không sửa gì; mã thoát khác 0 khi có mục hỏng. Trang **Hệ thống** hiện cùng kết quả.
+
 **Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
 
 ## Chạy nhiều bản
@@ -102,6 +109,7 @@ Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tả
 - Bộ cân bằng tải hỏi `/readyz` (mất database thì trả 503). `/healthz` chỉ báo tiến trình còn sống.
 - Đặt `REPLICAS` bằng số bản `public`. Thêm hay bớt bản thì sửa số này rồi khởi động lại, nếu không giới hạn tốc độ sẽ lỏng hoặc chặt hơn mong muốn.
 - Mọi bản dùng cùng một `PUBLIC_URL`; reverse proxy chuyển `/admin` tới bản `admin`, còn lại tới các bản `public`.
+- Bản cũ từ chối khởi động trên database đã được bản mới nâng cấp. Bản cũ đang chạy thì vẫn chạy tiếp trong lúc bạn thay dần.
 - Mỗi bản mở nhiều kết nối database. Thêm `?pool_max_conns=10` vào `DATABASE_URL` để tổng số không vượt `max_connections` của PostgreSQL.
 - Database vẫn là một điểm chung: muốn chịu được lỗi máy thì cần PostgreSQL có bản dự phòng.
 
@@ -239,3 +247,14 @@ TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' go test -race ./
 Bộ kiểm thử cho plugin viết bằng ngôn ngữ khác: xem [docs/INTEGRATION.md](docs/INTEGRATION.md#6-bộ-kiểm-thử-chung).
 
 Test tạo và xoá database riêng (`pgw_test_*`). Không đặt biến này thì test tích hợp bị bỏ qua.
+
+Thử gói private từ đầu tới cuối (cài, sao lưu, khôi phục, nâng cấp), cần Docker:
+
+```sh
+docker build --build-arg VERSION=a -t pgw:a . && docker build --build-arg VERSION=b -t pgw:b .
+scripts/smoke-private.sh pgw:a pgw:b
+```
+
+## Phát hành
+
+Đẩy tag dạng `v1.2.3`. GitHub Actions chạy lại mọi kiểm tra, build image cho amd64 và arm64, ký image và gói cài bằng cosign, kèm SBOM, rồi tạo **bản nháp** phát hành để bạn xem trước khi công bố. Lần đầu, vào trang package trên GitHub đổi image sang công khai để người khác tải được.

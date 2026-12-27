@@ -396,3 +396,26 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 **Link.** `payment_links` chỉ là khuôn; mỗi lần mở sinh một `payments` với `request_id` bắt đầu bằng `link:`, tiền tố mà API không cho dùng. Link một lần đánh số thứ tự trong `request_id`, nên nhiều người mở cùng lúc vẫn chung một thanh toán. Mở link là ghi database từ người lạ, nên giới hạn theo IP chặt hơn 10 lần so với xem trang.
 
 **Iframe.** `frame-ancestors` lấy đúng danh sách tên miền quay về, và chỉ khi merchant bật và URL có `embed=1`. Tên miền được kiểm tra ký tự để không chèn được chỉ thị CSP khác. Form dùng `target="_top"`.
+
+## 13. Bản private
+
+Gói cài ở `deploy/private`: một file Compose, một kịch bản `pgw`, không cần gì ngoài Docker. Mọi việc đụng tới khoá hay dữ liệu nằm trong lệnh của dịch vụ và có test; kịch bản chỉ nối chúng lại.
+
+**Ranh giới.** Database nằm trong mạng không ra được internet, dịch vụ dùng tài khoản không phải superuser. Khoá và mật khẩu là file trong thư mục 0700, không phải biến môi trường, nên không hiện ở `docker inspect`. Chỉ Caddy mở cổng ra ngoài.
+
+**Thiết lập lần đầu.** `/admin/setup` chỉ mở bằng mã một lần do `server setup-link` in ra trên máy chủ, có hạn 60 phút, và chỉ khi chưa có tài khoản nào; ngoài ra trả 404. Người lạ mở trang trước cũng không giành được quyền. Database chỉ giữ hash của mã. Người cài phải nhập 8 ký tự cuối của bản sao khoá chính; đó là 48 bit trong 256 bit của khoá nên không giúp đoán phần còn lại.
+
+**Bản sao lưu.** `pg_dump | server backup-seal`. Khoá riêng cho mỗi bản, suy ra bằng HKDF từ khoá chính và muối ngẫu nhiên. Dữ liệu chia khối 1 MiB, mỗi khối AES-256-GCM với nonce là số thứ tự kèm cờ khối cuối, nên cắt cụt, đảo thứ tự hay sửa đều bị phát hiện. File mang đuôi `.part` cho tới khi đọc lại được trọn vẹn.
+
+**Khôi phục.** Dựng database mới bên cạnh, giải mã thử mọi key và so ví với sổ cái, đạt mới đổi tên trong một transaction; dữ liệu cũ được giữ. Database vừa khôi phục không biết những gì xảy ra sau lúc sao lưu, nên `after-restore`:
+
+| Rủi ro | Xử lý |
+|---|---|
+| Lịch trừ thẻ đã chạy kỳ này rồi, chạy lại là trừ khách hai lần | Tạm dừng mọi lịch, lý do `restored`; người quản trị đối chiếu rồi mới bật |
+| Phiên của người đã bị khoá sống lại | Xoá mọi phiên |
+| API key, thẻ, tài khoản đã gỡ sống lại | Không tự biết được cái nào; nhắc ở trang Hệ thống cho tới khi xác nhận |
+| Khoản khách đã trả mà hệ thống không có | Hướng dẫn đối soát từ ngày sao lưu |
+
+**Nâng cấp.** `.deployed.env` ghi bản đang chạy, `image.env` là bản trong gói. `upgrade` sao lưu bằng bản cũ, chạy bản mới, không lên được thì quay lại bản cũ. Nếu bản mới đã đổi cấu trúc database thì bản cũ từ chối khởi động thay vì ghi sai, và kịch bản in lệnh khôi phục.
+
+**Phát hành.** Image nền ghim theo digest; build hai lần ra cùng digest (kiểm tra trong CI). Gói ghi digest của image, và gói được ký bằng danh tính của workflow, nên kiểm một chữ ký là đủ cho cả hai.

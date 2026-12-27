@@ -165,7 +165,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 |---|---|---|
 | **P0 Cổng thật** | Thử sandbox, rồi một khoản tiền nhỏ, với ít nhất một cổng Việt Nam và Stripe | Trả tiền, webhook, tra cứu, đối soát đều chạy với cổng thật |
 | **P1 Hợp đồng và bảo mật nền** | Thanh toán không qua ví, phiên thanh toán, trang chọn cổng, quy đổi credit, OpenAPI; S1 đến S6 | Trả một đơn mà không sinh ví; credit khoá đúng tỉ lệ; khoá plugin không trừ được thẻ; bộ kiểm thử chung chạy qua |
-| **P2 Bản private** | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
+| **P2 Bản private** (đã làm; còn thiếu người ngoài cài thử và bản phát hành đầu tiên) | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
 | **P3 SDK và plugin đầu tiên** | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
 | **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
 | **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
@@ -184,7 +184,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | Rủi ro | Giảm thiểu |
 |---|---|
 | Hosting dùng chung không chạy được bản private | Hướng họ sang bản trung tâm; không làm bản rút gọn kém an toàn |
-| Bên cài private không cập nhật bản vá | Báo có bản mới trong trang quản trị, công bố lỗi bảo mật, hỗ trợ bản cũ có thời hạn |
+| Bên cài private không cập nhật bản vá | Báo có bản mới trong trang quản trị (chưa làm, cần nơi phát hành công khai trước), công bố lỗi bảo mật, hỗ trợ bản cũ có thời hạn |
 | Bên cài private làm mất khoá chính | Trang thiết lập bắt xác nhận đã sao lưu khoá; lệnh kiểm tra bản sao lưu |
 | Bản trung tâm ngừng làm mọi bên ngừng | Chạy nhiều bản, database dự phòng, webhook xếp hàng gửi lại |
 | Thay đổi API làm hỏng plugin cũ | API có phiên bản, chỉ thêm không bớt trong `v1`, bộ kiểm thử chạy với plugin cũ |
