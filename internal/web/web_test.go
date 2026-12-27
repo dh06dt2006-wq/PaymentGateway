@@ -72,7 +72,7 @@ func setup(t *testing.T) *env {
 	t.Cleanup(srv.Close)
 	m := mock.New(srv.URL)
 	svc := newService(t, db, m, srv.URL, masterKeys("k1"))
-	h = Handler(svc, slog.New(slog.DiscardHandler), nil, m)
+	h = Handler(svc, slog.New(slog.DiscardHandler), options(m))
 	return &env{t, db, svc, m, srv.URL}
 }
 

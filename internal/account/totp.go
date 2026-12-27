@@ -112,8 +112,8 @@ const errBadCode = Error("Mã không đúng hoặc đã dùng. Hãy chờ ứng 
 // verify dùng một mã rồi chạy then trong cùng transaction, có chặn dò mã.
 func (s *Service) verify(ctx context.Context, u User, code string, then func(tx pgx.Tx, recovery bool) error) error {
 	key := fmt.Sprint("otp:", u.ID)
-	if s.blocked(key) {
-		return ErrTooMany
+	if err := s.attempt(ctx, key); err != nil {
+		return err
 	}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		ok, recovery, err := s.useCode(ctx, tx, u, code)
@@ -125,12 +125,10 @@ func (s *Service) verify(ctx context.Context, u User, code string, then func(tx 
 		}
 		return then(tx, recovery)
 	})
-	if err == errBadCode {
-		s.fail(key)
-	} else if err == nil {
-		s.clear(key)
+	if err != nil {
+		return err
 	}
-	return err
+	return s.clear(ctx, key)
 }
 
 // elevate đổi token để phiên đã qua hai bước không dùng lại token cấp lúc mới có mật khẩu.

@@ -135,7 +135,7 @@ func TestSignedRequests(t *testing.T) {
 	if _, err := rot.RotateKeys(context.Background(), audit.CLI); err != nil {
 		t.Fatal(err)
 	}
-	after := httptest.NewServer(Handler(newService(t, m.db, m.mock, m.url, masterKeys("k2")), slog.New(slog.DiscardHandler), nil, nil))
+	after := httptest.NewServer(Handler(newService(t, m.db, m.mock, m.url, masterKeys("k2")), slog.New(slog.DiscardHandler), options(nil)))
 	defer after.Close()
 	m.env.url = after.URL
 	if code, msg := m.do(m.signed(key, "GET", "/api/v1/payments", "", now)); code != 200 {
@@ -250,7 +250,7 @@ func TestRateLimit(t *testing.T) {
 
 	m := bridge(t)
 	id := m.order("r1", 5000, "")["id"].(string)
-	h := Handler(m.svc, slog.New(slog.DiscardHandler), nil, nil)
+	h := Handler(m.svc, slog.New(slog.DiscardHandler), options(nil))
 	get := func(ip string) int {
 		r := httptest.NewRequest("GET", "/pay/"+id, nil)
 		r.RemoteAddr = ip

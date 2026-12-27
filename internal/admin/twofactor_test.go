@@ -5,6 +5,8 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
@@ -130,5 +132,33 @@ func TestResetTwoFactorAndNotices(t *testing.T) {
 	e.must(e.db.QueryRow(e.ctx, `SELECT string_agg(recipient, ','), string_agg(subject, ',') FROM mails`).Scan(&to, &subject))
 	if to != a.email || !strings.Contains(subject, "Shop a") {
 		t.Error(to, subject)
+	}
+}
+
+// Nhiều bản cùng chạy, dò mã dồn dập cùng lúc: tổng số lần được thử vẫn không quá giới hạn.
+func TestGuessLimitAcrossInstances(t *testing.T) {
+	e := setup(t)
+	a := e.login(account.Admin)
+	other := account.New(e.db, e.kr)
+	e.sql(`DELETE FROM login_failures`)
+	var tried atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 40 {
+		s := []*account.Service{e.acc, other}[i%2]
+		wg.Go(func() {
+			if _, err := s.Login(e.ctx, a.email, "sai mật khẩu", "203.0.113.5"); err == account.ErrBadLogin {
+				tried.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := tried.Load(); n != 10 {
+		t.Error("số lần được thử", n)
+	}
+	if _, err := other.Login(e.ctx, a.email, a.pw, "203.0.113.5"); err != account.ErrTooMany {
+		t.Error("bản kia cũng phải chặn", err)
+	}
+	if _, err := other.Login(e.ctx, a.email, a.pw, "203.0.113.6"); err != nil {
+		t.Error("IP khác vẫn vào được", err)
 	}
 }

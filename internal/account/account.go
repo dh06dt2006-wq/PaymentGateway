@@ -5,10 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"net/mail"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -74,9 +74,6 @@ type Service struct {
 	db    *pgxpool.Pool
 	keys  *secret.Keyring
 	dummy []byte
-
-	mu    sync.Mutex
-	fails map[string][]time.Time
 }
 
 func New(db *pgxpool.Pool, keys *secret.Keyring) *Service {
@@ -84,7 +81,7 @@ func New(db *pgxpool.Pool, keys *secret.Keyring) *Service {
 	if err != nil {
 		panic(err)
 	}
-	return &Service{db: db, keys: keys, dummy: h, fails: map[string][]time.Time{}}
+	return &Service{db: db, keys: keys, dummy: h}
 }
 
 func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
@@ -172,16 +169,19 @@ func (s *Service) ChangePassword(ctx context.Context, u User, old, new string) e
 	if len(new) < minPassword || len(new) > maxPassword {
 		return Error("Mật khẩu mới phải dài từ 12 đến 72 ký tự.")
 	}
-	if s.blocked("pw:" + u.Email) {
-		return ErrTooMany
+	key := "pw:" + u.Email
+	if err := s.attempt(ctx, key); err != nil {
+		return err
 	}
 	var hash []byte
 	if err := s.db.QueryRow(ctx, `SELECT password_hash FROM admin_users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
 		return err
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(old)) != nil {
-		s.fail("pw:" + u.Email)
 		return Error("Mật khẩu hiện tại không đúng.")
+	}
+	if err := s.clear(ctx, key); err != nil {
+		return err
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(new), bcrypt.DefaultCost)
 	if err != nil {
@@ -190,42 +190,37 @@ func (s *Service) ChangePassword(ctx context.Context, u User, old, new string) e
 	return s.updateUser(ctx, u.Actor(), u.ID, "user.change_password", "password_hash", h)
 }
 
-func (s *Service) blocked(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cut := time.Now().Add(-failWindow)
-	for k, ts := range s.fails { // dọn luôn các khoá đã hết cửa sổ
-		if ts[len(ts)-1].Before(cut) {
-			delete(s.fails, k)
+// attempt ghi trước một lần thử rồi mới cho kiểm tra mật khẩu hay mã. Ghi trước và khoá theo
+// key để nhiều yêu cầu cùng lúc, kể cả tới nhiều bản, không cùng lọt qua giới hạn. Đúng thì gọi clear.
+func (s *Service) attempt(ctx context.Context, key string) error {
+	h := hashToken(key)
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(h))); err != nil {
+			return err
 		}
-	}
-	n := 0
-	for _, t := range s.fails[key] {
-		if t.After(cut) {
-			n++
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM login_failures WHERE key_hash=$1 AND created_at > now() - make_interval(secs => $2)`, h, failWindow.Seconds()).Scan(&n); err != nil {
+			return err
 		}
-	}
-	return n >= maxFails
+		if n >= maxFails {
+			return ErrTooMany
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO login_failures (key_hash) VALUES ($1)`, h)
+		return err
+	})
 }
 
-func (s *Service) fail(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.fails[key] = append(s.fails[key], time.Now())
+func (s *Service) clear(ctx context.Context, key string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM login_failures WHERE key_hash=$1 OR created_at < now() - make_interval(secs => $2)`, hashToken(key), failWindow.Seconds())
+	return err
 }
 
-func (s *Service) clear(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.fails, key)
-}
-
-// Login trả token của phiên chưa hoàn tất: còn phải nhập mã hai bước. Số lần sai đếm theo email + IP trong bộ nhớ của tiến trình.
+// Login trả token của phiên chưa hoàn tất: còn phải nhập mã hai bước. Số lần sai đếm theo email + IP.
 func (s *Service) Login(ctx context.Context, email, password, ip string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	key := email + "|" + ip
-	if s.blocked(key) {
-		return "", ErrTooMany
+	if err := s.attempt(ctx, key); err != nil {
+		return "", err
 	}
 	var u User
 	var hash []byte
@@ -236,10 +231,11 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 		return "", err
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || u.ID == 0 {
-		s.fail(key)
 		return "", ErrBadLogin
 	}
-	s.clear(key)
+	if err := s.clear(ctx, key); err != nil {
+		return "", err
+	}
 	token := rand.Text() + rand.Text()
 	return token, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE expires_at < now()`); err != nil {

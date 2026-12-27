@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
@@ -28,11 +30,52 @@ type server struct {
 	perIP, perKey, perMerchant *limiter
 }
 
-// Handler dựng router. admin là giao diện quản trị (có thể nil). mockPay khác nil thì mở trang thanh toán giả lập.
-func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler) http.Handler {
-	s := &server{svc: svc, log: log, perIP: newLimiter(30, 200), perKey: newLimiter(20, 100), perMerchant: newLimiter(50, 300)}
+// Options chọn phần nào của dịch vụ được mở trên tiến trình này.
+type Options struct {
+	Limits  config.Limits
+	Public  bool         // API, trang khách, webhook từ cổng
+	Admin   http.Handler // giao diện quản trị, nil thì không mở
+	MockPay http.Handler // trang của cổng giả lập, nil thì không mở
+	Ready   func(context.Context) error
+}
+
+// Handler dựng router.
+func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
+	// Bộ cân bằng tải hỏi ở đây: mất database thì ngừng nhận khách mới, nhưng không cần khởi động lại.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if o.Ready != nil {
+			if err := o.Ready(ctx); err != nil {
+				log.Error("chưa sẵn sàng", "err", err)
+				http.Error(w, "chưa sẵn sàng", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		io.WriteString(w, "ok")
+	})
+	if o.Public {
+		public(mux, svc, log, o.Limits)
+	}
+	if o.Admin != nil {
+		mux.Handle("/admin/", o.Admin)
+		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", http.StatusFound))
+	}
+	if o.MockPay != nil {
+		mux.Handle("GET /mock/pay/{ref}", o.MockPay)
+		mux.Handle("POST /mock/pay/{ref}", o.MockPay)
+	}
+	return mux
+}
+
+func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config.Limits) {
+	share := func(perSecond, burst float64) *limiter {
+		n := max(l.Replicas, 1)
+		return newLimiter(perSecond/n, max(perSecond*burst/n, 1)) // burst tính bằng số giây dồn lại
+	}
+	s := &server{svc: svc, log: log, perIP: share(l.PerIP, 7), perKey: share(l.PerKey, 5), perMerchant: share(l.PerMerchant, 6)}
 	mux.HandleFunc("POST /api/v1/payments", s.auth("", s.createPayment))
 	mux.HandleFunc("GET /api/v1/payments", s.auth(payment.ScopeRead, s.listPayments))
 	mux.HandleFunc("GET /api/v1/payments/{id}", s.auth(payment.ScopeRead, s.getPayment))
@@ -61,15 +104,6 @@ func Handler(svc *payment.Service, log *slog.Logger, admin, mockPay http.Handler
 	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("GET /return/{ref}", s.public(s.returned))
-	if admin != nil {
-		mux.Handle("/admin/", admin)
-		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", http.StatusFound))
-	}
-	if mockPay != nil {
-		mux.Handle("GET /mock/pay/{ref}", mockPay)
-		mux.Handle("POST /mock/pay/{ref}", mockPay)
-	}
-	return mux
 }
 
 type apiFunc func(w http.ResponseWriter, r *http.Request, c payment.Caller) error

@@ -2,11 +2,13 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +27,43 @@ type Config struct {
 	AllowPrivateWebhooks bool
 	TrustedProxies       []netip.Prefix // reverse proxy được tin khi đọc X-Forwarded-For
 	Mail                 *mail.Config   // nil: không gửi email
-	ReconAt              time.Duration  // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
+	Role                 Role           // phần việc của tiến trình này
+	Limits               Limits
+	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
+}
+
+// Role cho phép tách một bản cài thành nhiều tiến trình để tăng tải từng phần riêng.
+type Role string
+
+const (
+	RoleAll    Role = "all"    // một tiến trình làm hết
+	RolePublic Role = "public" // API, trang khách và webhook từ cổng
+	RoleAdmin  Role = "admin"  // trang quản trị
+	RoleWorker Role = "worker" // hỏi lại cổng, gửi webhook, trừ thẻ theo lịch, đối soát hằng ngày
+)
+
+// Is cho biết tiến trình này có đảm nhận phần việc part không.
+func (r Role) Is(part Role) bool { return r == RoleAll || r == part }
+
+// Limits là số yêu cầu mỗi giây cho cả hệ thống. Mỗi bản chỉ cho qua phần của mình.
+type Limits struct{ PerIP, PerKey, PerMerchant, Replicas float64 }
+
+func (l *Limits) load() error {
+	for _, v := range []struct {
+		name     string
+		dst      *float64
+		def, max int
+	}{{"RATE_PER_IP", &l.PerIP, 30, 1_000_000}, {"RATE_PER_KEY", &l.PerKey, 20, 1_000_000}, {"RATE_PER_MERCHANT", &l.PerMerchant, 50, 1_000_000}, {"REPLICAS", &l.Replicas, 1, 1000}} {
+		n := v.def
+		if raw := os.Getenv(v.name); raw != "" {
+			var err error
+			if n, err = strconv.Atoi(raw); err != nil || n < 1 || n > v.max {
+				return fmt.Errorf("%s phải là số nguyên từ 1 đến %d", v.name, v.max)
+			}
+		}
+		*v.dst = float64(n)
+	}
+	return nil
 }
 
 func Load() (Config, error) {
@@ -49,6 +87,17 @@ func Load() (Config, error) {
 			return c, errors.New("TRUSTED_PROXIES phải là danh sách CIDR, ví dụ 10.0.0.0/8,127.0.0.1/32")
 		}
 		c.TrustedProxies = append(c.TrustedProxies, p)
+	}
+	switch c.Role = Role(cmp.Or(os.Getenv("ROLE"), string(RoleAll))); c.Role {
+	case RoleAll, RolePublic, RoleAdmin, RoleWorker:
+	default:
+		return c, errors.New("ROLE phải là all, public, admin hoặc worker")
+	}
+	if err := c.Limits.load(); err != nil {
+		return c, err
+	}
+	if c.EnableMock && (c.Role != RoleAll || c.Limits.Replicas != 1) {
+		return c, errors.New("cổng giả lập nhớ đơn trong bộ nhớ nên chỉ dùng được với ROLE=all và REPLICAS=1")
 	}
 	var merr error
 	if c.Mail, merr = mail.ParseURL(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM")); merr != nil {
