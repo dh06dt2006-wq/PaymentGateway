@@ -1,0 +1,20 @@
+{{define "title"}}Link {{.Data.L.Title}}{{end}}
+{{define "main"}}{{$m := printf "/admin/m/%s" .Merchant.Code}}{{$l := .Data.L}}
+<p><a href="{{$m}}/links">Tất cả link</a></p>
+<h1>{{$l.Title}}</h1>
+{{if not $l.Open}}<p class="note warn">Link này không còn nhận thanh toán.</p>{{end}}
+{{.Data.QR}}
+<p><a href="{{$l.URL}}"><code class="secret">{{$l.URL}}</code></a></p>
+<dl>
+  <dt>Số tiền</dt><dd>{{if $l.Amount}}{{money $l.Amount $l.Currency}}{{else}}Khách tự nhập, {{$l.Currency}}{{end}}</dd>
+  <dt>Số lần thu</dt><dd>{{if $l.Once}}Một lần{{else}}Nhiều lần{{end}}</dd>
+  {{if $l.AccountRef}}<dt>Mã gắn sẵn</dt><dd>{{$l.AccountRef}}</dd>{{end}}
+  {{if $l.RefLabel}}<dt>Hỏi khách</dt><dd>{{$l.RefLabel}}</dd>{{end}}
+  {{if $l.Credit}}<dt>Credit</dt><dd>Đổi theo quy tắc lúc khách mở thanh toán</dd>{{end}}
+  <dt>Đã thu</dt><dd>{{if $l.Paid}}{{money $l.PaidAmount $l.Currency}} qua {{$l.Paid}} lần{{else}}Chưa có{{end}}, <a href="{{$m}}/payments?q={{$l.UID}}">xem các khoản</a></dd>
+  <dt>Hạn dùng</dt><dd>{{if $l.ExpiresAt}}{{time $l.ExpiresAt}}{{else}}Không hết hạn{{end}}</dd>
+  <dt>Người tạo</dt><dd>{{$l.CreatedBy}}, {{time $l.CreatedAt}}</dd>
+</dl>
+{{if .Can "operator"}}<form method="post" action="{{$m}}/links/{{$l.UID}}"><button class="plain" name="on" value="{{if $l.Enabled}}0{{else}}1{{end}}">{{if $l.Enabled}}Tắt link{{else}}Mở lại link{{end}}</button></form>
+<p class="hint">Tắt link thì không ai mở thêm được. Khách đã mở trang trả tiền vẫn trả được cho tới khi trang đó hết hạn.</p>{{end}}
+{{end}}

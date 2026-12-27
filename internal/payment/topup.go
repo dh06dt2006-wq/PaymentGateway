@@ -27,7 +27,7 @@ type Transaction struct {
 	FailureReason, ProviderOrderID, ProviderTxnID string
 	PayURL, QRData                                string
 	CardUID, AutopayUID                           string // rỗng nếu khách tự thanh toán
-	PaymentUID, PaymentReturnURL                  string // rỗng: nạp số dư
+	PaymentUID, PaymentReturnURL, PaymentFlow     string // rỗng: nạp số dư
 	paymentID                                     int64
 	card                                          gateway.Card
 	ExpiresAt, CreatedAt                          time.Time
@@ -37,14 +37,14 @@ type Transaction struct {
 const txSelect = `SELECT t.id, t.merchant_id, t.channel_id, c.code, t.ref, t.request_id, t.account_ref, t.amount,
 	t.paid_amount, t.paid_currency, t.currency, t.description, t.return_url, t.status, t.failure_reason, t.provider_order_id,
 	t.provider_txn_id, t.pay_url, t.qr_data, t.expires_at, t.created_at, t.paid_at,
-	coalesce(k.uid,''), coalesce(k.customer_id,''), coalesce(k.method_id,''), coalesce(a.uid,''), coalesce(p.uid,''), coalesce(p.return_url,''), coalesce(t.payment_id,0)
+	coalesce(k.uid,''), coalesce(k.customer_id,''), coalesce(k.method_id,''), coalesce(a.uid,''), coalesce(p.uid,''), coalesce(p.return_url,''), coalesce(p.flow,''), coalesce(t.payment_id,0)
 	FROM transactions t JOIN channels c ON c.id = t.channel_id LEFT JOIN cards k ON k.id = t.card_id LEFT JOIN autopays a ON a.id = t.autopay_id LEFT JOIN payments p ON p.id = t.payment_id `
 
 func scanTx(row pgx.Row) (t Transaction, err error) {
 	err = row.Scan(&t.ID, &t.MerchantID, &t.ChannelID, &t.ChannelCode, &t.Ref, &t.RequestID, &t.AccountRef, &t.Amount,
 		&t.PaidAmount, &t.PaidCurrency, &t.Currency, &t.Description, &t.ReturnURL, &t.Status, &t.FailureReason, &t.ProviderOrderID,
 		&t.ProviderTxnID, &t.PayURL, &t.QRData, &t.ExpiresAt, &t.CreatedAt, &t.PaidAt,
-		&t.CardUID, &t.card.Customer, &t.card.Method, &t.AutopayUID, &t.PaymentUID, &t.PaymentReturnURL, &t.paymentID)
+		&t.CardUID, &t.card.Customer, &t.card.Method, &t.AutopayUID, &t.PaymentUID, &t.PaymentReturnURL, &t.PaymentFlow, &t.paymentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có giao dịch này")
 	}

@@ -7,7 +7,7 @@
 <title>Thanh toán cho {{.MerchantName}}</title>
 <link rel="stylesheet" href="/pay/style.css">
 </head>
-<body>
+<body{{if .Embed}} class="embed"{{end}}>
 <main>
 <header>
   <p class="payee">Thanh toán cho <strong>{{.MerchantName}}</strong></p>
@@ -23,11 +23,11 @@
 <details><summary>Tôi chưa trả, chọn lại</summary>{{template "channels" .}}</details>
 {{else}}{{if and .Failed (not .Err)}}<p class="note bad" role="status">Lần thanh toán trước không thành công. Bạn có thể thử lại.</p>{{end}}{{template "channels" .}}
 {{end}}
-{{if .Back}}<p class="back"><a href="{{.Back}}">Quay về {{.MerchantName}}</a></p>{{end}}
+{{if .Back}}<p class="back"><a href="{{.Back}}" target="{{.Target}}">Quay về {{.MerchantName}}</a></p>{{end}}
 <footer>Mã {{.UID}}</footer>
 </main>
 </body>
 </html>
 {{define "channels"}}{{if .Channels}}<h1>Chọn cách thanh toán</h1>
-<form method="post" action="/pay/{{.UID}}">{{range .Channels}}<button name="channel" value="{{.Code}}">{{.Name}}</button>{{end}}</form>
+<form method="post" action="/pay/{{.UID}}" target="{{.Target}}">{{range .Channels}}<button name="channel" value="{{.Code}}">{{.Name}}</button>{{end}}</form>
 {{else}}<p class="note bad">Hiện chưa có cách thanh toán nào dùng được cho số tiền này. Hãy liên hệ {{.MerchantName}}.</p>{{end}}{{end}}

@@ -97,6 +97,10 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	m("GET /admin/m/{m}/payments", account.Viewer, u.payments)
 	m("GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment)
 	m("POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment)
+	m("GET /admin/m/{m}/links", account.Viewer, u.links)
+	m("POST /admin/m/{m}/links", account.Operator, u.links)
+	m("GET /admin/m/{m}/links/{id}", account.Viewer, u.linkPage)
+	m("POST /admin/m/{m}/links/{id}", account.Operator, u.setLink)
 	m("GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration))
 	m("POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration))
 	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
@@ -372,7 +376,7 @@ var funcs = template.FuncMap{
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
 		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
-		"review.approve": "Duyệt giao dịch lệch tiền", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
+		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
 		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",

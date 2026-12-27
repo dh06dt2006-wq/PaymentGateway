@@ -15,7 +15,59 @@ Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ n
 
 API key và khoá webhook chỉ để ở máy chủ, không đưa vào trình duyệt hay ứng dụng điện thoại.
 
-## 2. Luồng
+## 2. Chọn cách tích hợp
+
+Mọi cách dưới đây dùng chung key cổng, webhook và trang quản trị, và có thể dùng song song.
+
+| Cách | Khách trả tiền ở đâu | Bạn phải làm | Hợp với |
+|---|---|---|---|
+| **Trang của core** (mặc định) | Trang chọn cổng của core, rồi trang của cổng | Chuyển khách tới `checkout_url` | Website, plugin |
+| **Giao diện của bạn** (`flow: direct`) | Giao diện của bạn, rồi trang của cổng hoặc mã QR | Tự vẽ danh sách kênh, tự mở link hoặc vẽ QR | Ứng dụng điện thoại, máy bán hàng, trang đặt hàng riêng |
+| **Nhúng iframe** | Khung trong trang của bạn, rồi trang của cổng | Đặt một thẻ `<iframe>` | Muốn khách chọn cổng mà chưa rời trang |
+| **Link thanh toán** | Link hoặc mã QR bạn gửi cho khách | Không viết code, tạo ở tab **Link** | Bán qua tin nhắn, thu học phí, đặt cọc |
+| **Trừ thẻ đã lưu** | Khách không cần thao tác | `card_id`, hoặc đặt lịch bằng `/autopays` | Trả định kỳ, sắp hết credit |
+
+Ở cách nào thì khách cũng nhập thông tin thẻ, mật khẩu ngân hàng trên trang của cổng. Đừng tự làm ô nhập số thẻ.
+
+### Giao diện của bạn
+
+1. `GET /api/v1/channels` để lấy các kênh đang bật.
+2. Khách chọn xong, máy chủ của bạn tạo thanh toán:
+
+```json
+{"request_id": "order-1042", "amount": 100000, "currency": "VND", "flow": "direct",
+ "channel": "payos-main", "client_ip": "203.0.113.9", "return_url": "https://shop.example/xong"}
+```
+
+3. Câu trả lời có `next_action`. Có `qr_data` thì vẽ mã QR từ chuỗi này (hiện payOS và ZaloPay cấp); nếu không thì mở `url`.
+4. Hết `expires_at`, hoặc khách muốn đổi kênh, thì tạo thanh toán mới với `request_id` mới. Kiểu này chỉ có **một lần thử** cho mỗi thanh toán.
+5. Trả xong, khách được đưa thẳng về `return_url`. Kết quả vẫn lấy từ webhook như mọi cách khác.
+
+`status` là `failed` ngay trong câu trả lời nghĩa là cổng không cấp được link. Ghi `client_ip` là IP của khách, không phải của máy chủ bạn.
+
+**Ứng dụng điện thoại** gọi máy chủ của bạn, không gọi thẳng core vì API key không được nằm trong ứng dụng. Mở `url` hoặc `checkout_url` bằng trình duyệt của máy, và dùng liên kết `https` của ứng dụng (App Link, Universal Link) làm `return_url`.
+
+### Nhúng iframe
+
+Khai tên miền và bấm **Cho nhúng** ở tab **Tích hợp**, rồi thêm `?embed=1` vào `checkout_url`:
+
+```html
+<iframe src="https://pay.example.com/pay/pay_…?embed=1" title="Chọn cách thanh toán" width="100%" height="420"></iframe>
+```
+
+Chỉ tên miền đã khai mới nhúng được. Khi khách chọn cổng, cả trang chuyển sang cổng vì các cổng không cho nhúng, rồi khách quay về `return_url`.
+
+### Link thanh toán
+
+Webhook giống hệt các cách khác, thêm `link_id`. `request_id` do core đặt và bắt đầu bằng `link:`, nên hãy nhận đơn theo `account_ref` hoặc `link_id`. `account_ref` **do khách tự gõ** nếu link có hỏi khách: chỉ dùng để cộng tiền cho mã đó, đừng coi là đã đăng nhập.
+
+### Máy chủ không nhận được webhook
+
+Hỏi lại `GET /api/v1/payments/{id}` vài giây một lần khi khách đang chờ, và một lần nữa sau khi hết hạn vì tiền có thể về muộn.
+
+## 3. Luồng
+
+Phần này viết cho cách mặc định; bước 3 đến 5 giống nhau ở mọi cách.
 
 1. Máy chủ của bạn gọi `POST /api/v1/payments` với `request_id`, `amount`, `currency`.
 2. Chuyển khách tới `checkout_url`. Khách chọn cổng và trả tiền; tiền về thẳng tài khoản của bạn.
@@ -41,7 +93,7 @@ Số tiền là số nguyên theo đơn vị nhỏ nhất: `100000` VND là 100.
 
 Khoản `review` được duyệt thì thành `paid` với `paid_amount` khác `amount`. Hãy để người của bạn quyết định, đừng tự giao.
 
-## 3. Ký yêu cầu
+## 4. Ký yêu cầu
 
 API key có dạng `pgs_<id>_<bí mật>`. Mỗi yêu cầu gửi bốn header:
 
@@ -65,7 +117,7 @@ v1
 
 Nếu core đứng sau reverse proxy, proxy không được sửa đường dẫn hay query.
 
-## 4. Nhận webhook
+## 5. Nhận webhook
 
 Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 của `<t>.<nguyên văn nội dung>`, khoá là nguyên chuỗi `whsec_…`.
 
@@ -85,7 +137,7 @@ Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 
 | `card.saved`, `autopay.paused` | Lưu thẻ xong; lịch trừ thẻ bị dừng |
 | `ping` | Bấm **Gửi thử** |
 
-## 5. Credit
+## 6. Credit
 
 Số dư credit do **bạn** giữ. Core chỉ tính, khoá và báo.
 
@@ -96,9 +148,9 @@ Số dư credit do **bạn** giữ. Core chỉ tính, khoá và báo.
 
 Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/payments` kèm `card_id`. Việc này cần một key **khác**, có quyền `card:charge` và hạn mức mỗi ngày, đặt ở máy chủ của bạn chứ không trong plugin.
 
-## 6. Bộ kiểm thử chung
+## 7. Bộ kiểm thử chung
 
-Bộ này đóng vai core, cố tình gây lỗi rồi xem ứng dụng có giao đúng đơn, đúng một lần hay không: chữ ký sai, tin cũ, tin lặp, sai tiền, sai tiền tệ, sai mã đơn, mất câu trả lời, webhook tới sớm và các trường hợp khác. Không cần database.
+Bộ này đóng vai core, cố tình gây lỗi rồi xem ứng dụng có giao đúng đơn, đúng một lần hay không: chữ ký sai, tin cũ, tin lặp, sai tiền, sai tiền tệ, sai mã đơn, mất câu trả lời, webhook tới sớm và các trường hợp khác. Không cần database. Core giả chỉ có cách mặc định; phần xử lý webhook và giao hàng nó kiểm tra thì dùng chung cho mọi cách.
 
 Ở bản thử nghiệm, ứng dụng mở hai đường dẫn để bộ kiểm thử điều khiển. **Đừng mở chúng ở bản chạy thật.**
 

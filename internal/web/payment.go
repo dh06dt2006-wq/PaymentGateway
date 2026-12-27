@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
@@ -96,10 +97,10 @@ func (s *server) creditRules(w http.ResponseWriter, r *http.Request, c payment.C
 
 // ---- Trang khách chọn cách thanh toán ----
 
-//go:embed checkout.html checkout.css
+//go:embed checkout.html checkout.css link.html
 var checkoutFiles embed.FS
 
-var checkoutPage = template.Must(template.New("checkout.html").Funcs(template.FuncMap{"money": payment.FormatMoney}).ParseFS(checkoutFiles, "checkout.html"))
+var checkoutPage = template.Must(template.New("checkout.html").Funcs(template.FuncMap{"money": payment.FormatMoney}).ParseFS(checkoutFiles, "checkout.html", "link.html"))
 
 func checkoutCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=300")
@@ -111,6 +112,16 @@ type checkoutView struct {
 	Back template.URL // trang của merchant, kèm mã và trạng thái
 	Err  string
 	Wait bool
+	// Embed: trang đang nằm trong iframe của merchant. Mọi bước tiếp theo mở ở cả cửa sổ, vì
+	// trang của cổng không cho nhúng.
+	Embed bool
+}
+
+func (v checkoutView) Target() string {
+	if v.Embed {
+		return "_top"
+	}
+	return "_self"
 }
 
 func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +131,8 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	h := w.Header()
 	// form-action mở cho https vì trình duyệt áp nó cả cho lần chuyển hướng sang cổng.
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
+	const csp = "default-src 'none'; style-src 'self'; form-action 'self' https:; base-uri 'none'; frame-ancestors "
+	h.Set("Content-Security-Policy", csp+"'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")
@@ -135,6 +147,10 @@ func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int
 		return
 	}
 	v := checkoutView{Checkout: c, Err: msg, Wait: c.Waiting != "" && r.URL.Query().Get("wait") == "1"}
+	if len(c.EmbedOn) > 0 && r.URL.Query().Get("embed") == "1" {
+		v.Embed = true
+		h.Set("Content-Security-Policy", csp+strings.Join(c.EmbedOn, " "))
+	}
 	if u, ok := returnTo(c.ReturnURL, "payment_id", c.UID, c.Status); ok {
 		v.Back = template.URL(u)
 	}

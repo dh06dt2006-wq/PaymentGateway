@@ -8,6 +8,10 @@
   <div><button>Lưu tên miền</button></div>
 </form>
 
+<h2>Nhúng trang thanh toán</h2>
+<p>{{if $d.Embed}}Đang cho nhúng{{else}}Đang tắt{{end}}. Khi bật, chỉ các tên miền ở trên được đặt trang chọn cách trả tiền trong iframe. Trang của cổng vẫn mở ở cả cửa sổ.</p>
+<form method="post" action="{{$b}}/embed"><button class="plain" name="on" value="{{if $d.Embed}}0{{else}}1{{end}}">{{if $d.Embed}}Tắt nhúng{{else}}Cho nhúng{{end}}</button></form>
+
 <h2>Đổi tiền ra credit</h2>
 <p>Số dư credit do hệ thống của bạn giữ. Ở đây chỉ tính số credit, khoá lại lúc tạo thanh toán và báo về khi khách trả xong.</p>
 {{range $d.Rules}}<section class="note">

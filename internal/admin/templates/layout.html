@@ -18,6 +18,7 @@
 <nav class="tabs" aria-label="Điều hướng">
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
   <a href="{{$b}}/payments" {{if eq .Nav "payments"}}aria-current="page"{{end}}>Thanh toán</a>
+  <a href="{{$b}}/links" {{if eq .Nav "links"}}aria-current="page"{{end}}>Link</a>
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
   {{if .Merchant.Wallet}}<a href="{{$b}}/ledger" {{if eq .Nav "ledger"}}aria-current="page"{{end}}>Lịch sử số dư</a>{{end}}
   <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Thẻ và định kỳ</a>

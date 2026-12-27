@@ -284,7 +284,8 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 | POST | `/api/v1/autopays/{id}/{pause,resume,cancel}` | Dừng, chạy tiếp, huỷ |
 | GET, POST | `/webhooks/{channel_uid}` | Cổng gọi vào |
 | GET | `/return/{ref}` | Khách quay về |
-| GET | `/healthz` | Kiểm tra sống |
+| GET, POST | `/l/{id}` | Trang link thanh toán |
+| GET | `/healthz`, `/readyz` | Tiến trình còn sống; sẵn sàng nhận khách (có database) |
 
 ```http
 POST /api/v1/topups
@@ -339,6 +340,7 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 | `PUBLIC_URL` | URL công khai, dùng tạo webhook và return URL |
 | `LISTEN_ADDR`, `APP_ENV`, `ENABLE_MOCK` | Vận hành |
 | `RECON_DAILY_AT` | Giờ đối soát tự động, mặc định `01:00`; `off` là tắt |
+| `ROLE`, `REPLICAS`, `RATE_PER_*` | Chạy nhiều bản, xem mục 12 |
 
 Đi kèm Dockerfile, `compose.yaml` cho dev và log JSON.
 
@@ -375,10 +377,22 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 
 **API key.** Bản ghi có `scopes`, `allowed_ips`, `daily_limits`, `expires_at`. Key ký được lưu dạng mã hoá vì phải dùng lại để tính HMAC; key gửi thẳng chỉ lưu dạng băm. Nonce đã dùng nằm ở `api_nonces`, có ràng buộc duy nhất nên một yêu cầu bị chép lại chỉ qua được một lần, kể cả khi tới nhiều bản cùng lúc. Hạn mức trừ thẻ khoá dòng key rồi mới cộng, nên gọi đồng thời không vượt được.
 
-**Trang `/pay/{id}`.** Mã ngẫu nhiên 128 bit, CSP không cho script, không cho nhúng iframe. Chọn cổng là POST có kiểm tra cùng nguồn.
+**Trang `/pay/{id}`.** Mã ngẫu nhiên 128 bit, CSP không cho script, không cho nhúng iframe trừ khi merchant bật (mục 12). Chọn cổng là POST có kiểm tra cùng nguồn.
 
 **Đăng nhập.** Phiên chỉ dùng được khi `confirmed_at` khác null, tức là đã nhập mã hai bước. Nhập mã xong thì đổi token phiên. `totp_last_step` chặn dùng lại mã. Thao tác nhạy cảm bọc bởi `sensitive()`, so tuổi của `confirmed_at`.
 
 **Email.** `audit.Write` ghi thư vào bảng `mails` trong cùng transaction với thay đổi, nên không có thay đổi nào lọt mà không báo. Thư quá 24 giờ chưa gửi được thì bỏ.
 
 **Hợp đồng.** Test so `docs/api/openapi.json` với route, quyền và các trường JSON trong code. `internal/conformance` đóng vai core giả; test của nó chạy một ứng dụng mẫu đúng và 13 ứng dụng cố tình sai để chắc rằng mỗi lỗi đều bị bắt.
+
+## 12. Nhiều bản và nhiều cách tích hợp
+
+**Tách vai trò.** `ROLE` chọn route và tác vụ nền nào được bật; code và image giống nhau. Các tiến trình không nói chuyện với nhau, chỉ gặp nhau ở PostgreSQL: hàng đợi nhận việc bằng `SKIP LOCKED`, migration và đối soát có khoá riêng.
+
+**Trạng thái dùng chung.** Lần sai mật khẩu và sai mã nằm ở `login_failures`. Mỗi lần thử được ghi trước khi kiểm tra, dưới khoá theo tài khoản, nên gửi dồn tới nhiều bản cũng không vượt được 10 lần. Giới hạn tốc độ vẫn nằm trong bộ nhớ để không thêm một lượt ghi cho mỗi yêu cầu; mỗi bản giữ `1/REPLICAS`.
+
+**Kiểu thanh toán.** `payments.flow` là `hosted` hoặc `direct`. `direct` tạo lần thử ngay lúc tạo thanh toán, dùng chung đường với trừ thẻ đã lưu: một lần thử, hỏng hay hết hạn là thanh toán kết thúc. `request_id` của lần thử cố định nên gửi lại không tạo thêm giao dịch ở cổng.
+
+**Link.** `payment_links` chỉ là khuôn; mỗi lần mở sinh một `payments` với `request_id` bắt đầu bằng `link:`, tiền tố mà API không cho dùng. Link một lần đánh số thứ tự trong `request_id`, nên nhiều người mở cùng lúc vẫn chung một thanh toán. Mở link là ghi database từ người lạ, nên giới hạn theo IP chặt hơn 10 lần so với xem trang.
+
+**Iframe.** `frame-ancestors` lấy đúng danh sách tên miền quay về, và chỉ khi merchant bật và URL có `embed=1`. Tên miền được kiểm tra ký tự để không chèn được chỉ thị CSP khác. Form dùng `target="_top"`.

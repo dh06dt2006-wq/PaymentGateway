@@ -105,6 +105,7 @@ type integrationData struct {
 	Rules      []payment.CreditRule
 	Currencies []string
 	Form       creditForm
+	Embed      bool
 }
 
 func (u *ui) integration(w http.ResponseWriter, r *http.Request, p page) {
@@ -124,6 +125,12 @@ func (u *ui) showIntegration(w http.ResponseWriter, r *http.Request, p page, d i
 		u.fail(w, r, p, err)
 		return
 	}
+	in, err := u.svc.Integration(r.Context(), p.Merchant.ID)
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	d.Embed = in.EmbedEnabled
 	d.Currencies = []string{"VND", "USD"}
 	if edit := r.URL.Query().Get("edit"); edit != "" && d.Form == (creditForm{}) { // điền sẵn quy tắc đang dùng
 		for _, c := range d.Rules {
@@ -213,6 +220,8 @@ func (u *ui) setIntegration(w http.ResponseWriter, r *http.Request, p page) {
 		}
 	case "credit-remove":
 		err = u.svc.RemoveCreditRule(ctx, by, id, r.PostFormValue("currency"))
+	case "embed":
+		err = u.svc.SetEmbed(ctx, by, id, r.PostFormValue("on") == "1")
 	case "wallet":
 		if !p.User.IsPlatformAdmin {
 			u.notFound(w, r, p)

@@ -28,6 +28,7 @@ type server struct {
 	svc                        *payment.Service
 	log                        *slog.Logger
 	perIP, perKey, perMerchant *limiter
+	links                      *limiter
 }
 
 // Options chọn phần nào của dịch vụ được mở trên tiến trình này.
@@ -75,7 +76,8 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 		n := max(l.Replicas, 1)
 		return newLimiter(perSecond/n, max(perSecond*burst/n, 1)) // burst tính bằng số giây dồn lại
 	}
-	s := &server{svc: svc, log: log, perIP: share(l.PerIP, 7), perKey: share(l.PerKey, 5), perMerchant: share(l.PerMerchant, 6)}
+	s := &server{svc: svc, log: log, perIP: share(l.PerIP, 7), perKey: share(l.PerKey, 5), perMerchant: share(l.PerMerchant, 6),
+		links: share(l.PerIP/10, 7)} // mở link là tạo dòng mới trong database, nên siết hơn xem trang
 	mux.HandleFunc("POST /api/v1/payments", s.auth("", s.createPayment))
 	mux.HandleFunc("GET /api/v1/payments", s.auth(payment.ScopeRead, s.listPayments))
 	mux.HandleFunc("GET /api/v1/payments/{id}", s.auth(payment.ScopeRead, s.getPayment))
@@ -85,6 +87,8 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 	mux.HandleFunc("GET /pay/style.css", checkoutCSS)
 	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
 	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
+	mux.HandleFunc("GET /l/{id}", s.public(s.link))
+	mux.Handle("POST /l/{id}", http.NewCrossOriginProtection().Handler(s.public(s.openLink)))
 	mux.HandleFunc("POST /api/v1/topups", s.auth(payment.ScopeWallet, wallet(s.createTopup)))
 	mux.HandleFunc("GET /api/v1/topups/{ref}", s.auth(payment.ScopeRead, s.getTopup))
 	mux.HandleFunc("GET /api/v1/transactions", s.auth(payment.ScopeRead, s.listTransactions))
@@ -316,6 +320,9 @@ var returnPage = template.Must(template.New("").Parse(`<!doctype html><html lang
 var statusLabels = map[string]string{"paid": "Nạp tiền thành công", "pending": "Đang chờ xác nhận",
 	"failed": "Thanh toán không thành công", "expired": "Giao dịch đã hết hạn", "review": "Giao dịch đang được kiểm tra"}
 
+var paymentLabels = map[string]string{"paid": "Đã thanh toán", "pending": "Đang chờ xác nhận",
+	"failed": "Thanh toán không thành công", "expired": "Đã hết hạn thanh toán", "review": "Khoản tiền đang được kiểm tra"}
+
 // returned không dùng tham số trên URL để cộng tiền; trạng thái lấy từ cổng.
 func (s *server) returned(w http.ResponseWriter, r *http.Request) {
 	t, err := s.svc.OnReturn(r.Context(), r.PathValue("ref"))
@@ -326,6 +333,10 @@ func (s *server) returned(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Error("trang quay về lỗi", "err", err)
 		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
+		return
+	}
+	if t.PaymentFlow == payment.FlowDirect { // ứng dụng có giao diện riêng, core không có trang nào để hiện
+		back(w, r, t.PaymentReturnURL, "payment_id", t.PaymentUID, t.Status, paymentLabels[t.Status])
 		return
 	}
 	if t.PaymentUID != "" {

@@ -25,6 +25,11 @@ services:
       MASTER_KEYS: ${MASTER_KEYS:?hãy tạo file .env từ .env.example}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       APP_ENV: ${APP_ENV:-}
+      ROLE: ${ROLE:-}
+      REPLICAS: ${REPLICAS:-}
+      RATE_PER_IP: ${RATE_PER_IP:-}
+      RATE_PER_KEY: ${RATE_PER_KEY:-}
+      RATE_PER_MERCHANT: ${RATE_PER_MERCHANT:-}
       ENABLE_MOCK: ${ENABLE_MOCK:-}
       RECON_DAILY_AT: ${RECON_DAILY_AT:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}

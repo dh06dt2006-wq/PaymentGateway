@@ -24,3 +24,9 @@ a { color: var(--accent); }
 details h1 { margin-top: 1rem; } summary { cursor: pointer; color: var(--accent); }
 .back { margin-top: 1.6rem; }
 footer { margin-top: 1.6rem; font-size: .8rem; overflow-wrap: anywhere; }
+body.embed { background: var(--surface); }
+.embed main { max-width: none; margin: 0; padding: 1.25rem; min-height: 0; border-radius: 0; }
+label { display: grid; gap: .3rem; font-weight: 550; }
+input { font: inherit; padding: .75rem .9rem; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 7px; min-width: 0; }
+label small { font-weight: 400; color: var(--muted); }
+button.go { text-align: center; color: light-dark(#fff, #0d211c); background: var(--accent); border-color: var(--accent); }

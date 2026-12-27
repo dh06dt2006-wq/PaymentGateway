@@ -202,6 +202,10 @@ func TestRolesAndIsolation(t *testing.T) {
 		{"GET", "/admin/m/a/integration", [3]int{403, 403, 200}},
 		{"POST", "/admin/m/a/integration/origins", [3]int{403, 403, 200}},
 		{"POST", "/admin/m/a/integration/wallet", [3]int{403, 403, 404}}, // chỉ quản trị nền tảng
+		{"POST", "/admin/m/a/integration/embed", [3]int{403, 403, 200}},
+		{"GET", "/admin/m/a/links", [3]int{200, 200, 200}},
+		{"POST", "/admin/m/a/links", [3]int{403, 400, 400}}, // thiếu nội dung
+		{"GET", "/admin/m/b/links", [3]int{404, 404, 404}},
 		{"GET", "/admin/m/a/members", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/audit", [3]int{403, 403, 200}},
 		// Merchant khác, và trang nền tảng: coi như không tồn tại.

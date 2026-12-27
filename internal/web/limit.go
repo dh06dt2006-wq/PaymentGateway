@@ -58,7 +58,9 @@ func (l *limiter) allowAt(key string, now time.Time) bool {
 }
 
 // allowIP bỏ qua địa chỉ nội bộ: đó là proxy chưa khai trong TRUSTED_PROXIES, chặn nó là chặn mọi khách.
-func (s *server) allowIP(r *http.Request) bool {
+func (s *server) allowIP(r *http.Request) bool { return allowIP(s.perIP, r) }
+
+func allowIP(l *limiter, r *http.Request) bool {
 	ip, err := netip.ParseAddr(clientIP(r))
 	if err != nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return true
@@ -68,7 +70,7 @@ func (s *server) allowIP(r *http.Request) bool {
 		p, _ := ip.Prefix(64)
 		key = p.String()
 	}
-	return s.perIP.allow(key)
+	return l.allow(key)
 }
 
 // public giới hạn tốc độ cho các trang khách mở không cần đăng nhập.

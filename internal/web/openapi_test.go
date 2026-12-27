@@ -72,7 +72,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 	}
 
 	for name, v := range map[string]any{"PaymentRequest": payment.PaymentRequest{}, "CreditRequest": payment.CreditRequest{}, "Credit": payment.Credit{},
-		"Payment": payment.PaymentView{}, "CreditRule": payment.CreditRule{}, "Card": payment.Card{}, "CardRequest": payment.CardRequest{},
+		"Payment": payment.PaymentView{}, "NextAction": payment.NextAction{}, "CreditRule": payment.CreditRule{}, "Card": payment.Card{}, "CardRequest": payment.CardRequest{},
 		"Autopay": payment.Autopay{}, "AutopayRequest": payment.AutopayRequest{}, "Transaction": payment.View{}} {
 		all, always := jsonFields(reflect.TypeOf(v))
 		s := doc.Components.Schemas[name]

@@ -12,6 +12,7 @@ Tài liệu: [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [x] **M6 Tự động nạp**: lưu thẻ, nạp định kỳ, nạp khi số dư dưới ngưỡng, trừ số dư (hiện chỉ có Stripe, chưa thử với tài khoản thật)
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
+- [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
@@ -58,7 +59,7 @@ echo '{"secret":"doi-khoa-nay"}' | bin/server create-channel \
   -merchant shop-a -code mock-main -provider mock -min 1000 -max 50000000
 ```
 
-`-bearer` cho phép gửi thẳng key, tiện thử bằng curl. Khi chạy thật hãy bỏ nó: key mặc định phải [ký từng yêu cầu](docs/INTEGRATION.md#3-ký-yêu-cầu).
+`-bearer` cho phép gửi thẳng key, tiện thử bằng curl. Khi chạy thật hãy bỏ nó: key mặc định phải [ký từng yêu cầu](docs/INTEGRATION.md#4-ký-yêu-cầu).
 
 ```sh
 curl localhost:8080/api/v1/payments -H "Authorization: Bearer $API_KEY" -d '{
@@ -80,9 +81,31 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `TRUSTED_PROXIES` | | Dải IP của reverse proxy, ví dụ `10.0.0.0/8`. **Cần đặt khi chạy sau proxy**, nếu không mọi khách trông như cùng một IP |
 | `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm. Bỏ trống là không gửi |
-| `ENABLE_MOCK` | | `true` để bật cổng giả lập |
+| `ROLE` | | `all` (mặc định), `public`, `admin` hoặc `worker`, xem [Chạy nhiều bản](#chạy-nhiều-bản) |
+| `REPLICAS` | | Số bản nhận khách, mặc định 1. Mỗi bản cho qua một phần tương ứng của giới hạn tốc độ |
+| `RATE_PER_IP`, `RATE_PER_KEY`, `RATE_PER_MERCHANT` | | Số yêu cầu mỗi giây của cả hệ thống, mặc định 30, 20, 50 |
+| `ENABLE_MOCK` | | `true` để bật cổng giả lập, chỉ dùng được khi chạy một bản |
 
 **Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
+
+## Chạy nhiều bản
+
+Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tải hoặc không muốn ngừng lúc một máy hỏng, chạy cùng image với vai trò khác nhau, chung database và chung `MASTER_KEYS`:
+
+| `ROLE` | Làm gì | Số bản | Mở ra ngoài |
+|---|---|---|---|
+| `public` | API, trang khách trả tiền, webhook từ cổng | Hai trở lên, sau bộ cân bằng tải | `/api`, `/pay`, `/l`, `/webhooks`, `/return` |
+| `admin` | Trang quản trị | Một là đủ | `/admin`, nên chỉ cho mạng nội bộ hoặc VPN |
+| `worker` | Hỏi lại cổng, gửi webhook, trừ thẻ theo lịch, đối soát hằng ngày, gửi email | Một hoặc hai | Không |
+
+- Không cần phiên dính: khách và quản trị viên có thể rơi vào bản nào cũng được.
+- Bộ cân bằng tải hỏi `/readyz` (mất database thì trả 503). `/healthz` chỉ báo tiến trình còn sống.
+- Đặt `REPLICAS` bằng số bản `public`. Thêm hay bớt bản thì sửa số này rồi khởi động lại, nếu không giới hạn tốc độ sẽ lỏng hoặc chặt hơn mong muốn.
+- Mọi bản dùng cùng một `PUBLIC_URL`; reverse proxy chuyển `/admin` tới bản `admin`, còn lại tới các bản `public`.
+- Mỗi bản mở nhiều kết nối database. Thêm `?pool_max_conns=10` vào `DATABASE_URL` để tổng số không vượt `max_connections` của PostgreSQL.
+- Database vẫn là một điểm chung: muốn chịu được lỗi máy thì cần PostgreSQL có bản dự phòng.
+
+Đo trên một máy 4 nhân chạy chung cả PostgreSQL và công cụ đo: khoảng 2.400 đến 3.000 lần tạo thanh toán mỗi giây. Đây chưa tính thời gian cổng thật trả lời. Hai bản `worker` cùng chạy gửi 6.000 webhook, không thanh toán nào bị báo trùng.
 
 ## Quyền
 
@@ -98,7 +121,7 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 - Mọi tài khoản phải bật xác thực hai bước. Mất điện thoại thì dùng mã dự phòng, nhờ quản trị nền tảng gỡ, hoặc chạy `bin/server reset-2fa -email …`.
 - Sửa key cổng, tạo API key, đổi webhook, tên miền, thành viên, duyệt lệch tiền và hoàn tiền phải nhập lại mã nếu lần nhập trước đã quá 10 phút (30 phút với form đang điền dở).
 - Có `SMTP_URL` thì người có vai trò Quản trị của merchant nhận email khi các mục trên thay đổi; chủ tài khoản nhận email khi mật khẩu hoặc xác thực hai bước thay đổi.
-- Sai mật khẩu hoặc sai mã 10 lần trong 15 phút thì bị chặn. Giới hạn này và giới hạn tốc độ API được đếm riêng trong từng tiến trình.
+- Sai mật khẩu hoặc sai mã 10 lần trong 15 phút thì bị chặn. Giới hạn này đếm chung cho mọi bản đang chạy.
 
 ## API key
 

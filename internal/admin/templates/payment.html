@@ -15,6 +15,8 @@
   {{if $p.Description}}<dt>Nội dung</dt><dd>{{$p.Description}}</dd>{{end}}
   {{if $p.PaidAmount}}{{if ne (deref $p.PaidAmount) $p.Amount}}<dt>Đã nhận</dt><dd><strong>{{money (deref $p.PaidAmount) $p.Currency}}</strong> (khác số yêu cầu)</dd>{{end}}{{end}}
   {{if $p.CardUID}}<dt>Cách trả</dt><dd>{{if $p.AutopayUID}}Tự động trừ thẻ đã lưu theo lịch{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
+  {{if eq $p.Flow "direct"}}<dt>Cách trả</dt><dd>Khách trả trên giao diện của ứng dụng, kênh {{$p.OnlyChannel}}</dd>{{end}}
+  {{if $p.LinkUID}}<dt>Từ link</dt><dd><a href="{{$m}}/links/{{$p.LinkUID}}">Xem link</a></dd>{{end}}
   {{if $p.FailureReason}}<dt>Lý do</dt><dd>{{reason $p.FailureReason}}</dd>{{end}}
   {{if .Data.View.CheckoutURL}}<dt>Trang khách trả tiền</dt><dd><a href="{{.Data.View.CheckoutURL}}">{{.Data.View.CheckoutURL}}</a></dd>{{end}}
   <dt>Tạo lúc</dt><dd>{{time $p.CreatedAt}}</dd>

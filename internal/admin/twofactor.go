@@ -109,7 +109,7 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 			u.fail(w, r, page{}, err)
 			return
 		}
-		if d.QR, err = qrSVG(account.SetupURI(usr.Email, d.Secret)); err != nil {
+		if d.QR, err = qrSVG(account.SetupURI(usr.Email, d.Secret), "Mã QR thiết lập"); err != nil {
 			u.fail(w, r, page{}, err)
 			return
 		}
@@ -123,14 +123,14 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 }
 
 // qrSVG vẽ mã QR bằng SVG nhúng thẳng trong trang, khoá không đi qua URL hay dịch vụ nào khác.
-func qrSVG(text string) (template.HTML, error) {
+func qrSVG(text, label string) (template.HTML, error) {
 	c, err := qr.Encode(text, qr.M)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	n := c.Size + 8
-	fmt.Fprintf(&b, `<svg class="qr" viewBox="0 0 %d %d" role="img" aria-label="Mã QR thiết lập"><path fill="#fff" d="M0 0h%dv%dH0z"/><path fill="#000" d="`, n, n, n, n)
+	fmt.Fprintf(&b, `<svg class="qr" viewBox="0 0 %d %d" role="img" aria-label="%s"><path fill="#fff" d="M0 0h%dv%dH0z"/><path fill="#000" d="`, n, n, template.HTMLEscapeString(label), n, n)
 	for y := range c.Size {
 		for x := range c.Size {
 			if c.Black(x, y) {

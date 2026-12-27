@@ -1,13 +1,16 @@
 package payment
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +29,11 @@ const (
 
 	// attemptPrefix dành riêng cho request_id của các lần thử thuộc một thanh toán.
 	attemptPrefix = "pay:"
+
+	FlowHosted = "hosted" // khách chọn cổng trên trang của core
+	FlowDirect = "direct" // ứng dụng tự dựng giao diện: một kênh, một lần thử
+	FlowCard   = "card"   // trừ thẻ đã lưu
+
 	// AckGrace: quá thời gian này mà merchant chưa báo đã cộng credit thì cảnh báo.
 	AckGrace = 15 * time.Minute
 )
@@ -40,6 +48,8 @@ type Payment struct {
 	Currency, Description   string
 	ReturnURL, OnlyChannel  string
 	Status, FailureReason   string
+	Flow, LinkUID           string
+	Next                    *NextAction
 	CardUID, AutopayUID     string
 	PaidAt                  *time.Time
 	DuplicateAmount         int64
@@ -56,55 +66,67 @@ type Payment struct {
 
 const paymentSelect = `SELECT p.id, p.merchant_id, p.uid, p.request_id, p.account_ref, p.amount, p.currency, p.description, p.return_url, p.channel,
 	p.status, p.failure_reason, coalesce(k.uid,''), coalesce(a.uid,''), p.paid_at, p.duplicate_amount, p.credit_amount, p.credit_unit, coalesce(r.uid,''),
-	p.credit_acked_at, p.duplicate_resolved_at, p.expires_at, p.created_at, t.paid_amount, coalesce(c.code,''), coalesce(t.ref,''), coalesce(t.provider_txn_id,''), m.name
+	p.credit_acked_at, p.duplicate_resolved_at, p.expires_at, p.created_at, t.paid_amount, coalesce(c.code,''), coalesce(t.ref,''), coalesce(t.provider_txn_id,''), m.name, CASE WHEN p.card_id IS NOT NULL THEN 'card' ELSE p.flow END, coalesce(l.uid,'')
 	FROM payments p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN cards k ON k.id = p.card_id LEFT JOIN autopays a ON a.id = p.autopay_id
-	LEFT JOIN credit_rules r ON r.id = p.credit_rule_id LEFT JOIN transactions t ON t.id = p.paid_transaction_id LEFT JOIN channels c ON c.id = t.channel_id `
+	LEFT JOIN credit_rules r ON r.id = p.credit_rule_id LEFT JOIN transactions t ON t.id = p.paid_transaction_id LEFT JOIN channels c ON c.id = t.channel_id
+	LEFT JOIN payment_links l ON l.id = p.link_id `
 
 func (s *Service) scanPayment(row pgx.Row) (p Payment, err error) {
 	var c Credit
 	err = row.Scan(&p.ID, &p.MerchantID, &p.UID, &p.RequestID, &p.AccountRef, &p.Amount, &p.Currency, &p.Description, &p.ReturnURL, &p.OnlyChannel,
 		&p.Status, &p.FailureReason, &p.CardUID, &p.AutopayUID, &p.PaidAt, &p.DuplicateAmount, &c.Amount, &c.Unit, &c.RuleID,
-		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName)
+		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errf(CodeNotFound, "không có thanh toán này")
 	}
 	if c.Amount > 0 {
 		p.Credit = &c
 	}
-	if p.Status == "pending" && p.CardUID == "" {
+	if p.Status == "pending" && p.Flow == FlowHosted {
 		p.checkoutURL = s.publicURL + "/pay/" + p.UID
 	}
 	return p, err
 }
 
+// NextAction là việc khách cần làm khi ứng dụng tự dựng giao diện: mở URL của cổng, hoặc
+// quét mã QR vẽ từ QRData nếu cổng có trả.
+type NextAction struct {
+	URL       string    `json:"url"`
+	QRData    string    `json:"qr_data,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // PaymentView là dạng JSON công khai, dùng chung cho API và webhook gửi đi.
 type PaymentView struct {
-	ID              string     `json:"id"`
-	RequestID       string     `json:"request_id"`
-	Status          string     `json:"status"`
-	Amount          int64      `json:"amount"`
-	Currency        string     `json:"currency"`
-	PaidAmount      *int64     `json:"paid_amount"`
-	AccountRef      string     `json:"account_ref,omitempty"`
-	Description     string     `json:"description"`
-	Credit          *Credit    `json:"credit"`
-	CreditAckedAt   *time.Time `json:"credit_acked_at,omitempty"`
-	CheckoutURL     string     `json:"checkout_url,omitempty"`
-	Channel         string     `json:"channel,omitempty"`
-	TransactionRef  string     `json:"transaction_ref,omitempty"`
-	ProviderTxnID   string     `json:"provider_txn_id,omitempty"`
-	DuplicateAmount int64      `json:"duplicate_amount,omitempty"`
-	FailureReason   string     `json:"failure_reason,omitempty"`
-	CardID          string     `json:"card_id,omitempty"`
-	AutopayID       string     `json:"autopay_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	ExpiresAt       time.Time  `json:"expires_at"`
-	PaidAt          *time.Time `json:"paid_at"`
+	ID              string      `json:"id"`
+	RequestID       string      `json:"request_id"`
+	Status          string      `json:"status"`
+	Flow            string      `json:"flow"`
+	Amount          int64       `json:"amount"`
+	Currency        string      `json:"currency"`
+	PaidAmount      *int64      `json:"paid_amount"`
+	AccountRef      string      `json:"account_ref,omitempty"`
+	Description     string      `json:"description"`
+	Credit          *Credit     `json:"credit"`
+	CreditAckedAt   *time.Time  `json:"credit_acked_at,omitempty"`
+	CheckoutURL     string      `json:"checkout_url,omitempty"`
+	NextAction      *NextAction `json:"next_action,omitempty"`
+	LinkID          string      `json:"link_id,omitempty"`
+	Channel         string      `json:"channel,omitempty"`
+	TransactionRef  string      `json:"transaction_ref,omitempty"`
+	ProviderTxnID   string      `json:"provider_txn_id,omitempty"`
+	DuplicateAmount int64       `json:"duplicate_amount,omitempty"`
+	FailureReason   string      `json:"failure_reason,omitempty"`
+	CardID          string      `json:"card_id,omitempty"`
+	AutopayID       string      `json:"autopay_id,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	PaidAt          *time.Time  `json:"paid_at"`
 }
 
 func (p Payment) View() PaymentView {
-	return PaymentView{p.UID, p.RequestID, p.Status, p.Amount, p.Currency, p.PaidAmount, p.AccountRef, p.Description, p.Credit, p.CreditAckedAt,
-		p.checkoutURL, p.PaidChannel, p.PaidRef, p.PaidTxnID, p.DuplicateAmount, p.FailureReason, p.CardUID, p.AutopayUID, p.CreatedAt, p.ExpiresAt, p.PaidAt}
+	return PaymentView{p.UID, p.RequestID, p.Status, p.Flow, p.Amount, p.Currency, p.PaidAmount, p.AccountRef, p.Description, p.Credit, p.CreditAckedAt,
+		p.checkoutURL, p.Next, p.LinkUID, p.PaidChannel, p.PaidRef, p.PaidTxnID, p.DuplicateAmount, p.FailureReason, p.CardUID, p.AutopayUID, p.CreatedAt, p.ExpiresAt, p.PaidAt}
 }
 
 type PaymentRequest struct {
@@ -118,8 +140,11 @@ type PaymentRequest struct {
 	ExpiresIn   int64          `json:"expires_in"` // giây, mặc định 30 phút
 	CardID      string         `json:"card_id"`    // trừ ngay thẻ đã lưu, khách không cần thao tác
 	Credit      *CreditRequest `json:"credit"`     // có mặt là thanh toán này đổi ra credit
+	// omitempty để yêu cầu không dùng trường này giữ nguyên mã băm như bản trước.
+	Flow     string `json:"flow,omitempty"`
+	ClientIP string `json:"client_ip,omitempty"` // IP của khách, chỉ dùng với direct vì khách không mở trang của core
 
-	autopayID int64
+	autopayID, linkID int64
 }
 
 // CreditRequest: để trống cả hai thì tính theo quy tắc; merchant tự tính thì điền cả hai.
@@ -148,6 +173,9 @@ func (s *Service) checkReturnOrigin(ctx context.Context, merchantID int64, raw s
 	return nil
 }
 
+// plainHost: tên miền còn được ghép vào header CSP nên không nhận ký tự lạ. Tên miền tiếng Việt phải ở dạng xn--.
+var plainHost = regexp.MustCompile(`^[a-z0-9.-]+(:\d+)?$`)
+
 func origin(u *url.URL) string { return strings.ToLower(u.Scheme + "://" + u.Host) }
 
 // SetReturnOrigins nhận dạng https://shop.example; http chỉ cho máy đang phát triển.
@@ -158,7 +186,7 @@ func (s *Service) SetReturnOrigins(ctx context.Context, by audit.Actor, merchant
 			continue
 		}
 		u, err := url.Parse(v)
-		if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" ||
+		if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || !plainHost.MatchString(strings.ToLower(u.Host)) ||
 			(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
 			return errf(CodeInvalid, "%q không hợp lệ: cần dạng https://shop.example, không kèm đường dẫn", v)
 		}
@@ -179,13 +207,27 @@ func (s *Service) SetReturnOrigins(ctx context.Context, by audit.Actor, merchant
 
 // Integration là cấu hình tích hợp của merchant.
 type Integration struct {
-	WalletEnabled bool
-	ReturnOrigins []string
+	WalletEnabled, EmbedEnabled bool
+	ReturnOrigins               []string
 }
 
 func (s *Service) Integration(ctx context.Context, merchantID int64) (i Integration, err error) {
-	err = s.db.QueryRow(ctx, `SELECT wallet_enabled, return_origins FROM merchants WHERE id=$1`, merchantID).Scan(&i.WalletEnabled, &i.ReturnOrigins)
+	err = s.db.QueryRow(ctx, `SELECT wallet_enabled, embed_enabled, return_origins FROM merchants WHERE id=$1`, merchantID).Scan(&i.WalletEnabled, &i.EmbedEnabled, &i.ReturnOrigins)
 	return i, err
+}
+
+// SetEmbed cho nhúng trang thanh toán vào các tên miền quay về đã khai.
+func (s *Service) SetEmbed(ctx context.Context, by audit.Actor, merchantID int64, on bool) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE merchants SET embed_enabled=$2 WHERE id=$1 AND (NOT $2 OR return_origins <> '{}')`, merchantID, on)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errf(CodeInvalid, "hãy khai tên miền được phép trước khi cho nhúng")
+		}
+		return audit.Write(ctx, tx, by, merchantID, "merchant.embed", fmt.Sprint(on), "")
+	})
 }
 
 // SetWallet bật chế độ giữ số dư. Mặc định tắt: dịch vụ chỉ làm cầu nối thanh toán.
@@ -207,6 +249,27 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	if r.autopayID == 0 && strings.HasPrefix(r.RequestID, autopayPrefix) {
 		return p, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q", autopayPrefix)
 	}
+	if r.linkID == 0 && strings.HasPrefix(r.RequestID, linkPrefix) {
+		return p, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q", linkPrefix)
+	}
+	direct := r.Flow == FlowDirect
+	switch {
+	case r.Flow != "" && r.Flow != FlowHosted && !direct:
+		return p, false, errf(CodeInvalid, "flow phải là hosted hoặc direct")
+	case r.Flow != "" && r.CardID != "":
+		return p, false, errf(CodeInvalid, "flow không dùng cùng card_id")
+	case direct && r.Channel == "":
+		return p, false, errf(CodeInvalid, "flow direct cần channel; danh sách kênh ở GET /channels")
+	case direct && r.ExpiresIn != 0:
+		return p, false, errf(CodeInvalid, "flow direct dùng hạn của cổng, không nhận expires_in")
+	case !direct && r.ClientIP != "":
+		return p, false, errf(CodeInvalid, "client_ip chỉ dùng với flow direct")
+	}
+	if r.ClientIP != "" {
+		if _, err := netip.ParseAddr(r.ClientIP); err != nil {
+			return p, false, errf(CodeInvalid, "client_ip không hợp lệ")
+		}
+	}
 	if r.Amount <= 0 || r.Amount > maxAmount {
 		return p, false, errf(CodeInvalid, "amount phải là số nguyên dương")
 	}
@@ -216,8 +279,8 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	}
 	hash := sha256.Sum256(raw)
 	if p, err = s.samePayment(ctx, caller.MerchantID, r.RequestID, hash[:]); !IsCode(err, CodeNotFound) {
-		if err == nil && p.Status == "pending" && r.CardID != "" { // lần trước có thể dừng trước khi kịp trừ thẻ
-			p, err = s.chargePayment(ctx, p)
+		if err == nil && p.Status == "pending" && p.Flow != FlowHosted { // lần trước có thể dừng trước khi kịp gọi cổng
+			p, err = s.runAttempt(ctx, p, r.ClientIP)
 		}
 		return p, false, err
 	}
@@ -228,9 +291,13 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 			return p, false, errf(CodeInvalid, "expires_in phải từ %d đến %d giây", int(minExpiry.Seconds()), int(maxExpiry.Seconds()))
 		}
 	}
+	if direct {
+		ttl = paymentTTL
+	}
 	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL, true); err != nil {
 		return p, false, err
 	}
+	flow := cmp.Or(r.Flow, FlowHosted)
 	var card Card
 	if r.CardID != "" {
 		if card, err = s.GetCard(ctx, caller.MerchantID, r.CardID); err != nil {
@@ -271,11 +338,11 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 			}
 		}
 		return tx.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
-			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at)
-		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18)
+			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at, flow, link_id)
+		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18,$19,nullif($20::bigint,0))
 		ON CONFLICT ON CONSTRAINT payments_request_key DO NOTHING RETURNING id`,
 			caller.MerchantID, caller.APIKeyID, uid, r.RequestID, hash[:], r.AccountRef, r.Amount, r.Currency, r.Description,
-			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now).Scan(&id)
+			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID).Scan(&id)
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // yêu cầu cùng request_id vừa thắng
 		p, err = s.samePayment(ctx, caller.MerchantID, r.RequestID, hash[:])
@@ -284,8 +351,8 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	if err != nil {
 		return p, false, err
 	}
-	if p, err = s.payment(ctx, `p.id=$1`, id); err == nil && r.CardID != "" {
-		p, err = s.chargePayment(ctx, p)
+	if p, err = s.payment(ctx, `p.id=$1`, id); err == nil && p.Flow != FlowHosted {
+		p, err = s.runAttempt(ctx, p, r.ClientIP)
 	}
 	return p, true, err
 }
@@ -310,7 +377,27 @@ func (s *Service) payment(ctx context.Context, where string, args ...any) (Payme
 }
 
 func (s *Service) GetPayment(ctx context.Context, merchantID int64, uid string) (Payment, error) {
-	return s.payment(ctx, `p.merchant_id=$1 AND p.uid=$2`, merchantID, uid)
+	p, err := s.payment(ctx, `p.merchant_id=$1 AND p.uid=$2`, merchantID, uid)
+	if err != nil {
+		return p, err
+	}
+	return p, s.loadNext(ctx, &p)
+}
+
+// loadNext điền link hoặc mã QR đang chờ khách trả của thanh toán direct.
+func (s *Service) loadNext(ctx context.Context, p *Payment) error {
+	if p.Flow != FlowDirect || p.Status != "pending" {
+		return nil
+	}
+	var n NextAction
+	err := s.db.QueryRow(ctx, `SELECT pay_url, qr_data, expires_at FROM transactions WHERE payment_id=$1 AND status='pending' AND pay_url <> ''`, p.ID).Scan(&n.URL, &n.QRData, &n.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) { // đang gọi cổng
+		return nil
+	}
+	if err == nil {
+		p.Next = &n
+	}
+	return err
 }
 
 // payable trả các kênh thu được số tiền này. only khác rỗng thì chỉ xét kênh đó.
@@ -320,7 +407,7 @@ func (s *Service) payable(ctx context.Context, merchantID, amount int64, currenc
 		return nil, err
 	}
 	var out []Channel
-	outOfRange := false
+	var least, most int64 // mức gần nhất mà khách có thể trả
 	for _, c := range all {
 		if (only != "" && c.Code != only) || c.Currency != currency {
 			continue
@@ -328,8 +415,14 @@ func (s *Service) payable(ctx context.Context, merchantID, amount int64, currenc
 		if _, ok := s.providers[c.Provider]; !ok {
 			continue
 		}
-		if amount < c.MinAmount || amount > c.MaxAmount {
-			outOfRange = true
+		if amount < c.MinAmount {
+			if least == 0 || c.MinAmount < least {
+				least = c.MinAmount
+			}
+			continue
+		}
+		if amount > c.MaxAmount {
+			most = max(most, c.MaxAmount)
 			continue
 		}
 		out = append(out, c)
@@ -337,19 +430,24 @@ func (s *Service) payable(ctx context.Context, merchantID, amount int64, currenc
 	switch {
 	case len(out) > 0:
 		return out, nil
-	case outOfRange:
-		return nil, errf(CodeOutOfRange, "số tiền ngoài hạn mức của kênh thanh toán")
+	case least > 0 && most > 0:
+		return nil, errf(CodeOutOfRange, "số tiền phải tối đa %s hoặc tối thiểu %s", FormatMoney(most, currency), FormatMoney(least, currency))
+	case least > 0:
+		return nil, errf(CodeOutOfRange, "số tiền tối thiểu là %s", FormatMoney(least, currency))
+	case most > 0:
+		return nil, errf(CodeOutOfRange, "số tiền tối đa là %s", FormatMoney(most, currency))
 	case only != "":
 		return nil, errf(CodeDisabled, "kênh %s không có, đang tắt hoặc không nhận %s", only, currency)
 	}
 	return nil, errf(CodeDisabled, "chưa có kênh nào đang bật nhận %s", currency)
 }
 
-// chargePayment trừ thẻ đã lưu, đúng một lần cho mỗi thanh toán: request_id của lần thử cố định.
-func (s *Service) chargePayment(ctx context.Context, p Payment) (Payment, error) {
+// runAttempt trừ thẻ đã lưu hoặc xin link của kênh đã chọn, đúng một lần cho mỗi thanh toán:
+// request_id của lần thử cố định nên gọi lại không sinh lần thử thứ hai.
+func (s *Service) runAttempt(ctx context.Context, p Payment, clientIP string) (Payment, error) {
 	ctx = context.WithoutCancel(ctx)
 	_, _, err := s.createTx(ctx, Caller{MerchantID: p.MerchantID}, TopupRequest{RequestID: attemptPrefix + p.UID + ":1", AccountRef: p.AccountRef,
-		Amount: p.Amount, Description: p.Description, CardID: p.CardUID, paymentID: p.ID})
+		Amount: p.Amount, Description: p.Description, Channel: p.OnlyChannel, CardID: p.CardUID, ClientIP: clientIP, paymentID: p.ID})
 	if pe, ok := errors.AsType[*Error](err); ok { // không tạo được lần thử, ví dụ thẻ vừa bị gỡ
 		if err := s.failPayment(ctx, p.ID, pe.Code); err != nil {
 			return p, err
@@ -357,7 +455,11 @@ func (s *Service) chargePayment(ctx context.Context, p Payment) (Payment, error)
 	} else if err != nil {
 		return p, err
 	}
-	return s.payment(ctx, `p.id=$1`, p.ID)
+	p, err = s.payment(ctx, `p.id=$1`, p.ID)
+	if err != nil {
+		return p, err
+	}
+	return p, s.loadNext(ctx, &p)
 }
 
 // failPayment chỉ dùng khi chắc chắn không có lần thử nào.
@@ -383,10 +485,10 @@ func (s *Service) notifyPayment(ctx context.Context, tx pgx.Tx, id, txID int64, 
 // attemptChanged cập nhật thanh toán khi một lần thử của nó đổi trạng thái. Chạy trong
 // cùng transaction; luôn khoá giao dịch trước, thanh toán sau.
 func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, to string) error {
-	var status string
-	var amount, cardID, ruleID, creditAmount int64
-	if err := tx.QueryRow(ctx, `SELECT status, amount, coalesce(card_id,0), coalesce(credit_rule_id,0), credit_amount FROM payments WHERE id=$1 FOR UPDATE`, t.paymentID).
-		Scan(&status, &amount, &cardID, &ruleID, &creditAmount); err != nil {
+	var status, flow string
+	var amount, ruleID, creditAmount int64
+	if err := tx.QueryRow(ctx, `SELECT p.status, p.amount, CASE WHEN p.card_id IS NOT NULL THEN 'card' ELSE p.flow END, coalesce(p.credit_rule_id,0), p.credit_amount FROM payments p WHERE p.id=$1 FOR UPDATE`, t.paymentID).
+		Scan(&status, &amount, &flow, &ruleID, &creditAmount); err != nil {
 		return err
 	}
 	if to == "paid" {
@@ -421,7 +523,7 @@ func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, 
 		next = "review"
 	case status == "review" && t.FailureReason == reasonRejected:
 		next = "failed"
-	case cardID != 0 && status == "pending": // khách không tự thử lại được
+	case flow != FlowHosted && status == "pending": // không có trang nào để khách thử lại
 		next = to
 	}
 	if next == "" {
@@ -471,8 +573,9 @@ func (s *Service) Attempts(ctx context.Context, paymentID int64) ([]Transaction,
 type Checkout struct {
 	Payment
 	Channels []Channel
-	Waiting  string // mã lần thử đang chờ cổng xác nhận, rỗng nếu không có
-	Failed   bool   // lần thử gần nhất thất bại
+	Waiting  string   // mã lần thử đang chờ cổng xác nhận, rỗng nếu không có
+	Failed   bool     // lần thử gần nhất thất bại
+	EmbedOn  []string // các tên miền được nhúng trang này, rỗng là không cho nhúng
 }
 
 func (c Checkout) Open() bool { return c.Status == "pending" && time.Now().Before(c.ExpiresAt) }
@@ -481,8 +584,11 @@ func (s *Service) Checkout(ctx context.Context, uid string) (c Checkout, err err
 	if c.Payment, err = s.payment(ctx, `p.uid=$1 AND m.enabled`, uid); err != nil {
 		return c, err
 	}
-	if c.CardUID != "" {
+	if c.Flow != FlowHosted {
 		return c, errf(CodeNotFound, "thanh toán này không cần khách thao tác")
+	}
+	if err := s.db.QueryRow(ctx, `SELECT CASE WHEN embed_enabled THEN return_origins ELSE '{}' END FROM merchants WHERE id=$1`, c.MerchantID).Scan(&c.EmbedOn); err != nil {
+		return c, err
 	}
 	ts, err := s.Attempts(ctx, c.ID)
 	if err != nil {
@@ -548,7 +654,7 @@ func (s *Service) StartPayment(ctx context.Context, uid, channel, clientIP strin
 
 type PaymentFilter struct {
 	Status, After string
-	Search        string // khớp chính xác mã thanh toán, mã yêu cầu hoặc mã khách
+	Search        string // khớp chính xác mã thanh toán, mã yêu cầu, mã khách hoặc mã link
 	Unacked       bool   // đã trả tiền nhưng merchant chưa báo đã cộng credit
 	Duplicate     bool
 	Limit         int
@@ -563,7 +669,7 @@ func (s *Service) ListPayments(ctx context.Context, merchantID int64, f PaymentF
 		}
 		before = &p.ID
 	}
-	rows, err := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref))
+	rows, err := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref, l.uid))
 		AND (NOT $4 OR (p.status='paid' AND p.credit_amount > 0 AND p.credit_acked_at IS NULL)) AND (NOT $5 OR (p.duplicate_amount > 0 AND p.duplicate_resolved_at IS NULL))
 		AND ($6::bigint IS NULL OR p.id < $6) ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit)
 	if err != nil {

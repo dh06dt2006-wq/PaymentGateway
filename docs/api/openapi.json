@@ -33,7 +33,7 @@
         "operationId": "createPayment",
         "summary": "Tạo thanh toán",
         "x-scope": "checkout:create, hoặc card:charge khi có card_id",
-        "description": "Tạo xong thì chuyển khách tới checkout_url. Có card_id thì thẻ bị trừ ngay và kết quả nằm ở status; status vẫn pending nghĩa là chưa rõ kết quả, hãy chờ webhook.",
+        "description": "Mặc định: chuyển khách tới checkout_url. flow direct: hiện next_action trên giao diện của bạn. Có card_id thì thẻ bị trừ ngay và kết quả nằm ở status; status vẫn pending nghĩa là chưa rõ kết quả, hãy chờ webhook.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1227,7 +1227,7 @@
           },
           "channel": {
             "type": "string",
-            "description": "Chỉ cho trả qua kênh này. Bỏ trống thì khách tự chọn."
+            "description": "Chỉ cho trả qua kênh này. Bỏ trống thì khách tự chọn. Bắt buộc khi flow là direct."
           },
           "expires_in": {
             "type": "integer",
@@ -1242,6 +1242,19 @@
           },
           "credit": {
             "$ref": "#/components/schemas/CreditRequest"
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "hosted",
+              "direct"
+            ],
+            "default": "hosted",
+            "description": "hosted: chuyển khách tới checkout_url để chọn cách trả. direct: bạn tự dựng giao diện, core trả next_action cho đúng một kênh; cần channel, không dùng cùng card_id hay expires_in."
+          },
+          "client_ip": {
+            "type": "string",
+            "description": "IP của khách, chỉ dùng với direct. Vài cổng, như VNPAY, cần giá trị này."
           }
         }
       },
@@ -1289,6 +1302,7 @@
           "id",
           "request_id",
           "status",
+          "flow",
           "amount",
           "currency",
           "paid_amount",
@@ -1318,6 +1332,15 @@
               "expired",
               "review"
             ]
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "hosted",
+              "direct",
+              "card"
+            ],
+            "description": "hosted: khách chọn cách trả trên trang của core. direct: giao diện của bạn. card: trừ thẻ đã lưu."
           },
           "amount": {
             "type": "integer",
@@ -1367,6 +1390,13 @@
             "description": "Chuyển khách tới đây bằng HTTP redirect. Chỉ có khi còn trả được.",
             "format": "uri"
           },
+          "next_action": {
+            "$ref": "#/components/schemas/NextAction"
+          },
+          "link_id": {
+            "type": "string",
+            "description": "Link thanh toán đã sinh ra khoản này. Khi đó request_id do core đặt, không phải mã đơn của bạn."
+          },
           "channel": {
             "type": "string",
             "description": "Kênh khách đã trả."
@@ -1410,6 +1440,30 @@
             ],
             "format": "date-time",
             "description": "Lúc trả."
+          }
+        }
+      },
+      "NextAction": {
+        "type": "object",
+        "description": "Việc khách cần làm, chỉ có với flow direct khi còn chờ trả.",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Trang của cổng. Mở cả trang hoặc trình duyệt của máy, không đặt trong iframe."
+          },
+          "qr_data": {
+            "type": "string",
+            "description": "Nội dung để tự vẽ mã QR. Chỉ có ở cổng có cấp, như payOS và ZaloPay."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Hết giờ này thì tạo thanh toán mới."
           }
         }
       },

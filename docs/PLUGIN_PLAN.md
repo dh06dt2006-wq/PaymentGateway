@@ -111,7 +111,7 @@ Key cổng mã hoá AES-256-GCM có gắn ngữ cảnh và đổi được khoá
 
 ### 4.3 Danh sách gia cố
 
-S1 đến S6 đã làm. S7 đến S11 chưa làm.
+S1 đến S6 đã làm. S8 làm được một phần: tách tiến trình bằng `ROLE`, nhưng mỗi tiến trình vẫn cầm đủ khoá. S7, S9 đến S11 chưa làm.
 
 | # | Lỗ hổng ban đầu | Hậu quả | Cách làm | Cần cho |
 |---|---|---|---|---|
@@ -173,8 +173,9 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 **Tình trạng P1:** bốn tiêu chí đều có test tự động. Bộ kiểm thử chung đã chạy qua với ứng dụng mẫu viết bằng Python, chỉ dùng HTTP. Những điểm còn lại của P1:
 
 - Passkey chưa có, mới có mã TOTP.
-- Giới hạn tốc độ đếm trong từng tiến trình; chạy nhiều bản thì giới hạn thực tế nhân lên theo số bản.
 - Khoản lệch tiền đang chờ duyệt (`review`) chưa được báo cho merchant bằng webhook.
+
+**Làm thêm sau P1:** chạy nhiều bản và tách vai trò; bốn cách để khách trả tiền (trang của core, giao diện của ứng dụng, iframe, link thanh toán). Cách dùng: [INTEGRATION.md](INTEGRATION.md#2-chọn-cách-tích-hợp).
 
 **P0 phải xong trước khi giao bản nào cho bên thứ ba.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
 
