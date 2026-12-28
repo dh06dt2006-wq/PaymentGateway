@@ -32,6 +32,7 @@ type Config struct {
 	Mail                 *mail.Config   // nil: không gửi email
 	Role                 Role           // phần việc của tiến trình này
 	Limits               Limits
+	MetricsToken         string        // rỗng: không mở /metrics
 	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
 
@@ -98,7 +99,7 @@ func loadSecret(name string) (string, error) {
 
 func Load() (Config, error) {
 	secrets := map[string]string{}
-	for _, name := range []string{"DATABASE_URL", "MASTER_KEYS", "ADMIN_KEYS", "KMS_TOKEN", "SMTP_URL"} {
+	for _, name := range []string{"DATABASE_URL", "MASTER_KEYS", "ADMIN_KEYS", "KMS_TOKEN", "SMTP_URL", "METRICS_TOKEN"} {
 		v, err := loadSecret(name)
 		if err != nil {
 			return Config{}, err
@@ -112,6 +113,9 @@ func Load() (Config, error) {
 		EnableMock:           os.Getenv("ENABLE_MOCK") == "true",
 		Production:           os.Getenv("APP_ENV") == "production",
 		AllowPrivateWebhooks: os.Getenv("WEBHOOK_ALLOW_PRIVATE") == "true",
+	}
+	if c.MetricsToken = secrets["METRICS_TOKEN"]; c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+		return c, errors.New("METRICS_TOKEN cần ít nhất 16 ký tự")
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("thiếu DATABASE_URL")

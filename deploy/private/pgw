@@ -101,6 +101,9 @@ cmd_install() {
 # Email báo thay đổi nhạy cảm: địa chỉ gửi ở đây, SMTP_URL ở secrets/smtp_url.
 # MAIL_FROM=thanhtoan@example.com
 
+# Mở số liệu cho Prometheus ở /metrics, đọc bằng Authorization: Bearer <chuỗi này>. Ít nhất 16 ký tự.
+# METRICS_TOKEN=
+
 # Số bản sao lưu giữ lại trên máy này.
 # PGW_KEEP=14
 

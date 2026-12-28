@@ -31,6 +31,7 @@ services:
       MASTER_KEYS_FILE: /run/secrets/master_keys
       SMTP_URL_FILE: /run/secrets/smtp_url
       MAIL_FROM: ${MAIL_FROM:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       LISTEN_ADDR: ":${PGW_PORT:-8080}"
       PUBLIC_URL: ${PUBLIC_URL:?chạy ./pgw install trước}
       APP_ENV: ${APP_ENV-production}

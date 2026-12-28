@@ -2,6 +2,7 @@
 {{define "main"}}
 {{$m := printf "/admin/m/%s" .Merchant.Code}}{{$b := printf "%s/payments" $m}}{{$d := .Data}}
 <h1>Thanh toán</h1>
+{{range $d.Incidents}}<p class="note bad"><strong>{{.Title}}.</strong> {{.Detail}}</p>{{end}}
 {{if $d.Summary.Review}}<p class="note warn"><a href="{{$m}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
 {{if $d.Attention.Duplicate}}<p class="note bad"><a href="{{$b}}?issue=duplicate">{{$d.Attention.Duplicate}} khoản khách trả trùng</a>, cần hoàn lại cho khách.</p>{{end}}
 {{if $d.Attention.Refunds}}<p class="note warn"><a href="{{$b}}?issue=refund">{{$d.Attention.Refunds}} lần hoàn tiền chưa có kết quả sau một ngày</a>. Xem trên trang của cổng rồi kết luận ở trang giao dịch.</p>{{end}}

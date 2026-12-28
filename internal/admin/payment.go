@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
 
@@ -16,6 +17,7 @@ type paymentsData struct {
 	Attention      payment.Attention
 	Summary        payment.Summary
 	DeadHooks      int
+	Incidents      []ops.Incident
 	Q, Status      string
 	Issue          string
 	First, NextURL string
@@ -32,6 +34,9 @@ func (u *ui) payments(w http.ResponseWriter, r *http.Request, p page) {
 	}
 	if err == nil {
 		d.Summary, err = u.svc.Today(ctx, p.Merchant.ID)
+	}
+	if err == nil {
+		d.Incidents, err = ops.Incidents(ctx, u.db, p.Merchant.ID, 0)
 	}
 	if err == nil && p.Can("operator") {
 		d.DeadHooks, err = u.hooks.DeadCount(ctx, p.Merchant.ID)

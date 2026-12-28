@@ -150,7 +150,7 @@ func (s *server) creditRules(w http.ResponseWriter, r *http.Request, c payment.C
 
 // ---- Trang khách chọn cách thanh toán ----
 
-//go:embed checkout.html checkout.css link.html
+//go:embed checkout.html checkout.css link.html status.html
 var checkoutFiles embed.FS
 
 var checkoutPage = template.Must(template.New("checkout.html").Funcs(template.FuncMap{"money": payment.FormatMoney}).ParseFS(checkoutFiles, "checkout.html", "link.html"))

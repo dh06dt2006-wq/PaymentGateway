@@ -525,7 +525,7 @@ func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, 
 	next := ""
 	switch {
 	case status == "paid":
-	case to == "review":
+	case to == "review" && status != "review": // tiền về nhưng lệch, chờ người duyệt
 		next = "review"
 	case status == "review" && t.FailureReason == reasonRejected:
 		next = "failed"
@@ -537,9 +537,6 @@ func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, 
 	}
 	if _, err := tx.Exec(ctx, `UPDATE payments SET status=$2, failure_reason=$3 WHERE id=$1`, t.paymentID, next, t.FailureReason); err != nil {
 		return err
-	}
-	if next == "review" { // chưa có kết quả, chờ người duyệt
-		return nil
 	}
 	return s.notifyPayment(ctx, tx, t.paymentID, t.ID, "payment."+next)
 }

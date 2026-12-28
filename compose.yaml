@@ -36,6 +36,7 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
     ports:
       - "127.0.0.1:8080:8080" # chỉ mở trên máy này; reverse proxy trỏ vào đây
     read_only: true

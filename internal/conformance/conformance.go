@@ -567,6 +567,24 @@ var scenarios = []scenario{
 		}
 		return k.wantPaid(ctx, o)
 	}},
+	{"Tiền về lệch, chờ người duyệt", func(k *Kit, ctx context.Context) error {
+		o, e, err := k.open(ctx, 100_000, "VND")
+		if err != nil {
+			return err
+		}
+		k.edit(func() { e.Status = "review" })
+		if err := k.deliver(ctx, k.event("payment.review", e)); err != nil {
+			return err
+		}
+		if err := k.wantUnpaid(ctx, o, "thanh toán đang chờ duyệt"); err != nil {
+			return err
+		}
+		k.edit(func() { pay(e, e.Amount) })
+		if err := k.deliver(ctx, k.event("payment.paid", e)); err != nil {
+			return err
+		}
+		return k.wantPaid(ctx, o)
+	}},
 	{"Webhook tới trước khi tạo đơn xong", func(k *Kit, ctx context.Context) error {
 		k.edit(func() { k.next, k.early = earlyWebhook, 0 })
 		o, e, err := k.open(ctx, 100_000, "VND")

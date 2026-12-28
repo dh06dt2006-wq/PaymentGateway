@@ -125,6 +125,10 @@ func (a *app) hook(sig string, body []byte) int {
 	}
 	switch m.Type {
 	case "payment.paid":
+	case "payment.review":
+		if a.bug != "giao cả khi chờ duyệt" {
+			return 200
+		}
 	case "payment.expired":
 		if a.bug == "tin hết hạn huỷ đơn đã trả" {
 			a.mu.Lock()
@@ -159,10 +163,11 @@ func (a *app) hook(sig string, body []byte) int {
 		if o.requestID != id {
 			continue
 		}
-		if p.Status != "paid" || o.times > 0 && a.bug != "giao mỗi lần có tin" {
+		early := a.bug == "giao cả khi chờ duyệt" && p.Status == "review"
+		if p.Status != "paid" && !early || o.times > 0 && a.bug != "giao mỗi lần có tin" {
 			return 200
 		}
-		if a.bug != "không so tiền" && (p.PaidAmount == nil || *p.PaidAmount != o.Amount || p.Amount != o.Amount) ||
+		if !early && a.bug != "không so tiền" && (p.PaidAmount == nil || *p.PaidAmount != o.Amount || p.Amount != o.Amount) ||
 			a.bug != "không so tiền tệ" && p.Currency != o.Currency {
 			return 200
 		}
@@ -213,6 +218,7 @@ func TestBuggyAppsFail(t *testing.T) {
 		"không so tiền":              "Nhận thiếu tiền",
 		"không so tiền tệ":           "Sai tiền tệ",
 		"tin mã đơn trong webhook":   "Sai mã đơn",
+		"giao cả khi chờ duyệt":      "Tiền về lệch, chờ người duyệt",
 		"tin hết hạn huỷ đơn đã trả": "Hết hạn rồi tiền mới về",
 		"request_id mới mỗi lần":     "Mất câu trả lời khi tạo thanh toán",
 		"báo lỗi với loại lạ":        "Loại sự kiện lạ",

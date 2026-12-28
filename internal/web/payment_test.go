@@ -378,12 +378,12 @@ func TestPaymentWrongAmount(t *testing.T) {
 	if _, body, _ := m.page("/pay/" + ok); !strings.Contains(body, "Đang kiểm tra") || strings.Contains(body, "<form") {
 		t.Error(body)
 	}
-	m.wantEvents() // chưa có kết quả thì chưa báo, càng không báo credit
+	m.wantEvents("payment.review") // báo để bên bán biết, nhưng chưa phải đã trả
 	m.rule(payment.CreditConfig{PerAmount: 1, Credits: 1})
 	if err := m.svc.ResolveReview(ctx, by, m.id, a, true, "đồng ý"); err != nil {
 		t.Fatal(err)
 	}
-	if ev := m.wantEvents("payment.paid"); *ev.PaidAmount != 40_000 || ev.Credit.Amount != 400 {
+	if ev := m.wantEvents("payment.review", "payment.paid"); *ev.PaidAmount != 40_000 || ev.Credit.Amount != 400 {
 		t.Errorf("credit phải tính lại theo số thực nhận bằng quy tắc đã khoá: %+v %+v", ev, ev.Credit)
 	}
 
@@ -403,7 +403,7 @@ func TestPaymentWrongAmount(t *testing.T) {
 	if err := m.svc.ResolveReview(ctx, by, m.id, c, false, "không nhận"); err != nil {
 		t.Fatal(err)
 	}
-	if ev := m.wantEvents("payment.paid", "payment.paid", "payment.failed"); ev.Status != "failed" || ev.FailureReason != "rejected" {
+	if ev := m.wantEvents("payment.review", "payment.paid", "payment.review", "payment.paid", "payment.review", "payment.failed"); ev.Status != "failed" || ev.FailureReason != "rejected" {
 		t.Errorf("%+v", ev)
 	}
 	m.noWallet()

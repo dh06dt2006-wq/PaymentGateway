@@ -165,6 +165,7 @@ Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 
 |---|---|
 | `payment.paid` | Đã thu tiền |
 | `payment.failed`, `payment.expired` | Chưa thu được |
+| `payment.review` | Tiền về nhưng lệch, chờ người của bạn duyệt. Đừng giao hàng; kết luận tới sau bằng `payment.paid` hoặc `payment.failed` |
 | `payment.duplicate` | Khách trả hai lần; hoàn `duplicate_amount` cho khách ở trang quản trị |
 | `refund.succeeded`, `refund.failed` | Một lần hoàn tiền có kết quả |
 | `card.saved`, `autopay.paused` | Lưu thẻ xong; lịch trừ thẻ bị dừng |

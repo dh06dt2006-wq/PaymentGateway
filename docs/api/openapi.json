@@ -1102,8 +1102,8 @@
   "webhooks": {
     "payment": {
       "post": {
-        "summary": "payment.paid, payment.failed, payment.expired, payment.duplicate",
-        "description": "payment.paid: hỏi lại GET /payments/{id} rồi mới giao hàng. payment.paid có thể tới sau failed hoặc expired khi tiền về muộn. payment.duplicate: khách trả hai lần, xem duplicate_amount.",
+        "summary": "payment.paid, payment.failed, payment.expired, payment.review, payment.duplicate",
+        "description": "payment.paid: hỏi lại GET /payments/{id} rồi mới giao hàng. payment.paid có thể tới sau failed hoặc expired khi tiền về muộn. payment.review: tiền về nhưng không khớp, đừng giao hàng; kết luận tới sau bằng payment.paid hoặc payment.failed. payment.duplicate: khách trả hai lần, xem duplicate_amount.",
         "parameters": [
           {
             "name": "X-Signature",
@@ -1145,6 +1145,7 @@
                       "payment.paid",
                       "payment.failed",
                       "payment.expired",
+                      "payment.review",
                       "payment.duplicate"
                     ]
                   },

@@ -16,6 +16,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
@@ -42,6 +43,10 @@ type Options struct {
 	AdminHost string
 	MockPay   http.Handler // trang của cổng giả lập, nil thì không mở
 	Ready     func(context.Context) error
+	Status    func(context.Context) (ops.Status, error) // trang trạng thái, nil thì không mở
+	Metrics   func(context.Context, io.Writer) error    // số liệu cho Prometheus
+	// MetricsToken rỗng: không mở /metrics.
+	MetricsToken string
 }
 
 // Handler dựng router.
@@ -61,6 +66,18 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 		}
 		io.WriteString(w, "ok")
 	})
+	if o.Status != nil {
+		st := &status{load: o.Status, log: log}
+		mux.HandleFunc("GET /status", st.page)
+		mux.HandleFunc("GET /status.json", st.page)
+	}
+	if o.Status != nil || o.Public {
+		mux.HandleFunc("GET /pay/style.css", checkoutCSS)
+	}
+	var seen traffic
+	if o.MetricsToken != "" {
+		mux.HandleFunc("GET /metrics", metrics(o.MetricsToken, &seen, o.Metrics, log))
+	}
 	if o.Public {
 		public(mux, svc, log, o.Limits, o.AdminURL)
 	}
@@ -76,7 +93,10 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 		mux.Handle("GET /mock/pay/{ref}", o.MockPay)
 		mux.Handle("POST /mock/pay/{ref}", o.MockPay)
 	}
-	return mux
+	if o.MetricsToken == "" {
+		return mux
+	}
+	return seen.count(mux)
 }
 
 func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config.Limits, adminURL string) {
@@ -93,7 +113,6 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 		http.Redirect(w, r, adminURL+"/admin/connect?"+r.URL.RawQuery, http.StatusSeeOther)
 	}))
 	mux.HandleFunc("POST /connect/token", s.connect)
-	mux.HandleFunc("GET /pay/style.css", checkoutCSS)
 	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
 	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
 	mux.HandleFunc("GET /l/{id}", s.public(s.link))

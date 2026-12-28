@@ -81,7 +81,7 @@ func (c Checker) config(r *report) {
 		r.add(Warn, "Reverse proxy", "Chưa đặt TRUSTED_PROXIES: mọi khách trông như cùng một IP và sẽ chặn lẫn nhau.")
 	}
 	if c.Cfg.Mail == nil {
-		r.add(Warn, "Email", "Chưa đặt SMTP_URL: có người đổi key cổng hay tạo API key thì không ai được báo, và mật khẩu của tài khoản mới hiện cho người vận hành thấy.")
+		r.add(Warn, "Email", "Chưa đặt SMTP_URL: có người đổi key cổng hay tạo API key thì không ai được báo, sự cố cũng không báo được, và mật khẩu của tài khoản mới hiện cho người vận hành thấy.")
 	} else {
 		r.add(OK, "Email", "Gửi qua %s", c.Cfg.Mail.Host)
 	}
@@ -176,6 +176,15 @@ func (c Checker) data(ctx context.Context, r *report) {
 	}
 	if late > 0 {
 		r.add(Bad, "Tác vụ nền", "%d webhook quá hạn hơn 10 phút chưa ai gửi. Tiến trình có ROLE=all hoặc worker đang không chạy.", late)
+	}
+	if seen, err := workerSeen(ctx, c.DB); err != nil {
+		r.add(Bad, "Tiến trình nền", "%v", err)
+	} else if seen == nil {
+		r.add(Warn, "Tiến trình nền", "Chưa chạy lần nào. Cần một tiến trình có ROLE=all hoặc worker.")
+	} else if time.Since(*seen) > workerGone {
+		r.add(Bad, "Tiến trình nền", "Đã dừng từ %s. Webhook không được gửi và lịch trừ thẻ không chạy.", vn(*seen))
+	} else {
+		r.add(OK, "Tiến trình nền", "Đang chạy")
 	}
 	st, err := Load(ctx, c.DB)
 	if err != nil {

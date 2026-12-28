@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="60">
+<title>{{if .OK}}Hoạt động bình thường{{else}}Đang có sự cố{{end}} – Trạng thái dịch vụ</title>
+<link rel="stylesheet" href="/pay/style.css">
+</head>
+<body>
+<main>
+<header><p class="payee">Trạng thái dịch vụ thanh toán</p></header>
+{{with .Notice}}<p class="note">{{.}}</p>{{end}}
+{{if .OK}}<p class="note ok" role="status"><strong>Mọi phần đang hoạt động bình thường.</strong></p>
+{{else}}<p class="note bad" role="status"><strong>Đang có sự cố.</strong></p>{{end}}
+<ul class="parts">{{range .Parts}}
+<li><strong>{{.Name}}</strong> <span class="{{if .OK}}up{{else}}down{{end}}">{{if .OK}}Bình thường{{else}}Có sự cố{{end}}</span>{{with .Note}}<p>{{.}}</p>{{end}}</li>{{end}}
+</ul>
+{{if .History}}<h1>14 ngày qua</h1>
+<ul class="parts">{{range .History}}
+<li><strong>{{.Title}}</strong><p>Từ {{time .StartedAt}}{{if .EndedAt}} đến {{time .EndedAt}}{{else}}, chưa hết{{end}}</p></li>{{end}}
+</ul>{{end}}
+<footer>Cập nhật lúc {{time .At}}, giờ Việt Nam. Trang tự tải lại mỗi phút.</footer>
+</main>
+</body>
+</html>

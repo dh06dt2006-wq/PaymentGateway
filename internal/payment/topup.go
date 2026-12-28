@@ -254,8 +254,11 @@ func (s *Service) charge(ctx context.Context, v gateway.CardVault, cfg gateway.C
 	return t, true, err
 }
 
+// Unreachable là ghi chú của lần tạo thất bại mà cổng không trả lời, khác với cổng từ chối. Bộ giám sát dựa vào nó.
+const Unreachable = "không gọi được cổng"
+
 func (s *Service) markCreateFailed(ctx context.Context, id int64, cause error) error {
-	note := "không gọi được cổng"
+	note := Unreachable
 	if r, ok := errors.AsType[*gateway.Rejection](cause); ok {
 		note = r.Error()
 		if rs := []rune(note); len(rs) > 300 {

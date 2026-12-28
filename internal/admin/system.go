@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,8 +19,8 @@ import (
 
 // System là phần của trang quản trị nói về chính bản cài này.
 type System struct {
-	Version string
-	Check   func(context.Context) []ops.Result
+	Version, PublicURL string
+	Check              func(context.Context) []ops.Result
 }
 
 type setupForm struct{ Token, Email, Name, Code, Tail string }
@@ -72,17 +75,39 @@ func (u *ui) setup(w http.ResponseWriter, r *http.Request) {
 
 func (u *ui) system(w http.ResponseWriter, r *http.Request, p page) {
 	d := struct {
-		Version string
-		Results []ops.Result
-		State   ops.State
-	}{Version: u.sys.Version, Results: u.sys.Check(r.Context())}
+		Version   string
+		Results   []ops.Result
+		State     ops.State
+		Status    string // địa chỉ trang trạng thái
+		Notice    string
+		Incidents []ops.Incident
+	}{Version: u.sys.Version, Results: u.sys.Check(r.Context()), Status: u.sys.PublicURL + "/status"}
 	var err error
-	if d.State, err = ops.Load(r.Context(), u.db); err != nil {
+	if d.State, err = ops.Load(r.Context(), u.db); err == nil {
+		d.Notice, err = ops.Notice(r.Context(), u.db)
+	}
+	if err == nil {
+		d.Incidents, err = ops.Incidents(store.System(r.Context()), u.db, 0, 30*24*time.Hour)
+	}
+	if err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
 	p.Nav, p.Data = "system", d
 	u.render(w, r, http.StatusOK, "system.html", p)
+}
+
+func (u *ui) setNotice(w http.ResponseWriter, r *http.Request, p page) {
+	text := strings.TrimSpace(r.PostFormValue("notice"))
+	if utf8.RuneCountInString(text) > 500 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		u.fail(w, r, p, account.Error("Thông báo dài tối đa 500 ký tự."))
+		return
+	}
+	if err := ops.SetNotice(r.Context(), u.db, p.User.Actor(), text); err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	done(w, r, "/admin/system", "noticed")
 }
 
 func (u *ui) ackRestore(w http.ResponseWriter, r *http.Request, p page) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -36,6 +37,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/jobs"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/mail"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
@@ -251,13 +253,17 @@ func run() error {
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()
 		hooks := notify.New(db, cfg.Box, cfg.AllowPrivateWebhooks, log)
-		o := web.Options{Limits: cfg.Limits, AdminURL: cfg.AdminURL, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
+		o := web.Options{Limits: cfg.Limits, AdminURL: cfg.AdminURL, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping, MetricsToken: cfg.MetricsToken,
+			Metrics: func(ctx context.Context, w io.Writer) error { return ops.Metrics(ctx, db, w) }}
+		if o.Public {
+			o.Status = func(ctx context.Context) (ops.Status, error) { return ops.PublicStatus(ctx, db) }
+		}
 		if cfg.Role.Is(config.RoleAdmin) {
 			acc := account.New(db, cfg.UserKeys)
 			if cfg.Mail != nil {
 				acc.UseLinks(cfg.AdminURL)
 			}
-			o.Admin = admin.Handler(db, svc, acc, rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
+			o.Admin = admin.Handler(db, svc, acc, rec, hooks, admin.System{Version: currentVersion(), PublicURL: cfg.PublicURL, Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
 		}
 		var background []func(context.Context)
 		if cfg.Role.Is(config.RoleWorker) { // chạy nhiều bản được: mỗi việc do đúng một bản nhận
@@ -266,6 +272,7 @@ func run() error {
 				func(ctx context.Context) { jobs.Autopay(ctx, svc, log) },
 				func(ctx context.Context) { jobs.Refunds(ctx, svc, log) },
 				func(ctx context.Context) { jobs.Deliver(ctx, hooks, log) },
+				func(ctx context.Context) { ops.Watch(ctx, db, log) },
 				func(ctx context.Context) { mail.Run(ctx, db, cfg.Mail, log) },
 			}
 		}
