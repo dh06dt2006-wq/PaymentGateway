@@ -124,13 +124,13 @@ func TestResetTwoFactorAndNotices(t *testing.T) {
 		t.Error("tự gỡ của mình", code)
 	}
 
-	// Đổi tên miền ở merchant a: chỉ người quản trị của a nhận email.
+	// Đổi tên miền ở merchant a: người chỉ quản trị a không nhận email của b.
 	e.sql(`DELETE FROM mails`)
 	e.must(e.svc.SetReturnOrigins(e.ctx, audit.CLI, e.ids["b"], []string{"https://b.example"}))
 	e.must(e.svc.SetReturnOrigins(e.ctx, audit.CLI, e.ids["a"], []string{"https://a.example"}))
 	var to, subject string
 	e.must(e.db.QueryRow(e.ctx, `SELECT string_agg(recipient, ','), string_agg(subject, ',') FROM mails`).Scan(&to, &subject))
-	if to != a.email || !strings.Contains(subject, "Shop a") {
+	if to != root.email+","+root.email+","+a.email || strings.Count(subject, "Shop a") != 2 {
 		t.Error(to, subject)
 	}
 }

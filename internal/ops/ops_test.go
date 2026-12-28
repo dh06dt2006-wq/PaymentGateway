@@ -35,7 +35,7 @@ func TestCheckAndVerify(t *testing.T) {
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
 	svc := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)
-	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "A")
+	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "A", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestVerifySecretsKeepsData(t *testing.T) {
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
 	old := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)
-	id, err := old.CreateMerchant(ctx, audit.CLI, "a", "A")
+	id, err := old.CreateMerchant(ctx, audit.CLI, "a", "A", "")
 	if err != nil {
 		t.Fatal(err)
 	}

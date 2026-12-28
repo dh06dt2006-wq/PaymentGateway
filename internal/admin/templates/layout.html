@@ -42,6 +42,7 @@
 </nav>
 {{end}}
 <main{{if not .User.ConfirmedAt}} class="narrow"{{end}}>
+{{if .Merchant}}{{with .Merchant.SupportEnds}}<p class="note warn">Bạn đang vào hỗ trợ, được phép đến {{time .}}. Merchant thấy từng trang bạn mở.</p>{{end}}{{end}}
 {{if .Msg}}<p class="note ok" role="status">{{.Msg}}</p>{{end}}
 {{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
 {{template "main" .}}

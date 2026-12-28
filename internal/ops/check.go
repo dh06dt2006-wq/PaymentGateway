@@ -81,7 +81,7 @@ func (c Checker) config(r *report) {
 		r.add(Warn, "Reverse proxy", "Chưa đặt TRUSTED_PROXIES: mọi khách trông như cùng một IP và sẽ chặn lẫn nhau.")
 	}
 	if c.Cfg.Mail == nil {
-		r.add(Warn, "Email", "Chưa đặt SMTP_URL: có người đổi key cổng hay tạo API key thì không ai được báo.")
+		r.add(Warn, "Email", "Chưa đặt SMTP_URL: có người đổi key cổng hay tạo API key thì không ai được báo, và mật khẩu của tài khoản mới hiện cho người vận hành thấy.")
 	} else {
 		r.add(OK, "Email", "Gửi qua %s", c.Cfg.Mail.Host)
 	}

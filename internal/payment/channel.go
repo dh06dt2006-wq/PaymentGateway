@@ -43,9 +43,14 @@ func uniqueViolation(err error, constraint string) bool {
 	return errors.As(err, &pe) && pe.Code == "23505" && (constraint == "" || pe.ConstraintName == constraint)
 }
 
-func (s *Service) CreateMerchant(ctx context.Context, by audit.Actor, code, name string) (id int64, err error) {
+// CreateMerchant tạo merchant và giao quyền Quản trị cho tài khoản owner. owner rỗng thì chưa ai vào được
+// ngoài lệnh trên máy chủ.
+func (s *Service) CreateMerchant(ctx context.Context, by audit.Actor, code, name, owner string) (id int64, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		id, err = CreateMerchantTx(ctx, tx, by, code, name)
+		if err == nil && owner != "" {
+			err = account.AddOwner(ctx, tx, by, id, owner)
+		}
 		return err
 	})
 	return id, err

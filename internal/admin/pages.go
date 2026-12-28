@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"encoding/csv"
 	"net/http"
 	"net/url"
@@ -20,16 +21,20 @@ import (
 // ---- Nền tảng ----
 
 type homeData struct {
-	Merchants  []account.Merchant
-	Code, Name string
-	State      ops.State // chỉ nạp cho quản trị nền tảng
+	Merchants         []account.Merchant
+	Code, Name, Owner string
+	State             ops.State // chỉ nạp cho quản trị nền tảng
 }
 
 func (u *ui) home(w http.ResponseWriter, r *http.Request, p page) { u.showHome(w, r, p, homeData{}) }
 
 func (u *ui) showHome(w http.ResponseWriter, r *http.Request, p page, d homeData) {
 	var err error
-	if d.Merchants, err = u.acc.Merchants(r.Context(), p.User); err != nil {
+	list := u.acc.Merchants
+	if p.User.IsPlatformAdmin {
+		list = u.acc.AllMerchants
+	}
+	if d.Merchants, err = list(r.Context(), p.User); err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
@@ -51,8 +56,8 @@ func statusFor(p page) int {
 }
 
 func (u *ui) createMerchant(w http.ResponseWriter, r *http.Request, p page) {
-	d := homeData{Code: r.PostFormValue("code"), Name: r.PostFormValue("name")}
-	if _, err := u.svc.CreateMerchant(r.Context(), p.User.Actor(), d.Code, d.Name); err != nil {
+	d := homeData{Code: r.PostFormValue("code"), Name: r.PostFormValue("name"), Owner: strings.TrimSpace(r.PostFormValue("owner"))}
+	if _, err := u.svc.CreateMerchant(r.Context(), p.User.Actor(), d.Code, d.Name, cmp.Or(d.Owner, p.User.Email)); err != nil {
 		var ok bool
 		if p.Err, ok = userError(err); !ok {
 			u.fail(w, r, p, err)
@@ -61,17 +66,17 @@ func (u *ui) createMerchant(w http.ResponseWriter, r *http.Request, p page) {
 		u.showHome(w, r, p, d)
 		return
 	}
+	if d.Owner != "" && !strings.EqualFold(d.Owner, p.User.Email) {
+		done(w, r, "/admin/", "saved")
+		return
+	}
 	done(w, r, "/admin/m/"+d.Code+"/channels", "saved")
 }
 
 func (u *ui) merchantEnabled(w http.ResponseWriter, r *http.Request, p page) {
-	m, ok, err := u.acc.Access(r.Context(), p.User, r.PathValue("m"))
-	if err == nil && !ok {
-		u.notFound(w, r, p)
-		return
-	}
+	id, err := u.svc.MerchantID(r.Context(), r.PathValue("m"))
 	if err == nil {
-		err = u.svc.SetMerchantEnabled(r.Context(), p.User.Actor(), m.ID, r.PostFormValue("on") == "1")
+		err = u.svc.SetMerchantEnabled(r.Context(), p.User.Actor(), id, r.PostFormValue("on") == "1")
 	}
 	if err != nil {
 		u.fail(w, r, p, err)
@@ -97,6 +102,9 @@ func (u *ui) users(w http.ResponseWriter, r *http.Request, p page) {
 				u.fail(w, r, p, err)
 				return
 			}
+		} else if d.Password == "" {
+			done(w, r, "/admin/users", "linked")
+			return
 		}
 	}
 	u.showUsers(w, r, p, d)
@@ -119,6 +127,10 @@ func (u *ui) userAction(w http.ResponseWriter, r *http.Request, p page) {
 	case "reset":
 		var pw string
 		if pw, err = u.acc.ResetPassword(r.Context(), p.User.Actor(), id); err == nil {
+			if pw == "" {
+				done(w, r, "/admin/users", "linked")
+				return
+			}
 			u.showUsers(w, r, p, usersData{Email: r.PostFormValue("email"), Password: pw})
 			return
 		}
@@ -569,7 +581,9 @@ func (u *ui) members(w http.ResponseWriter, r *http.Request, p page) {
 	d := struct {
 		Members []account.Member
 		Email   string
-	}{}
+		Support *account.Support
+		Hours   []int
+	}{Hours: account.SupportHours}
 	var err error
 	if r.Method == http.MethodPost {
 		d.Email = r.PostFormValue("email")
@@ -587,8 +601,54 @@ func (u *ui) members(w http.ResponseWriter, r *http.Request, p page) {
 		u.fail(w, r, p, err)
 		return
 	}
+	if d.Support, err = u.acc.ActiveSupport(r.Context(), p.Merchant.ID); err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
 	p.Nav, p.Data = "members", d
 	u.render(w, r, statusFor(p), "members.html", p)
+}
+
+func (u *ui) support(w http.ResponseWriter, r *http.Request, p page) {
+	var err error
+	switch r.PathValue("action") {
+	case "grant":
+		hours, _ := strconv.Atoi(r.PostFormValue("hours"))
+		err = u.acc.GrantSupport(r.Context(), p.User.Actor(), p.Merchant.ID, account.Role(r.PostFormValue("role")), hours)
+	case "revoke":
+		err = u.acc.RevokeSupport(r.Context(), p.User.Actor(), p.Merchant.ID)
+	default:
+		u.notFound(w, r, p)
+		return
+	}
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	done(w, r, p.base()+"/members", "saved")
+}
+
+// setPassword mở bằng link gửi qua email, không cần đăng nhập.
+func (u *ui) setPassword(w http.ResponseWriter, r *http.Request) {
+	d := struct{ Token, Email string }{Token: r.FormValue("token")}
+	var err error
+	if d.Email, err = u.acc.LinkEmail(r.Context(), d.Token); err == nil && r.Method == http.MethodPost {
+		if r.PostFormValue("new") != r.PostFormValue("again") {
+			err = account.Error("Hai lần nhập mật khẩu không khớp.")
+		} else if err = u.acc.SetPassword(r.Context(), d.Token, r.PostFormValue("new")); err == nil {
+			http.Redirect(w, r, "/admin/login?msg=password", http.StatusSeeOther)
+			return
+		}
+	}
+	p := page{Data: d}
+	if err != nil {
+		var ok bool
+		if p.Err, ok = userError(err); !ok {
+			u.fail(w, r, page{}, err)
+			return
+		}
+	}
+	u.render(w, r, statusFor(p), "set_password.html", p)
 }
 
 func (u *ui) removeMember(w http.ResponseWriter, r *http.Request, p page) {
@@ -597,7 +657,7 @@ func (u *ui) removeMember(w http.ResponseWriter, r *http.Request, p page) {
 		u.fail(w, r, p, err)
 		return
 	}
-	if id == p.User.ID && !p.User.IsPlatformAdmin { // vừa tự gỡ mình
+	if id == p.User.ID { // vừa tự gỡ mình
 		done(w, r, "/admin/", "removed")
 		return
 	}

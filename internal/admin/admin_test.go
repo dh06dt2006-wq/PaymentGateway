@@ -74,7 +74,7 @@ func setup(t *testing.T) *env {
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
 	for _, code := range []string{"a", "b"} {
-		id, err := e.svc.CreateMerchant(e.ctx, audit.CLI, code, "Shop "+code)
+		id, err := e.svc.CreateMerchant(e.ctx, audit.CLI, code, "Shop "+code, "")
 		e.must(err)
 		e.must(e.svc.SetWallet(e.ctx, audit.CLI, id, true))
 		_, err = e.svc.CreateChannel(e.ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
@@ -102,9 +102,18 @@ func (e *env) login(role account.Role) *browser {
 	email := string(role) + "x@example.com"
 	pw, err := e.acc.CreateUser(e.ctx, audit.CLI, email, role == "")
 	e.must(err)
-	if role != "" {
+	if role == "" { // chủ của cả hai merchant
+		e.must(e.acc.SetMember(e.ctx, audit.CLI, e.ids["a"], email, account.Admin))
+		e.must(e.acc.SetMember(e.ctx, audit.CLI, e.ids["b"], email, account.Admin))
+	} else {
 		e.must(e.acc.SetMember(e.ctx, audit.CLI, e.ids["a"], email, role))
 	}
+	return e.browser(email, pw)
+}
+
+// browser đăng nhập lần đầu và thiết lập hai bước.
+func (e *env) browser(email, pw string) *browser {
+	e.Helper()
 	jar, _ := cookiejar.New(nil)
 	b := &browser{env: e, c: &http.Client{Jar: jar}}
 	code, body := b.post("/admin/login", "email", email, "password", pw)

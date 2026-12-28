@@ -54,7 +54,7 @@ func TestMoMoFlow(t *testing.T) {
 	fake := &momoFake{}
 	svc := payment.New(db, gateway.NewRegistry(momo.NewWith(false, fake)), secret.LocalBox(keys), srv.URL, log)
 	h = Handler(svc, log, options(nil))
-	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a")
+	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}

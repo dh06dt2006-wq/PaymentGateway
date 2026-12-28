@@ -209,6 +209,22 @@ func (s *Service) ResetTOTP(ctx context.Context, by audit.Actor, id int64) error
 		if err != nil {
 			return err
 		}
+		foreign, err := s.guard(ctx, tx, by, id, email)
+		if err != nil {
+			return err
+		}
+		if foreign { // người vận hành có thể biết mật khẩu cũ từ lúc tạo tài khoản
+			_, hash, err := newPassword()
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE admin_users SET password_hash=$2 WHERE id=$1`, id, hash); err != nil {
+				return err
+			}
+			if err := s.sendLink(ctx, tx, id, email); err != nil {
+				return err
+			}
+		}
 		for _, q := range []string{`DELETE FROM recovery_codes WHERE user_id=$1`, `DELETE FROM admin_sessions WHERE user_id=$1`} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err

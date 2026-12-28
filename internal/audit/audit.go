@@ -51,8 +51,9 @@ var notices = map[string]string{
 	"api_key.create": "API key mới", "api_key.revoke": "API key bị thu hồi",
 	"webhook.update": "URL webhook bị đổi", "webhook.replace_secret": "Khoá ký webhook bị đổi",
 	"return_origins.set": "Tên miền quay về bị đổi", "credit_rule.set": "Quy tắc credit bị đổi", "credit_rule.remove": "Quy tắc credit ngừng dùng",
-	"merchant.wallet": "Chế độ giữ số dư bị đổi", "merchant.embed": "Quyền nhúng trang thanh toán bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ",
-	"debit.refund": "Hoàn lại một lần trừ số dư", "review.approve": "Duyệt giao dịch lệch tiền",
+	"merchant.wallet": "Chế độ giữ số dư bị đổi", "merchant.embed": "Quyền nhúng trang thanh toán bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ", "member.login_reset": "Cách đăng nhập của một thành viên bị đặt lại",
+	"support.grant": "Người vận hành được cho vào hỗ trợ",
+	"debit.refund":  "Hoàn lại một lần trừ số dư", "review.approve": "Duyệt giao dịch lệch tiền",
 	"user.reset_password": "Mật khẩu của bạn bị đặt lại", "user.change_password": "Mật khẩu của bạn đã đổi",
 	"user.totp_enable": "Đã bật xác thực hai bước", "user.totp_reset": "Xác thực hai bước của bạn bị gỡ", "user.recovery_code": "Mã dự phòng của bạn vừa được dùng để đăng nhập",
 }

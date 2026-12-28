@@ -8,7 +8,8 @@
 <div class="scroll"><table>
 <thead><tr><th>Tên</th><th>Mã</th><th>Quyền của bạn</th><th>Tình trạng</th>{{if $platform}}<th></th>{{end}}</tr></thead>
 <tbody>{{range .Data.Merchants}}<tr>
-  <td><a href="/admin/m/{{.Code}}{{if not .Wallet}}/payments{{end}}">{{.Name}}</a></td><td><code>{{.Code}}</code></td><td>{{role .Role}}</td>
+  <td>{{if .Role}}<a href="/admin/m/{{.Code}}{{if not .Wallet}}/payments{{end}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><code>{{.Code}}</code></td>
+  <td>{{if .SupportEnds}}Hỗ trợ đến {{time .SupportEnds}}{{else if .Role}}{{role .Role}}{{else}}<small>Không vào được</small>{{end}}</td>
   <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}</td>
   {{if $platform}}<td class="right"><form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form></td>{{end}}
 </tr>{{end}}</tbody></table></div>
@@ -18,8 +19,10 @@
 <form method="post" action="/admin/merchants" class="row">
   <label>Tên <input name="name" value="{{.Data.Name}}" required></label>
   <label>Mã <input name="code" value="{{.Data.Code}}" pattern="[a-z0-9][a-z0-9\-]*" maxlength="50" title="Chữ thường, số và dấu gạch ngang" required></label>
+  <label>Email người quản trị <input type="email" name="owner" value="{{.Data.Owner}}" placeholder="{{.User.Email}}"></label>
   <button>Tạo merchant</button>
 </form>
+<p class="hint">Để trống email thì bạn là người quản trị. Merchant của bên khác thì nhập tài khoản của họ: bạn sẽ không thấy cấu hình cổng và API key, muốn vào xem giúp thì họ phải cho phép ở trang Thành viên.</p>
 <p class="hint">Khoá merchant sẽ ngừng mọi API key của họ. Webhook của giao dịch đang chờ vẫn được xử lý.</p>
 {{end}}
 {{end}}

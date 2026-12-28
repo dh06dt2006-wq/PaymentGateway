@@ -53,7 +53,7 @@ func (p page) Can(role string) bool {
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
 	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.",
-	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
@@ -78,6 +78,8 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("POST /admin/login", u.login)
 	mux.HandleFunc("GET /admin/setup", u.setup)
 	mux.HandleFunc("POST /admin/setup", u.setup)
+	mux.HandleFunc("GET /admin/set-password", u.setPassword)
+	mux.HandleFunc("POST /admin/set-password", u.setPassword)
 	mux.HandleFunc("GET /admin/{$}", u.user(u.home))
 	mux.HandleFunc("POST /admin/logout", u.logout)
 	mux.HandleFunc("GET /admin/2fa", u.twoFactor)
@@ -168,6 +170,7 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"GET /admin/m/{m}/members", account.Admin, u.members},
 		{"POST /admin/m/{m}/members", account.Admin, u.sensitive(u.members)},
 		{"POST /admin/m/{m}/members/{id}/remove", account.Admin, u.sensitive(u.removeMember)},
+		{"POST /admin/m/{m}/support/{action}", account.Admin, u.sensitive(u.support)},
 		{"GET /admin/m/{m}/audit", account.Admin, u.audit},
 	}
 }
@@ -218,6 +221,12 @@ func (u *ui) merchant(need account.Role, next pageFunc) http.HandlerFunc {
 			return
 		}
 		p.Merchant = &m
+		if m.SupportEnds != nil {
+			if err := u.acc.LogSupport(store.Merchant(r.Context(), m.ID), p.User.Actor(), m.ID, r.Method, r.URL.Path); err != nil {
+				u.fail(w, r, p, err)
+				return
+			}
+		}
 		if !m.Role.Allows(need) {
 			p.Err = "Bạn không có quyền thực hiện thao tác này."
 			u.render(w, r, http.StatusForbidden, "error.html", p)
@@ -395,7 +404,7 @@ var funcs = template.FuncMap{
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
-		"member.set": "Đặt thành viên", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
+		"member.set": "Đặt thành viên", "member.login_reset": "Đặt lại cách đăng nhập của thành viên", "support.grant": "Cho người vận hành vào hỗ trợ", "support.revoke": "Đóng quyền hỗ trợ", "support.access": "Người hỗ trợ mở trang", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
 		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "keys.replace": "Đổi khoá riêng của merchant", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",

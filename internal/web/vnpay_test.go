@@ -36,7 +36,7 @@ func TestVNPayFlow(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	svc := payment.New(db, gateway.NewRegistry(vnpay.New(false)), secret.LocalBox(keys), srv.URL, log)
 	h = Handler(svc, log, options(nil))
-	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a")
+	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}

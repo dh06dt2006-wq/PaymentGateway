@@ -66,7 +66,7 @@ func MarkBackup(ctx context.Context, db *pgxpool.Pool, at time.Time, verified bo
 // AfterRestore đưa dữ liệu vừa khôi phục về trạng thái an toàn trước khi chạy lại. Database lúc này
 // không biết gì về những việc xảy ra sau mốc sao lưu, nên:
 //   - tạm dừng mọi lịch trừ thẻ: kỳ này có thể đã trừ rồi, chạy tiếp là trừ khách lần hai;
-//   - huỷ mọi phiên đăng nhập: người bị khoá sau mốc đó có thể vào lại được.
+//   - huỷ mọi phiên đăng nhập: người bị khoá sau mốc đó có thể vào lại được; link đặt mật khẩu và quyền hỗ trợ cũng vậy.
 //
 // API key đã thu hồi sau mốc đó cũng sống lại, nhưng không tự tắt được vì không biết key nào.
 func AfterRestore(ctx context.Context, db *pgxpool.Pool, taken time.Time) (paused int64, err error) {
@@ -76,8 +76,10 @@ func AfterRestore(ctx context.Context, db *pgxpool.Pool, taken time.Time) (pause
 			return err
 		}
 		paused = tag.RowsAffected()
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions`); err != nil {
-			return err
+		for _, q := range []string{`DELETE FROM admin_sessions`, `DELETE FROM password_links`, `UPDATE support_grants SET revoked_at=now() WHERE revoked_at IS NULL`} {
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
 		}
 		// Bản vừa dùng hiển nhiên là có và khôi phục được, nhưng chính nó thì chưa ghi điều đó.
 		for key, at := range map[string]time.Time{keyRestored: taken, keyBackup: taken, keyVerified: time.Now()} {

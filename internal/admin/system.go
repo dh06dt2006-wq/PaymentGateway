@@ -36,8 +36,11 @@ func (u *ui) setup(w http.ResponseWriter, r *http.Request) {
 			err = account.Error("8 ký tự cuối của khoá chính không đúng. Mở bản sao bạn vừa cất, không mở file trên máy chủ, để chắc bản sao dùng được.")
 		default:
 			err = u.acc.FinishSetup(store.System(ctx), f.Token, f.Email, v("password"), func(tx pgx.Tx, by audit.Actor) error {
-				_, err := payment.CreateMerchantTx(ctx, tx, by, f.Code, f.Name)
-				return err
+				id, err := payment.CreateMerchantTx(ctx, tx, by, f.Code, f.Name)
+				if err != nil {
+					return err
+				}
+				return account.AddOwner(ctx, tx, by, id, by.Name)
 			})
 		}
 		if err == nil {

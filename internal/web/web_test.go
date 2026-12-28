@@ -80,7 +80,7 @@ func setup(t *testing.T) *env {
 func (e *env) merchant(code string) *merchant {
 	e.Helper()
 	ctx := store.System(context.Background())
-	id, err := e.svc.CreateMerchant(ctx, audit.CLI, code, code)
+	id, err := e.svc.CreateMerchant(ctx, audit.CLI, code, code, "")
 	if err != nil {
 		e.Fatal(err)
 	}

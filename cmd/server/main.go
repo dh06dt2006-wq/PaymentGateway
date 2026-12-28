@@ -47,8 +47,10 @@ const usage = `Cách dùng: server [lệnh]
   check            tự kiểm tra cấu hình, database, khoá chính, đường mạng
   setup-link       in link thiết lập lần đầu, khi chưa có tài khoản nào
   create-admin     -email; tạo quản trị nền tảng, in mật khẩu một lần
+  reset-password   -email; in mật khẩu mới một lần
   reset-2fa        -email; gỡ xác thực hai bước khi mất điện thoại
-  create-merchant  -code -name
+  create-merchant  -code -name [-email]; email là tài khoản có quyền Quản trị ở merchant này
+  add-member       -merchant -email; cho tài khoản quyền Quản trị ở merchant
   create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
   set-webhook      -merchant -url; lần đầu in ra khoá ký webhook
@@ -108,7 +110,7 @@ func run() error {
 		return f(store.System(ctx), cfg, args)
 	}
 	switch cmd {
-	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys", "replace-key":
+	case "serve", "create-admin", "reset-2fa", "reset-password", "add-member", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys", "replace-key":
 	default:
 		return errors.New(usage)
 	}
@@ -141,17 +143,20 @@ func run() error {
 	serveCtx := ctx
 	ctx = store.System(ctx) // lệnh trên máy chủ; dịch vụ thì tự đặt phạm vi cho từng yêu cầu
 	var merchantID int64
-	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins", "replace-key"}, cmd) {
+	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins", "replace-key", "add-member"}, cmd) {
 		if merchantID, err = svc.MerchantID(ctx, *merchant); err != nil {
 			return err
 		}
 	}
 	switch cmd {
 	case "create-merchant":
-		if _, err := svc.CreateMerchant(ctx, audit.CLI, *code, *name); err != nil {
+		if _, err := svc.CreateMerchant(ctx, audit.CLI, *code, *name, *email); err != nil {
 			return err
 		}
 		fmt.Println("đã tạo merchant", *code)
+		if *email == "" {
+			fmt.Fprintln(os.Stderr, "Chưa ai vào được trang quản trị của merchant này. Cho quyền bằng: add-member -merchant", *code, "-email <email>")
+		}
 	case "create-api-key":
 		n := payment.NewAPIKey{Name: *name, Scopes: list(*scopes), Bearer: *bearer, AllowedIPs: list(*ips), ValidFor: time.Duration(*days) * 24 * time.Hour}
 		for _, v := range list(*limits) {
@@ -218,6 +223,22 @@ func run() error {
 		}
 		fmt.Println("mật khẩu:", pw)
 		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.AdminURL+"/admin/")
+	case "add-member":
+		if err := account.New(db, cfg.UserKeys).SetMember(ctx, audit.CLI, merchantID, *email, account.Admin); err != nil {
+			return err
+		}
+		fmt.Println("đã cho quyền Quản trị")
+	case "reset-password":
+		acc := account.New(db, cfg.UserKeys)
+		id, err := acc.UserID(ctx, *email)
+		if err != nil {
+			return err
+		}
+		pw, err := acc.ResetPassword(ctx, audit.CLI, id)
+		if err != nil {
+			return err
+		}
+		fmt.Println("mật khẩu:", pw)
 	case "reset-2fa":
 		acc := account.New(db, cfg.UserKeys)
 		id, err := acc.UserID(ctx, *email)
@@ -236,7 +257,11 @@ func run() error {
 		hooks := notify.New(db, cfg.Box, cfg.AllowPrivateWebhooks, log)
 		o := web.Options{Limits: cfg.Limits, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
 		if cfg.Role.Is(config.RoleAdmin) {
-			o.Admin = admin.Handler(db, svc, account.New(db, cfg.UserKeys), rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
+			acc := account.New(db, cfg.UserKeys)
+			if cfg.Mail != nil {
+				acc.UseLinks(cfg.AdminURL)
+			}
+			o.Admin = admin.Handler(db, svc, acc, rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
 		}
 		var background []func(context.Context)
 		if cfg.Role.Is(config.RoleWorker) { // chạy nhiều bản được: mỗi việc do đúng một bản nhận

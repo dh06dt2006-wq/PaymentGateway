@@ -69,6 +69,8 @@ func TestSweepPages(t *testing.T) {
 				switch {
 				case m[2] == "m":
 					return m[1] + "/" + merchant
+				case m[1] == "support":
+					return "support/revoke"
 				case m[2] == "part":
 					return m[1] + "/origins"
 				case ids[m[1]] == "":
