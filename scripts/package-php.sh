@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Đóng gói plugin WooCommerce và SDK PHP: scripts/package-php.sh <phiên bản> <thư mục ra>
+# Cùng mã nguồn và cùng tham số thì luôn ra cùng một file.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=${1#v} out=$2
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || { echo "phiên bản không hợp lệ" >&2; exit 1; }
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+
+plugin=$stage/paymentgateway-woocommerce
+mkdir -p "$plugin/sdk" "$stage/paymentgateway-php"
+cp -R plugins/woocommerce/{paymentgateway-woocommerce.php,uninstall.php,README.md,includes,assets} "$plugin/"
+sed -i "s/^ \* Version: .*/ * Version: $version/" "$plugin/paymentgateway-woocommerce.php"
+grep -q "^ \* Version: $version$" "$plugin/paymentgateway-woocommerce.php"
+# Đổi namespace của SDK trong plugin, để plugin khác mang bản SDK khác không đụng nhau.
+for f in sdk/php/src/*.php; do
+	sed 's/^namespace PaymentGateway;$/namespace PaymentGatewayWoo\\Sdk;/' "$f" >"$plugin/sdk/$(basename "$f")"
+	grep -q '^namespace PaymentGatewayWoo\\Sdk;$' "$plugin/sdk/$(basename "$f")"
+done
+cp -R sdk/php/{composer.json,README.md,src} "$stage/paymentgateway-php/"
+
+find "$stage" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
+TZ=UTC find "$stage" -exec touch -d "@${SOURCE_DATE_EPOCH:-315532800}" {} + # zip không ghi được trước năm 1980
+for name in paymentgateway-woocommerce paymentgateway-php; do
+	rm -f "$out/$name-$version.zip"
+	(cd "$stage" && find "$name" -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$out/$name-$version.zip" -@)
+	echo "$out/$name-$version.zip"
+done

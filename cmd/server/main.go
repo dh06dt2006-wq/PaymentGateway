@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,8 @@ const usage = `Cách dùng: server [lệnh]
   create-merchant  -code -name
   create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
+  set-webhook      -merchant -url; lần đầu in ra khoá ký webhook
+  set-origins      -merchant -origins https://shop.example,…; tên miền khách được quay về
   conformance      -app -webhook [-listen] [-base] [-quiet]; kiểm tra một plugin bằng core giả, không cần database
   healthcheck      kiểm tra dịch vụ đang chạy trên máy này
   rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS
@@ -102,10 +105,12 @@ func run() error {
 		return f(ctx, cfg, args)
 	}
 	switch cmd {
-	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "rotate-keys":
+	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys":
 	default:
 		return errors.New(usage)
 	}
+	hookURL := fs.String("url", "", "nơi ứng dụng nhận webhook")
+	origins := fs.String("origins", "", "tên miền khách được quay về, dạng https://shop.example, cách nhau bằng dấu phẩy")
 	fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -131,7 +136,7 @@ func run() error {
 	svc := payment.New(db, gateway.NewRegistry(providers...), cfg.Keys, cfg.PublicURL, log)
 
 	var merchantID int64
-	if cmd == "create-api-key" || cmd == "create-channel" {
+	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins"}, cmd) {
 		if merchantID, err = svc.MerchantID(ctx, *merchant); err != nil {
 			return err
 		}
@@ -172,6 +177,22 @@ func run() error {
 			return err
 		}
 		fmt.Println("webhook URL:", svc.WebhookURL(ch))
+	case "set-webhook":
+		secret, err := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log).SetURL(ctx, audit.CLI, merchantID, *hookURL)
+		if err != nil {
+			return err
+		}
+		if secret == "" {
+			fmt.Fprintln(os.Stderr, "đã đổi địa chỉ, khoá ký giữ nguyên")
+			return nil
+		}
+		fmt.Println(secret)
+		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, khoá này không xem lại được.")
+	case "set-origins":
+		if err := svc.SetReturnOrigins(ctx, audit.CLI, merchantID, list(*origins)); err != nil {
+			return err
+		}
+		fmt.Println("đã lưu")
 	case "rotate-keys":
 		n, err := svc.RotateKeys(ctx, audit.CLI)
 		if err != nil {
