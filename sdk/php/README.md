@@ -1,0 +1,61 @@
+# SDK PHP cho PaymentGateway
+
+Ký yêu cầu, tạo và xem thanh toán, kiểm tra webhook. Cần PHP 7.4 trở lên và `ext-curl`, không kéo theo thư viện nào.
+
+## Cài
+
+Tải `paymentgateway-php-….zip` ở trang phát hành, giải nén vào `lib/paymentgateway-php`, rồi:
+
+```sh
+composer config repositories.paymentgateway path lib/paymentgateway-php
+composer require paymentgateway/sdk:@dev
+```
+
+## Tạo thanh toán
+
+```php
+use PaymentGateway\Client;
+use PaymentGateway\Money;
+
+$pay = new Client('https://pay.example.com', getenv('PAYMENTGATEWAY_API_KEY'));
+
+$p = $pay->createPayment([
+    'request_id' => 'order-1042',                       // theo mã đơn, gửi lại vẫn là một thanh toán
+    'amount'     => Money::toMinor('100000', 'VND'),    // đơn vị nhỏ nhất, không dùng số thực
+    'currency'   => 'VND',
+    'return_url' => 'https://shop.example/xong',
+]);
+header('Location: ' . $p['checkout_url']);
+```
+
+Mất câu trả lời thì SDK tự gửi lại một lần. Vẫn lỗi thì ném `PaymentGateway\Error`; `isTemporary()` cho biết gửi lại sau có ích hay không.
+
+## Nhận webhook
+
+```php
+use PaymentGateway\SignatureError;
+use PaymentGateway\Webhook;
+
+try {
+    $event = Webhook::parse($_SERVER['HTTP_X_SIGNATURE'] ?? '', file_get_contents('php://input'), getenv('PAYMENTGATEWAY_WEBHOOK_SECRET'));
+} catch (SignatureError $e) {
+    http_response_code(401);
+    exit;
+}
+if ($event['type'] === 'payment.paid') {
+    $p = $pay->getPayment($event['data']['id']);        // luôn hỏi lại, đừng tin nội dung tin
+    // Tìm đơn theo $p['request_id'], rồi:
+    if (Client::isPaid($p, 'order-1042', 100000, 'VND')) {
+        // Đánh dấu đã trả bằng một câu lệnh chỉ thành công một lần:
+        // UPDATE orders SET paid = 1 WHERE id = ? AND paid = 0
+    }
+}
+```
+
+Ví dụ chạy được: `examples/php/app.php` trong mã nguồn. Phần chưa có hàm riêng thì gọi `$pay->call('GET', '/api/v1/…')`; danh sách ở `docs/api/openapi.json`.
+
+## Kiểm thử
+
+```sh
+php sdk/php/tests/run.php
+```
