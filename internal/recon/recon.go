@@ -169,9 +169,13 @@ func (s *Service) StartAPI(ctx context.Context, by audit.Actor, ch payment.Chann
 		return 0, err
 	}
 	var id int64
+	status := "running"
+	if !s.pay.CanCallProviders() { // worker sẽ nhận ở Tick
+		status = "queued"
+	}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO recon_runs (merchant_id, channel_id, source, trigger, status, period_from, period_to, created_by)
-			VALUES ($1,$2,'api','manual','running',$3,$4,$5) RETURNING id`, ch.MerchantID, ch.ID, from, to, by.Name).Scan(&id); err != nil {
+			VALUES ($1,$2,'api','manual',$6,$3,$4,$5) RETURNING id`, ch.MerchantID, ch.ID, from, to, by.Name, status).Scan(&id); err != nil {
 			return busy(err)
 		}
 		return audit.Write(ctx, tx, by, ch.MerchantID, "recon.start", fmt.Sprintf("lượt %d", id), "API, kênh "+ch.Code)
@@ -179,7 +183,9 @@ func (s *Service) StartAPI(ctx context.Context, by audit.Actor, ch payment.Chann
 	if err != nil {
 		return 0, err
 	}
-	s.launch(ch.MerchantID, id, s.runAPI)
+	if status == "running" {
+		s.launch(ch.MerchantID, id, s.runAPI)
+	}
 	return id, nil
 }
 
@@ -524,23 +530,37 @@ func (s *Service) Tick(ctx context.Context, now time.Time, at time.Duration) err
 	if _, err := s.db.Exec(ctx, `DELETE FROM recon_runs WHERE status='draft' AND created_at < now() - interval '1 day'`); err != nil {
 		return err
 	}
+	if err := s.claim(ctx, `UPDATE recon_runs SET status='running', heartbeat_at=now() WHERE id IN (
+		SELECT DISTINCT ON (r.channel_id) r.id FROM recon_runs r WHERE r.status='queued'
+		AND NOT EXISTS (SELECT 1 FROM recon_runs x WHERE x.channel_id = r.channel_id AND x.status='running') ORDER BY r.channel_id, r.id)
+		AND status='queued' RETURNING merchant_id, id`); err != nil {
+		return err
+	}
 	y, m, d := now.In(vnTime).Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, vnTime)
 	if at < 0 || now.Before(today.Add(at)) {
 		return nil
 	}
 	// Mọi kênh có giao dịch hôm qua, kể cả kênh đã tắt.
-	rows, err := s.db.Query(ctx, `INSERT INTO recon_runs (merchant_id, channel_id, source, trigger, status, period_from, period_to, created_by)
+	return s.claim(ctx, `INSERT INTO recon_runs (merchant_id, channel_id, source, trigger, status, period_from, period_to, created_by)
 		SELECT c.merchant_id, c.id, 'api', 'daily', 'running', $1, $2, 'lịch hằng ngày' FROM channels c
 		WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.channel_id = c.id AND coalesce(t.paid_at, t.created_at) >= $1 AND coalesce(t.paid_at, t.created_at) < $2)
 		AND (SELECT count(*) FROM recon_runs r WHERE r.channel_id = c.id AND r.trigger = 'daily' AND r.period_from = $1 AND r.period_to = $2) < $3
 		ON CONFLICT DO NOTHING RETURNING merchant_id, id`, today.AddDate(0, 0, -1), today, dailyAttempts)
+}
+
+// claim chạy câu lệnh nhận việc rồi khởi chạy các lượt vừa nhận được.
+func (s *Service) claim(ctx context.Context, sql string, args ...any) error {
+	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {
 		return err
 	}
 	type key struct{ Merchant, ID int64 }
 	started, err := pgx.CollectRows(rows, pgx.RowToStructByPos[key])
 	if err != nil {
+		if busy(err) == errBusy { // bản khác vừa nhận trước
+			return nil
+		}
 		return err
 	}
 	for _, k := range started {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
 const (
@@ -107,8 +108,8 @@ type Summary struct {
 }
 
 // VerifyData kiểm tra dữ liệu đọc được trọn vẹn bằng khoá chính hiện có.
-func VerifyData(ctx context.Context, db *pgxpool.Pool, svc *payment.Service) (s Summary, err error) {
-	if _, err := svc.VerifySecrets(ctx); err != nil {
+func VerifyData(ctx context.Context, db *pgxpool.Pool, svc *payment.Service, users *secret.Keyring) (s Summary, err error) {
+	if _, err := svc.VerifySecrets(ctx, users); err != nil {
 		return s, err
 	}
 	var off int64

@@ -79,8 +79,8 @@ func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt 
 				break
 			}
 		}
-		if err := svc.CleanNonces(ctx); err != nil && ctx.Err() == nil {
-			log.Error("dọn nonce lỗi", "err", err)
+		if err := svc.Clean(ctx); err != nil && ctx.Err() == nil {
+			log.Error("dọn dữ liệu tạm lỗi", "err", err)
 		}
 		if err := rec.Tick(ctx, time.Now(), reconAt); err != nil && ctx.Err() == nil {
 			log.Error("lịch đối soát lỗi", "err", err)

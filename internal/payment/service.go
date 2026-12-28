@@ -51,11 +51,15 @@ var vnTime = time.FixedZone("ICT", 7*3600)
 type Service struct {
 	db        *pgxpool.Pool
 	providers gateway.Registry
-	keys      *secret.Keyring
+	box       *secret.Box
 	publicURL string
 	log       *slog.Logger
 }
 
-func New(db *pgxpool.Pool, providers gateway.Registry, keys *secret.Keyring, publicURL string, log *slog.Logger) *Service {
-	return &Service{db: db, providers: providers, keys: keys, publicURL: publicURL, log: log}
+func New(db *pgxpool.Pool, providers gateway.Registry, box *secret.Box, publicURL string, log *slog.Logger) *Service {
+	return &Service{db: db, providers: providers, box: box, publicURL: publicURL, log: log}
 }
+
+// CanCallProviders: tiến trình được mở khoá của merchant để gọi cổng. Trang quản trị chạy riêng thì không,
+// và phải nhờ tiến trình worker.
+func (s *Service) CanCallProviders() bool { return s.box.CanOpen() }

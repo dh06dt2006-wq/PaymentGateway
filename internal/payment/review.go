@@ -23,7 +23,8 @@ func (t Transaction) CanApprove() bool {
 	return t.Status == "review" && t.PaidAmount != nil && *t.PaidAmount > 0 && t.PaidCurrency == t.Currency
 }
 
-// SyncNow hỏi lại cổng ngay theo yêu cầu của người vận hành.
+// SyncNow hỏi lại cổng theo yêu cầu của người vận hành. Tiến trình không gọi được cổng thì xếp hàng cho
+// worker làm; khi đó trạng thái trả về vẫn là trạng thái cũ.
 func (s *Service) SyncNow(ctx context.Context, by audit.Actor, merchantID int64, ref string) (Transaction, error) {
 	t, err := s.GetTransaction(ctx, merchantID, ref)
 	if err != nil {
@@ -33,6 +34,10 @@ func (s *Service) SyncNow(ctx context.Context, by audit.Actor, merchantID int64,
 		return t, errf(CodeInvalid, "giao dịch đã chốt")
 	}
 	if err := audit.Write(ctx, s.db, by, merchantID, "transaction.sync", ref, ""); err != nil {
+		return t, err
+	}
+	if !s.CanCallProviders() {
+		_, err := s.db.Exec(ctx, `UPDATE transactions SET sync_requested_at=now() WHERE id=$1`, t.ID)
 		return t, err
 	}
 	if err := s.sync(ctx, t, "admin:"+by.Name); err != nil {

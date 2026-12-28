@@ -62,14 +62,14 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.mock = mock.New("http://x")
-	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), k, "http://x", log)
+	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), secret.LocalBox(k), "http://x", log)
 	e.acc = account.New(e.db, k)
 	e.kr = k
-	e.hook = notify.New(e.db, k, true, log)
+	e.hook = notify.New(e.db, secret.LocalBox(k), true, log)
 	ctx, cancel := context.WithCancel(e.ctx)
 	e.rec = recon.New(ctx, e.db, e.svc, log)
 	t.Cleanup(func() { cancel(); e.rec.Wait() })
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, System{Version: "v-test", Check: ops.Checker{DB: e.db, Svc: e.svc, Cfg: appconfig.Config{PublicURL: "http://127.0.0.1:1"}}.Run}, false, log))
+	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, System{Version: "v-test", Check: ops.Checker{DB: e.db, Svc: e.svc, Cfg: appconfig.Config{Box: secret.LocalBox(k), PublicURL: "http://127.0.0.1:1"}}.Run}, false, log))
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
 	for _, code := range []string{"a", "b"} {

@@ -39,6 +39,7 @@ func currentVersion() string {
 // Các lệnh cho kịch bản cài đặt, sao lưu và nâng cấp ở deploy/private.
 var opsCommands = map[string]func(ctx context.Context, cfg config.Config, args []string) error{
 	"check":         runCheck,
+	"public-key":    publicKey,
 	"setup-link":    setupLink,
 	"backup-seal":   backupSeal,
 	"backup-open":   backupOpen,
@@ -67,7 +68,7 @@ func runCheck(ctx context.Context, cfg config.Config, _ []string) error {
 }
 
 func newChecker(db *pgxpool.Pool, cfg config.Config) ops.Checker {
-	return ops.Checker{DB: db, Cfg: cfg, Svc: payment.New(db, nil, cfg.Keys, cfg.PublicURL, nil)}
+	return ops.Checker{DB: db, Cfg: cfg, Svc: payment.New(db, nil, cfg.Box, cfg.PublicURL, nil)}
 }
 
 func setupLink(ctx context.Context, cfg config.Config, _ []string) error {
@@ -76,16 +77,31 @@ func setupLink(ctx context.Context, cfg config.Config, _ []string) error {
 		return err
 	}
 	defer db.Close()
-	token, err := account.New(db, cfg.Keys).NewSetupToken(ctx)
+	token, err := account.New(db, cfg.UserKeys).NewSetupToken(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Println(cfg.PublicURL + "/admin/setup?token=" + token)
+	fmt.Println(cfg.AdminURL + "/admin/setup?token=" + token)
 	fmt.Fprintf(os.Stderr, "Link dùng được một lần, trong %d phút. Đừng gửi cho người khác.\n", int(account.SetupTTL.Minutes()))
 	return nil
 }
 
+// Bản sao lưu dùng khoá suy ra từ MASTER_KEYS. Bản trung tâm dùng KMS thì sao lưu bằng công cụ của database.
+var errNoMaster = errors.New("lệnh này cần MASTER_KEYS")
+
+// publicKey in giá trị MASTER_PUBLIC_KEY cho tiến trình ROLE=admin.
+func publicKey(_ context.Context, cfg config.Config, _ []string) error {
+	if cfg.Keys == nil {
+		return errNoMaster
+	}
+	fmt.Println(cfg.Keys.PublicKey())
+	return nil
+}
+
 func backupSeal(_ context.Context, cfg config.Config, _ []string) error {
+	if cfg.Keys == nil {
+		return errNoMaster
+	}
 	return cfg.Keys.SealBackup(os.Stdout, os.Stdin, currentVersion(), time.Now())
 }
 
@@ -95,6 +111,9 @@ func backupOpen(_ context.Context, cfg config.Config, args []string) error {
 	info := fs.Bool("info", false, "chỉ in thông tin của bản sao lưu")
 	fs.Parse(args)
 	if !*info {
+		if cfg.Keys == nil {
+			return errNoMaster
+		}
 		_, err := cfg.Keys.OpenBackup(os.Stdout, os.Stdin)
 		return err
 	}
@@ -146,7 +165,7 @@ func verifyData(ctx context.Context, cfg config.Config, args []string) error {
 		return err
 	}
 	defer db.Close()
-	s, err := ops.VerifyData(ctx, db, payment.New(db, nil, cfg.Keys, cfg.PublicURL, nil))
+	s, err := ops.VerifyData(ctx, db, payment.New(db, nil, cfg.Box, cfg.PublicURL, nil), cfg.UserKeys)
 	if err != nil {
 		return err
 	}

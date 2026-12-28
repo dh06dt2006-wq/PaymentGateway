@@ -51,15 +51,15 @@ func aad(merchantID int64) string { return fmt.Sprintf("merchant:%d:webhook_secr
 
 type Service struct {
 	db           *pgxpool.Pool
-	keys         *secret.Keyring
+	box          *secret.Box
 	client       *http.Client
 	allowPrivate bool
 	log          *slog.Logger
 }
 
 // New: allowPrivate cho phép http và địa chỉ nội bộ, chỉ dùng khi mọi merchant đều tin cậy.
-func New(db *pgxpool.Pool, keys *secret.Keyring, allowPrivate bool, log *slog.Logger) *Service {
-	return &Service{db: db, keys: keys, client: safehttp.Client(timeout, allowPrivate), allowPrivate: allowPrivate, log: log}
+func New(db *pgxpool.Pool, box *secret.Box, allowPrivate bool, log *slog.Logger) *Service {
+	return &Service{db: db, box: box, client: safehttp.Client(timeout, allowPrivate), allowPrivate: allowPrivate, log: log}
 }
 
 type envelope struct {
@@ -119,7 +119,10 @@ func (s *Service) SetURL(ctx context.Context, by audit.Actor, merchantID int64, 
 		}
 		if raw != "" && sec == "" {
 			newSecret = "whsec_" + rand.Text() + rand.Text()
-			sec = s.keys.Encrypt(newSecret, aad(merchantID))
+			var err error
+			if sec, err = s.box.Seal(ctx, tx, merchantID, newSecret, aad(merchantID)); err != nil {
+				return err
+			}
 		}
 		if old == raw && newSecret == "" {
 			return nil
@@ -140,8 +143,12 @@ func (s *Service) SetURL(ctx context.Context, by audit.Actor, merchantID int64, 
 func (s *Service) ReplaceSecret(ctx context.Context, by audit.Actor, merchantID int64) (string, error) {
 	sec := "whsec_" + rand.Text() + rand.Text()
 	return sec, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		enc, err := s.box.Seal(ctx, tx, merchantID, sec, aad(merchantID))
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret_old=webhook_secret, webhook_secret_old_until=now() + make_interval(secs => $3),
-			webhook_secret=$2 WHERE id=$1`, merchantID, s.keys.Encrypt(sec, aad(merchantID)), overlap.Seconds()); err != nil {
+			webhook_secret=$2 WHERE id=$1`, merchantID, enc, overlap.Seconds()); err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, "webhook.replace_secret", "webhook", "")
@@ -158,13 +165,13 @@ func (s *Service) DropOldSecret(ctx context.Context, by audit.Actor, merchantID 
 	})
 }
 
-// RotateKeys mã hoá lại khoá ký của mọi merchant bằng khoá chính đang hoạt động.
-func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, error) {
+// Reseal niêm phong lại khoá ký chưa dùng khoá hiện tại của merchant. merchantID 0 là mọi merchant.
+func Reseal(ctx context.Context, tx pgx.Tx, box *secret.Box, merchantID int64, dryRun bool) (int, error) {
 	type row struct {
 		ID          int64
 		Secret, Old string
 	}
-	rows, _ := tx.Query(ctx, `SELECT id, webhook_secret, webhook_secret_old FROM merchants WHERE webhook_secret <> '' ORDER BY id FOR UPDATE`)
+	rows, _ := tx.Query(ctx, `SELECT id, webhook_secret, webhook_secret_old FROM merchants WHERE webhook_secret <> '' AND ($1::bigint = 0 OR id=$1) ORDER BY id FOR UPDATE`, merchantID)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
 		return 0, err
@@ -176,7 +183,7 @@ func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, erro
 			if *v == "" {
 				continue
 			}
-			enc, changed, err := keys.Reseal(*v, aad(r.ID))
+			enc, changed, err := box.Reseal(ctx, tx, r.ID, *v, aad(r.ID), dryRun)
 			if err != nil {
 				return 0, fmt.Errorf("khoá webhook của merchant %d: %w", r.ID, err)
 			}
@@ -185,10 +192,12 @@ func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (int, erro
 		if !dirty {
 			continue
 		}
+		if n++; dryRun {
+			continue
+		}
 		if _, err := tx.Exec(ctx, `UPDATE merchants SET webhook_secret=$2, webhook_secret_old=$3 WHERE id=$1`, r.ID, r.Secret, r.Old); err != nil {
 			return 0, err
 		}
-		n++
 	}
 	return n, nil
 }
@@ -333,7 +342,7 @@ func (s *Service) send(ctx context.Context, j job) string {
 		if enc == "" {
 			continue
 		}
-		key, err := s.keys.Decrypt(enc, aad(j.MerchantID))
+		key, err := s.box.Open(ctx, s.db, j.MerchantID, enc, aad(j.MerchantID))
 		if err != nil {
 			s.log.Error("không giải mã được khoá webhook", "merchant", j.MerchantID, "err", err)
 			return "lỗi cấu hình khoá ký"

@@ -93,7 +93,7 @@ func TestDirectFlowProviderDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := payment.New(m.db, gateway.NewRegistry(rejecting{m.mock}), k, m.url, slog.New(slog.DiscardHandler))
+	svc := payment.New(m.db, gateway.NewRegistry(rejecting{m.mock}), secret.LocalBox(k), m.url, slog.New(slog.DiscardHandler))
 	for range 2 {
 		p, _, err := svc.CreatePayment(context.Background(), payment.Caller{MerchantID: m.id}, payment.PaymentRequest{RequestID: "x", Amount: 5000, Currency: "VND", Flow: "direct", Channel: "main"})
 		if err != nil || p.Status != "failed" || p.FailureReason != "create_failed" || p.Next != nil {

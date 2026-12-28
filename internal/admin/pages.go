@@ -333,7 +333,11 @@ func (u *ui) sync(w http.ResponseWriter, r *http.Request, p page) {
 		u.txError(w, r, p, err, "")
 		return
 	}
-	done(w, r, p.base()+"/t/"+ref, "synced")
+	msg := "synced"
+	if !u.svc.CanCallProviders() {
+		msg = "asked"
+	}
+	done(w, r, p.base()+"/t/"+ref, msg)
 }
 
 func (u *ui) review(w http.ResponseWriter, r *http.Request, p page) {

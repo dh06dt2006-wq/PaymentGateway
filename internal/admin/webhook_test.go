@@ -15,11 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
@@ -161,16 +160,12 @@ func TestWebhookDelivery(t *testing.T) {
 	raw := func(b byte) string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(string(b), 32))) }
 	both, err := secret.ParseKeyring("k2:" + raw('b') + ",k1:" + raw(0))
 	e.must(err)
-	e.must(pgx.BeginFunc(e.ctx, e.db, func(tx pgx.Tx) error {
-		n, err := notify.RotateKeys(e.ctx, tx, both)
-		if n != 1 {
-			t.Error("số khoá đã đổi", n)
-		}
-		return err
-	}))
+	if n, err := payment.New(e.db, nil, secret.LocalBox(both), "http://x", nil).RotateKeys(e.ctx, audit.CLI, both); err != nil || n == 0 {
+		t.Fatal(n, err)
+	}
 	only, err := secret.ParseKeyring("k2:" + raw('b'))
 	e.must(err)
-	e.hook = notify.New(e.db, only, true, slog.New(slog.DiscardHandler))
+	e.hook = notify.New(e.db, secret.LocalBox(only), true, slog.New(slog.DiscardHandler))
 	e.must(e.hook.Ping(e.ctx, audit.CLI, e.ids["a"]))
 	e.deliver()
 	if last := rcv.got[len(rcv.got)-1]; last.Type != "ping" || rcv.badSig != 0 {
@@ -188,7 +183,7 @@ func TestWebhookDelivery(t *testing.T) {
 func TestWebhookBlocksPrivateNetwork(t *testing.T) {
 	e := setup(t)
 	rcv := newReceiver(t)
-	strict := notify.New(e.db, e.kr, false, slog.New(slog.DiscardHandler))
+	strict := notify.New(e.db, secret.LocalBox(e.kr), false, slog.New(slog.DiscardHandler))
 	for _, u := range []string{rcv.URL, "http://example.com", "https://user:pw@example.com", "ftp://x", "https://"} {
 		if _, err := strict.SetURL(e.ctx, audit.CLI, e.ids["a"], u); err == nil {
 			t.Error("chấp nhận", u)

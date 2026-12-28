@@ -18,8 +18,11 @@ import (
 
 type Config struct {
 	DatabaseURL string
-	Keys        *secret.Keyring
+	Keys        *secret.Keyring // khoá chính; nil khi tiến trình này không được giữ
+	UserKeys    *secret.Keyring // mã hoá khoá xác thực hai bước; nil ở tiến trình không có trang quản trị
+	Box         *secret.Box     // niêm phong và mở bí mật của merchant
 	PublicURL   string
+	AdminURL    string // địa chỉ trang quản trị, mặc định trùng PublicURL
 	ListenAddr  string
 	EnableMock  bool
 	Production  bool
@@ -95,7 +98,7 @@ func loadSecret(name string) (string, error) {
 
 func Load() (Config, error) {
 	secrets := map[string]string{}
-	for _, name := range []string{"DATABASE_URL", "MASTER_KEYS", "SMTP_URL"} {
+	for _, name := range []string{"DATABASE_URL", "MASTER_KEYS", "ADMIN_KEYS", "KMS_TOKEN", "SMTP_URL"} {
 		v, err := loadSecret(name)
 		if err != nil {
 			return Config{}, err
@@ -150,23 +153,87 @@ func Load() (Config, error) {
 		}
 		c.ReconAt = time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
 	}
-	var err error
-	if c.Keys, err = secret.ParseKeyring(secrets["MASTER_KEYS"]); err != nil {
-		return c, fmt.Errorf("MASTER_KEYS: %w", err)
+	if err := c.loadKeys(secrets); err != nil {
+		return c, err
 	}
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return c, errors.New("PUBLIC_URL phải là URL http(s) đầy đủ")
 	}
+	c.AdminURL = cmp.Or(strings.TrimRight(os.Getenv("ADMIN_URL"), "/"), c.PublicURL)
+	a, err := url.Parse(c.AdminURL)
+	if err != nil || a.Host == "" || a.Path != "" && c.AdminURL != c.PublicURL || (a.Scheme != "http" && a.Scheme != "https") {
+		return c, errors.New("ADMIN_URL phải là URL http(s) đầy đủ, không kèm đường dẫn")
+	}
 	if c.Production {
 		if c.EnableMock {
 			return c, errors.New("không được bật ENABLE_MOCK ở production")
 		}
-		if u.Scheme != "https" {
-			return c, errors.New("PUBLIC_URL phải dùng https ở production")
+		if u.Scheme != "https" || a.Scheme != "https" {
+			return c, errors.New("PUBLIC_URL và ADMIN_URL phải dùng https ở production")
 		}
 	}
 	return c, nil
+}
+
+// loadKeys giao cho mỗi tiến trình đúng phần khoá nó cần. Trang quản trị nhập được key của cổng nhưng không
+// đọc lại được, nên chiếm được trang quản trị chưa phải là lấy được key của mọi merchant.
+func (c *Config) loadKeys(secrets map[string]string) (err error) {
+	kms, public := os.Getenv("KMS_URL"), os.Getenv("MASTER_PUBLIC_KEY")
+	if raw := secrets["MASTER_KEYS"]; raw != "" {
+		if c.Role == RoleAdmin {
+			return errors.New("ROLE=admin không được giữ MASTER_KEYS: thay bằng MASTER_PUBLIC_KEY (in ra bằng lệnh public-key) và ADMIN_KEYS")
+		}
+		if c.Keys, err = secret.ParseKeyring(raw); err != nil {
+			return fmt.Errorf("MASTER_KEYS: %w", err)
+		}
+	}
+	var w secret.Wrapper
+	switch {
+	case kms != "":
+		token := func() (string, error) { return secrets["KMS_TOKEN"], nil }
+		if path := os.Getenv("KMS_TOKEN_FILE"); path != "" {
+			token = secret.TokenFile(path)
+		} else if secrets["KMS_TOKEN"] == "" {
+			return errors.New("KMS_URL cần đi cùng KMS_TOKEN_FILE hoặc KMS_TOKEN")
+		}
+		if w, err = secret.NewTransit(kms, token); err != nil {
+			return fmt.Errorf("KMS_URL: %w", err)
+		}
+		if c.Keys != nil { // đang chuyển từ MASTER_KEYS sang KMS
+			w = secret.WithOld(w, c.Keys.Wrapper())
+		}
+	case c.Role == RoleAdmin:
+		if w, err = secret.ParsePublicKey(public); err != nil {
+			return fmt.Errorf("MASTER_PUBLIC_KEY: %w", err)
+		}
+	case c.Keys == nil:
+		return errors.New("thiếu MASTER_KEYS (hoặc KMS_URL)")
+	default:
+		w = c.Keys.Wrapper()
+	}
+	host, _ := os.Hostname()
+	c.Box = secret.NewBox(w, c.Keys, string(c.Role)+"@"+host, c.Role == RoleAdmin)
+
+	admin := secrets["ADMIN_KEYS"]
+	switch {
+	case c.Role == RolePublic || c.Role == RoleWorker:
+		if admin != "" {
+			return fmt.Errorf("ROLE=%s không cần ADMIN_KEYS, hãy bỏ đi", c.Role)
+		}
+	case admin != "":
+		if secrets["MASTER_KEYS"] != "" { // tài khoản tạo trước khi có ADMIN_KEYS còn mã hoá bằng MASTER_KEYS
+			admin += "," + secrets["MASTER_KEYS"]
+		}
+		if c.UserKeys, err = secret.ParseKeyring(admin); err != nil {
+			return fmt.Errorf("ADMIN_KEYS (id phải khác các id trong MASTER_KEYS): %w", err)
+		}
+	case c.Keys != nil:
+		c.UserKeys = c.Keys
+	default:
+		return errors.New("thiếu ADMIN_KEYS")
+	}
+	return nil
 }
 
 func ListenAddr() string {

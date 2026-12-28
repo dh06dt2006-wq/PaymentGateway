@@ -143,7 +143,7 @@ func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gate
 	var p gateway.Provider
 	var cfg gateway.Config
 	if err == nil {
-		p, cfg, err = s.open(ch)
+		p, cfg, err = s.open(ctx, ch)
 	}
 	if err != nil {
 		s.log.Error("không mở được kênh cho webhook", "channel", channelUID, "err", err)
@@ -208,11 +208,12 @@ var DefaultPollPolicy = PollPolicy{MinAge: 2 * time.Minute, Interval: 5 * time.M
 // PollPending hỏi lại cổng các giao dịch chờ, để mất webhook không làm mất tiền.
 func (s *Service) PollPending(ctx context.Context, pol PollPolicy) (int, error) {
 	// Đặt last_checked_at ngay lúc nhận việc để các bản chạy song song không trùng nhau.
-	rows, err := s.db.Query(ctx, `UPDATE transactions SET last_checked_at=now() WHERE id IN (
-		SELECT id FROM transactions WHERE status='pending'
+	rows, err := s.db.Query(ctx, `UPDATE transactions SET last_checked_at=now(), sync_requested_at=NULL WHERE id IN (
+		SELECT id FROM (SELECT id FROM transactions WHERE sync_requested_at IS NOT NULL ORDER BY sync_requested_at, id LIMIT $3 FOR UPDATE SKIP LOCKED) asked
+		UNION ALL SELECT id FROM (SELECT id FROM transactions WHERE status='pending' AND sync_requested_at IS NULL
 		AND created_at <= now() - make_interval(secs => $1)
 		AND (last_checked_at IS NULL OR last_checked_at <= now() - make_interval(secs => $2))
-		ORDER BY last_checked_at NULLS FIRST, id LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING id`,
+		ORDER BY last_checked_at NULLS FIRST, id LIMIT $3 FOR UPDATE SKIP LOCKED) due) RETURNING id`,
 		pol.MinAge.Seconds(), pol.Interval.Seconds(), pol.Batch)
 	if err != nil {
 		return 0, err
@@ -259,7 +260,7 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 	if err != nil {
 		return r, err
 	}
-	p, cfg, err := s.open(ch)
+	p, cfg, err := s.open(ctx, ch)
 	if err != nil {
 		return r, err
 	}

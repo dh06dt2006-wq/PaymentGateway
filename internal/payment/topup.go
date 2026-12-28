@@ -161,7 +161,7 @@ func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (
 	if r.CardID != "" && card.Status != CardActive {
 		return t, false, errf(CodeInvalid, "thẻ chưa lưu xong hoặc đã gỡ")
 	}
-	p, cfg, err := s.open(ch)
+	p, cfg, err := s.open(ctx, ch)
 	if err != nil {
 		return t, false, err
 	}

@@ -227,7 +227,7 @@ func (s *Service) UserID(ctx context.Context, email string) (id int64, err error
 }
 
 // RotateKeys mã hoá lại khoá xác thực hai bước bằng khoá chính đang hoạt động.
-func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (n int, err error) {
+func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring, dryRun bool) (n int, err error) {
 	rows, _ := tx.Query(ctx, `SELECT id, totp_secret FROM admin_users WHERE totp_secret <> '' ORDER BY id FOR UPDATE`)
 	type row struct {
 		ID  int64
@@ -242,10 +242,12 @@ func RotateKeys(ctx context.Context, tx pgx.Tx, keys *secret.Keyring) (n int, er
 		if !changed {
 			continue
 		}
+		if n++; dryRun {
+			continue
+		}
 		if _, err := tx.Exec(ctx, `UPDATE admin_users SET totp_secret=$2 WHERE id=$1`, r.ID, enc); err != nil {
 			return n, err
 		}
-		n++
 	}
 	return n, err
 }

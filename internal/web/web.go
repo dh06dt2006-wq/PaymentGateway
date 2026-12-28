@@ -33,11 +33,13 @@ type server struct {
 
 // Options chọn phần nào của dịch vụ được mở trên tiến trình này.
 type Options struct {
-	Limits  config.Limits
-	Public  bool         // API, trang khách, webhook từ cổng
-	Admin   http.Handler // giao diện quản trị, nil thì không mở
-	MockPay http.Handler // trang của cổng giả lập, nil thì không mở
-	Ready   func(context.Context) error
+	Limits config.Limits
+	Public bool         // API, trang khách, webhook từ cổng
+	Admin  http.Handler // giao diện quản trị, nil thì không mở
+	// AdminHost khác rỗng: trang quản trị chỉ mở ở tên miền này, và tên miền này không có gì khác.
+	AdminHost string
+	MockPay   http.Handler // trang của cổng giả lập, nil thì không mở
+	Ready     func(context.Context) error
 }
 
 // Handler dựng router.
@@ -61,8 +63,12 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 		public(mux, svc, log, o.Limits)
 	}
 	if o.Admin != nil {
-		mux.Handle("/admin/", o.Admin)
-		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", http.StatusFound))
+		host := o.AdminHost // rỗng là mọi tên miền
+		mux.Handle(host+"/admin/", o.Admin)
+		mux.Handle("GET "+host+"/{$}", http.RedirectHandler("/admin/", http.StatusFound))
+		if host != "" {
+			mux.Handle(host+"/", http.NotFoundHandler())
+		}
 	}
 	if o.MockPay != nil {
 		mux.Handle("GET /mock/pay/{ref}", o.MockPay)

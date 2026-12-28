@@ -1,10 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
 func TestScaleOptions(t *testing.T) {
@@ -58,5 +61,47 @@ func TestSecretFiles(t *testing.T) {
 	t.Setenv("MASTER_KEYS_FILE", dir+"/khong-co")
 	if _, err := Load(); err == nil {
 		t.Error("thiếu file phải báo")
+	}
+}
+
+// S8: mỗi tiến trình chỉ được cầm phần khoá nó cần.
+func TestKeysPerRole(t *testing.T) {
+	master := secret.NewKeyring("k1")
+	b64 := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+	t.Setenv("DATABASE_URL", "x")
+	t.Setenv("PUBLIC_URL", "https://pay.example")
+	all := []string{"ROLE", "MASTER_KEYS", "MASTER_PUBLIC_KEY", "ADMIN_KEYS", "KMS_URL", "KMS_TOKEN", "ADMIN_URL"}
+	for name, c := range map[string]struct {
+		env  map[string]string
+		ok   bool
+		open bool
+		user bool
+	}{
+		"một tiến trình":                     {map[string]string{"MASTER_KEYS": "k1:" + b64(1)}, true, true, true},
+		"admin đúng cách":                    {map[string]string{"ROLE": "admin", "MASTER_PUBLIC_KEY": master.PublicKey(), "ADMIN_KEYS": "a1:" + b64(2), "ADMIN_URL": "https://quantri.example"}, true, false, true},
+		"admin cầm khoá chính":               {map[string]string{"ROLE": "admin", "MASTER_KEYS": "k1:" + b64(1), "MASTER_PUBLIC_KEY": master.PublicKey(), "ADMIN_KEYS": "a1:" + b64(2)}, false, false, false},
+		"admin thiếu khoá công khai":         {map[string]string{"ROLE": "admin", "ADMIN_KEYS": "a1:" + b64(2)}, false, false, false},
+		"admin thiếu ADMIN_KEYS":             {map[string]string{"ROLE": "admin", "MASTER_PUBLIC_KEY": master.PublicKey()}, false, false, false},
+		"worker":                             {map[string]string{"ROLE": "worker", "MASTER_KEYS": "k1:" + b64(1)}, true, true, false},
+		"worker cầm khoá của trang quản trị": {map[string]string{"ROLE": "worker", "MASTER_KEYS": "k1:" + b64(1), "ADMIN_KEYS": "a1:" + b64(2)}, false, false, false},
+		"worker dùng KMS":                    {map[string]string{"ROLE": "worker", "KMS_URL": "https://vault.example/v1/transit/keys/pgw", "KMS_TOKEN": "t"}, true, true, false},
+		"admin dùng KMS":                     {map[string]string{"ROLE": "admin", "KMS_URL": "https://vault.example/v1/transit/keys/pgw", "KMS_TOKEN": "t", "ADMIN_KEYS": "a1:" + b64(2)}, true, false, true},
+		"KMS thiếu token":                    {map[string]string{"ROLE": "worker", "KMS_URL": "https://vault.example/v1/transit/keys/pgw"}, false, false, false},
+		"không có khoá nào":                  {map[string]string{}, false, false, false},
+		"trùng id":                           {map[string]string{"MASTER_KEYS": "k1:" + b64(1), "ADMIN_KEYS": "k1:" + b64(2)}, false, false, false},
+		"ADMIN_URL có đường dẫn":             {map[string]string{"MASTER_KEYS": "k1:" + b64(1), "ADMIN_URL": "https://a.example/x"}, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, k := range all {
+				t.Setenv(k, c.env[k])
+			}
+			got, err := Load()
+			if (err == nil) != c.ok {
+				t.Fatal(err)
+			}
+			if c.ok && (got.Box.CanOpen() != c.open || (got.UserKeys != nil) != c.user) {
+				t.Error(got.Box.CanOpen(), got.UserKeys != nil)
+			}
+		})
 	}
 }

@@ -100,7 +100,10 @@ func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID i
 	if !n.Bearer {
 		id := rand.Text()
 		key = signedPrefix + id + "_" + rand.Text() + rand.Text()
-		e := s.keys.Encrypt(key, keyAAD(id))
+		e, err := s.box.Seal(ctx, s.db, merchantID, key, keyAAD(id))
+		if err != nil {
+			return "", err
+		}
 		keyID, enc, how = &id, &e, "ký yêu cầu"
 	}
 	var expires *time.Time
@@ -218,7 +221,7 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 		return c, err
 	}
 	if enc != nil {
-		if err := s.checkSignature(ctx, c.APIKeyID, *enc, cr); err != nil {
+		if err := s.checkSignature(ctx, c, *enc, cr); err != nil {
 			return Caller{}, err
 		}
 	}
@@ -236,7 +239,7 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 	return c, nil
 }
 
-func (s *Service) checkSignature(ctx context.Context, id int64, enc string, cr Credentials) error {
+func (s *Service) checkSignature(ctx context.Context, c Caller, enc string, cr Credentials) error {
 	ts, err := strconv.ParseInt(cr.Timestamp, 10, 64)
 	if err != nil {
 		return errf(CodeUnauthorized, "X-Timestamp phải là số giây Unix")
@@ -244,9 +247,9 @@ func (s *Service) checkSignature(ctx context.Context, id int64, enc string, cr C
 	if len(cr.Nonce) < 16 || len(cr.Nonce) > 64 || strings.ContainsFunc(cr.Nonce, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return errf(CodeUnauthorized, "X-Nonce phải là chuỗi ngẫu nhiên từ 16 đến 64 ký tự")
 	}
-	key, err := s.keys.Decrypt(enc, keyAAD(cr.KeyID))
+	key, err := s.box.Open(ctx, s.db, c.MerchantID, enc, keyAAD(cr.KeyID))
 	if err != nil {
-		return fmt.Errorf("khoá ký của API key %d: %w", id, err)
+		return fmt.Errorf("khoá ký của API key %d: %w", c.APIKeyID, err)
 	}
 	if !hmac.Equal([]byte(SignRequest(key, cr.Timestamp, cr.Nonce, cr.Method, cr.URI, cr.Body)), []byte(cr.Signature)) {
 		return errf(CodeUnauthorized, "chữ ký không đúng")
@@ -254,7 +257,7 @@ func (s *Service) checkSignature(ctx context.Context, id int64, enc string, cr C
 	if d := time.Since(time.Unix(ts, 0)); d > clockSkew || d < -clockSkew {
 		return errf(CodeUnauthorized, "X-Timestamp lệch quá 5 phút, hãy chỉnh lại đồng hồ máy chủ")
 	}
-	tag, err := s.db.Exec(ctx, `INSERT INTO api_nonces (api_key_id, nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, cr.Nonce)
+	tag, err := s.db.Exec(ctx, `INSERT INTO api_nonces (api_key_id, nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING`, c.APIKeyID, cr.Nonce)
 	if err != nil {
 		return err
 	}
@@ -264,9 +267,12 @@ func (s *Service) checkSignature(ctx context.Context, id int64, enc string, cr C
 	return nil
 }
 
-// CleanNonces xoá nonce đã quá xa so với độ lệch giờ cho phép.
-func (s *Service) CleanNonces(ctx context.Context) error {
+// Clean xoá nonce đã quá xa so với độ lệch giờ cho phép, và nhật ký mở khoá cũ hơn 90 ngày.
+func (s *Service) Clean(ctx context.Context) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM api_nonces WHERE created_at < now() - make_interval(secs => $1)`, (3 * clockSkew).Seconds())
+	if err == nil {
+		_, err = s.db.Exec(ctx, `DELETE FROM key_opens WHERE created_at < now() - interval '90 days'`)
+	}
 	return err
 }
 

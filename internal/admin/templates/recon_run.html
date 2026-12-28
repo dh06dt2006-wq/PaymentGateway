@@ -1,5 +1,5 @@
 {{define "title"}}Đối soát lượt {{.Data.Run.ID}}{{end}}
-{{define "head"}}{{if eq .Data.Run.Status "running"}}<meta http-equiv="refresh" content="3">{{end}}{{end}}
+{{define "head"}}{{if or (eq .Data.Run.Status "running") (eq .Data.Run.Status "queued")}}<meta http-equiv="refresh" content="3">{{end}}{{end}}
 {{define "main"}}
 {{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}{{$r := $d.Run}}{{$op := .Can "operator"}}
 <p><a href="{{$b}}/recon">Tất cả lượt đối soát</a></p>
@@ -16,9 +16,10 @@
 <div><button>Chạy đối soát</button></div>
 </form>{{end}}
 {{else}}
+{{if eq $r.Status "queued"}}<p class="note">Đang chờ tới lượt chạy, thường dưới một phút. Trang tự làm mới.</p>{{end}}
 {{if eq $r.Status "running"}}<p class="note">Đang đối soát, đã khớp {{$r.Matched}} giao dịch. Trang tự làm mới.</p>{{end}}
 {{if $r.Error}}<p class="note bad">{{$r.Error}} Kết quả bên dưới chưa đầy đủ.</p>{{end}}
-{{if ne $r.Status "running"}}<dl>
+{{if and (ne $r.Status "running") (ne $r.Status "queued")}}<dl>
   <dt>Giao dịch khớp</dt><dd>{{$r.Matched}}</dd>
   <dt>Chênh lệch</dt><dd>{{$r.Issues}}{{if $r.Open}} ({{$r.Open}} chưa xử lý){{end}}</dd>
   {{if eq $r.Source "file"}}<dt>Dòng không thành công</dt><dd>{{$r.Skipped}} dòng trong file được bỏ qua</dd>{{end}}

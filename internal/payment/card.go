@@ -72,8 +72,8 @@ type CardRequest struct {
 }
 
 // vault mở kênh của một cổng có hỗ trợ lưu thẻ.
-func (s *Service) vault(ch Channel) (gateway.CardVault, gateway.Config, error) {
-	p, cfg, err := s.open(ch)
+func (s *Service) vault(ctx context.Context, ch Channel) (gateway.CardVault, gateway.Config, error) {
+	p, cfg, err := s.open(ctx, ch)
 	if err != nil {
 		return nil, cfg, err
 	}
@@ -99,7 +99,7 @@ func (s *Service) SetupCard(ctx context.Context, caller Caller, r CardRequest) (
 	if !ch.Enabled {
 		return Card{}, errf(CodeDisabled, "kênh %s đang tắt", ch.Code)
 	}
-	v, cfg, err := s.vault(ch)
+	v, cfg, err := s.vault(ctx, ch)
 	if err != nil {
 		return Card{}, err
 	}
@@ -137,7 +137,7 @@ func (s *Service) completeCard(ctx context.Context, channelID int64, uid, sessio
 	if err != nil {
 		return gateway.OutcomeError, err
 	}
-	v, cfg, err := s.vault(ch)
+	v, cfg, err := s.vault(ctx, ch)
 	if err != nil {
 		return gateway.OutcomeError, err
 	}
@@ -218,7 +218,9 @@ func (s *Service) RemoveCard(ctx context.Context, by audit.Actor, merchantID int
 	if err != nil {
 		return err
 	}
-	s.detachCards(ctx, uid)
+	if s.CanCallProviders() { // không thì worker làm ở lượt quét kế tiếp
+		s.detachCards(ctx, uid)
+	}
 	return nil
 }
 
@@ -246,7 +248,7 @@ func (s *Service) detach(ctx context.Context, uid string) error {
 	if err != nil {
 		return err
 	}
-	v, cfg, err := s.vault(ch)
+	v, cfg, err := s.vault(ctx, ch)
 	if err != nil {
 		return err
 	}

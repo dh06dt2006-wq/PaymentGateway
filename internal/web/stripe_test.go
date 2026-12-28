@@ -53,7 +53,7 @@ func TestStripeFlow(t *testing.T) {
 	}
 	log := slog.New(slog.DiscardHandler)
 	fake := &stripeFake{}
-	svc := payment.New(db, gateway.NewRegistry(stripe.NewWith(false, fake)), keys, srv.URL, log)
+	svc := payment.New(db, gateway.NewRegistry(stripe.NewWith(false, fake)), secret.LocalBox(keys), srv.URL, log)
 	h = Handler(svc, log, options(nil))
 	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a")
 	if err != nil {

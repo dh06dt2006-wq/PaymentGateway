@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
@@ -136,10 +138,19 @@ func private(host string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
+func (c Checker) verify(ctx context.Context) (int, error) {
+	if !c.Cfg.Box.CanOpen() {
+		return 0, secret.ErrSealed
+	}
+	return c.Svc.VerifySecrets(ctx, c.Cfg.UserKeys)
+}
+
 func (c Checker) data(ctx context.Context, r *report) {
-	switch stale, err := c.Svc.VerifySecrets(ctx); {
+	switch stale, err := c.verify(ctx); {
+	case errors.Is(err, secret.ErrSealed):
+		r.add(OK, "Khoá chính", "Tiến trình này không được giao quyền mở key của merchant, đúng như thiết kế. Muốn thử mở mọi key, chạy lệnh check với cấu hình của tiến trình worker.")
 	case err != nil:
-		r.add(Bad, "Khoá chính", "MASTER_KEYS không mở được dữ liệu đã lưu: %v. Đặt lại đúng khoá cũ; đừng nhập lại key cổng khi chưa chắc khoá đã mất.", err)
+		r.add(Bad, "Khoá chính", "Không mở được dữ liệu đã lưu: %v. Đặt lại đúng khoá cũ; đừng nhập lại key cổng khi chưa chắc khoá đã mất.", err)
 	case stale > 0:
 		r.add(Warn, "Khoá chính", "Còn %d mục mã hoá bằng khoá cũ. Chạy lệnh rotate-keys rồi mới bỏ khoá cũ.", stale)
 	default:

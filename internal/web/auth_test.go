@@ -132,7 +132,7 @@ func TestSignedRequests(t *testing.T) {
 	}
 	// Đổi khoá mã hoá chính: key đã cấp vẫn dùng được.
 	rot := newService(t, m.db, m.mock, m.url, masterKeys("k2", "k1"))
-	if _, err := rot.RotateKeys(context.Background(), audit.CLI); err != nil {
+	if _, err := rot.RotateKeys(context.Background(), audit.CLI, nil); err != nil {
 		t.Fatal(err)
 	}
 	after := httptest.NewServer(Handler(newService(t, m.db, m.mock, m.url, masterKeys("k2")), slog.New(slog.DiscardHandler), options(nil)))

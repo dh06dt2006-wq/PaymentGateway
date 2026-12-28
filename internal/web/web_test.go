@@ -60,7 +60,7 @@ func newService(t *testing.T, db *pgxpool.Pool, m *mock.Provider, base, keys str
 	if err != nil {
 		t.Fatal(err)
 	}
-	return payment.New(db, gateway.NewRegistry(m), k, base, slog.New(slog.DiscardHandler))
+	return payment.New(db, gateway.NewRegistry(m), secret.LocalBox(k), base, slog.New(slog.DiscardHandler))
 }
 
 func setup(t *testing.T) *env {
@@ -251,11 +251,25 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 		}
 		return s
 	}
-	if strings.Contains(raw(), hookSecret) || strings.Contains(raw(), m.key) || !strings.Contains(raw(), "v1:k1:") {
+	if strings.Contains(raw(), hookSecret) || strings.Contains(raw(), m.key) || !strings.Contains(raw(), "v2:") {
 		t.Fatal(raw())
 	}
+	// Dữ liệu của bản trước mã hoá thẳng bằng khoá chính: vẫn đọc được, và rotate-keys chuyển sang khoá riêng.
+	old, err := secret.ParseKeyring(masterKeys("k1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Exec(ctx, `UPDATE channels SET secrets=jsonb_build_object('secret', $1::text)`, old.Encrypt(hookSecret+"a", "channel:"+m.channel.UID+":secret")); err != nil {
+		t.Fatal(err)
+	}
+	was := m.topup("r0", 5000)
+	b, h := mock.Sign(hookSecret+"a", was, gateway.StatusPaid, 5000, "VND")
+	if rep := newService(t, m.db, m.mock, m.url, masterKeys("k1")).HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
+		t.Fatal(rep)
+	}
+	m.expect(was, "paid", 5000)
 	rot := newService(t, m.db, m.mock, m.url, masterKeys("k2", "k1"))
-	if n, err := rot.RotateKeys(ctx, audit.CLI); n != 1 || err != nil {
+	if n, err := rot.RotateKeys(ctx, audit.CLI, nil); n != 2 || err != nil { // khoá của merchant và bí mật dạng cũ
 		t.Fatal(n, err)
 	}
 	if strings.Contains(raw(), "v1:k1:") {
@@ -263,11 +277,28 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	}
 	only := newService(t, m.db, m.mock, m.url, masterKeys("k2"))
 	ref := m.topup2(only, "r1", 5000)
-	b, h := mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
+	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
 	if rep := only.HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
 	}
-	m.expect(ref, "paid", 5000)
+	m.expect(ref, "paid", 10_000)
+
+	// Đổi khoá riêng của merchant: bí mật chuyển hết sang khoá mới, khoá cũ bị xoá, mọi thứ vẫn chạy.
+	before := raw()
+	if _, err := only.ReplaceMerchantKey(ctx, audit.CLI, m.id); err != nil {
+		t.Fatal(err)
+	}
+	var keys int
+	m.scan(&keys, `SELECT count(*) FROM merchant_keys WHERE merchant_id=(SELECT merchant_id FROM channels)`)
+	if keys != 1 || raw() == before {
+		t.Error("số khoá", keys)
+	}
+	ref = m.topup2(newService(t, m.db, m.mock, m.url, masterKeys("k2")), "r2", 5000)
+	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
+	if rep := only.HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
+		t.Fatal(rep)
+	}
+	m.expect(ref, "paid", 15_000)
 }
 
 func (m *merchant) topup2(svc *payment.Service, reqID string, amount int64) string {

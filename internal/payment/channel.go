@@ -16,6 +16,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
 
 var codePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
@@ -112,11 +113,13 @@ func (s *Service) CreateChannel(ctx context.Context, by audit.Actor, merchantID 
 		n.Name = info.Name
 	}
 	uid := strings.ToLower(rand.Text())
-	for k, v := range secrets {
-		secrets[k] = s.keys.Encrypt(v, secretAAD(uid, k))
-	}
 	var c Channel
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		for k, v := range secrets {
+			if secrets[k], err = s.box.Seal(ctx, tx, merchantID, v, secretAAD(uid, k)); err != nil {
+				return err
+			}
+		}
 		c, err = scanChannel(tx.QueryRow(ctx, `INSERT INTO channels
 		(merchant_id, uid, code, provider, name, currency, min_amount, max_amount, settings, secrets)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+channelCols,
@@ -159,7 +162,7 @@ func (s *Service) ListChannels(ctx context.Context, merchantID int64, all bool) 
 func (s *Service) WebhookURL(c Channel) string { return s.publicURL + "/webhooks/" + c.UID }
 
 // open trả adapter và cấu hình đã giải mã của kênh.
-func (s *Service) open(c Channel) (gateway.Provider, gateway.Config, error) {
+func (s *Service) open(ctx context.Context, c Channel) (gateway.Provider, gateway.Config, error) {
 	p, ok := s.providers[c.Provider]
 	if !ok {
 		return nil, gateway.Config{}, fmt.Errorf("cổng %q chưa được đăng ký", c.Provider)
@@ -169,7 +172,7 @@ func (s *Service) open(c Channel) (gateway.Provider, gateway.Config, error) {
 		vals[k] = v
 	}
 	for k, v := range c.secrets {
-		plain, err := s.keys.Decrypt(v, secretAAD(c.UID, k))
+		plain, err := s.box.Open(ctx, s.db, c.MerchantID, v, secretAAD(c.UID, k))
 		if err != nil {
 			return nil, gateway.Config{}, fmt.Errorf("kênh %s, trường %s: %w", c.UID, k, err)
 		}
@@ -178,86 +181,106 @@ func (s *Service) open(c Channel) (gateway.Provider, gateway.Config, error) {
 	return p, gateway.NewConfig(vals), nil
 }
 
-// RotateKeys mã hoá lại mọi bí mật bằng khoá chính đang hoạt động.
+// RotateKeys bọc lại khoá của mọi merchant bằng khoá chính đang hoạt động, và chuyển bí mật dạng cũ sang
+// khoá riêng của từng merchant. users là khoá dùng cho xác thực hai bước, nil thì bỏ qua phần đó.
 // Tất cả hoặc không gì cả: lỗi giữa chừng sẽ rollback.
-func (s *Service) RotateKeys(ctx context.Context, by audit.Actor) (changed int, err error) {
-	return s.reseal(ctx, by, false)
-}
-
-// VerifySecrets thử giải mã mọi khoá trong database mà không sửa gì. Trả số bản ghi còn dùng khoá chính cũ.
-func (s *Service) VerifySecrets(ctx context.Context) (stale int, err error) {
-	return s.reseal(ctx, audit.CLI, true)
-}
-
-var errDryRun = errors.New("chỉ kiểm tra")
-
-func (s *Service) reseal(ctx context.Context, by audit.Actor, dryRun bool) (changed int, err error) {
+func (s *Service) RotateKeys(ctx context.Context, by audit.Actor, users *secret.Keyring) (changed int, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+channelCols+` FROM channels ORDER BY id FOR UPDATE`)
-		if err != nil {
+		if changed, err = s.reseal(ctx, tx, 0, users, false); err != nil {
 			return err
 		}
-		chans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Channel, error) { return scanChannel(r) })
-		if err != nil {
-			return err
-		}
-		for _, c := range chans {
-			dirty := false
-			for k, v := range c.secrets {
-				enc, changed, err := s.keys.Reseal(v, secretAAD(c.UID, k))
-				if err != nil {
-					return fmt.Errorf("kênh %s, trường %s: %w", c.UID, k, err)
-				}
-				c.secrets[k], dirty = enc, dirty || changed
-			}
-			if !dirty {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `UPDATE channels SET secrets=$2, updated_at=now() WHERE id=$1`, c.ID, c.secrets); err != nil {
-				return err
-			}
-			changed++
-		}
-		rows, _ = tx.Query(ctx, `SELECT id, key_id, sign_secret FROM api_keys WHERE sign_secret IS NOT NULL ORDER BY id FOR UPDATE`)
-		type signKey struct {
-			ID            int64
-			KeyID, Secret string
-		}
-		sks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[signKey])
-		if err != nil {
-			return err
-		}
-		for _, k := range sks {
-			enc, stale, err := s.keys.Reseal(k.Secret, keyAAD(k.KeyID))
-			if err != nil {
-				return fmt.Errorf("khoá ký của API key %d: %w", k.ID, err)
-			}
-			if !stale {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `UPDATE api_keys SET sign_secret=$2 WHERE id=$1`, k.ID, enc); err != nil {
-				return err
-			}
-			changed++
-		}
-		n, err := notify.RotateKeys(ctx, tx, s.keys)
-		if err != nil {
-			return err
-		}
-		changed += n
-		if n, err = account.RotateKeys(ctx, tx, s.keys); err != nil {
-			return err
-		}
-		changed += n
-		if dryRun {
-			return errDryRun
-		}
-		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d khoá", changed))
+		return audit.Write(ctx, tx, by, 0, "keys.rotate", "secrets", fmt.Sprintf("%d mục", changed))
 	})
-	if err == errDryRun {
-		err = nil
-	}
 	return changed, err
+}
+
+// ReplaceMerchantKey đổi cặp khoá của một merchant và niêm phong lại mọi bí mật của họ, dùng khi nghi khoá đó bị lộ.
+// Bản sao lưu lấy trước đó vẫn mở được bằng khoá cũ, nên key của cổng cũng phải đổi ở phía cổng.
+func (s *Service) ReplaceMerchantKey(ctx context.Context, by audit.Actor, merchantID int64) (changed int, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := s.box.Replace(ctx, tx, merchantID); err != nil {
+			return err
+		}
+		if changed, err = s.reseal(ctx, tx, merchantID, nil, false); err != nil {
+			return err
+		}
+		if err := s.box.DropRetired(ctx, tx, merchantID); err != nil {
+			return err
+		}
+		return audit.Write(ctx, tx, by, merchantID, "keys.replace", "secrets", fmt.Sprintf("%d mục", changed))
+	})
+	return changed, err
+}
+
+// VerifySecrets thử mở mọi bí mật trong database mà không sửa gì. Trả số mục còn dùng khoá cũ.
+func (s *Service) VerifySecrets(ctx context.Context, users *secret.Keyring) (stale int, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		stale, err = s.reseal(ctx, tx, 0, users, true)
+		return err
+	})
+	return stale, err
+}
+
+func (s *Service) reseal(ctx context.Context, tx pgx.Tx, merchantID int64, users *secret.Keyring, dryRun bool) (changed int, err error) {
+	if merchantID == 0 {
+		if changed, err = s.box.Rewrap(ctx, tx, dryRun); err != nil {
+			return changed, err
+		}
+	}
+	rows, _ := tx.Query(ctx, `SELECT `+channelCols+` FROM channels WHERE $1::bigint = 0 OR merchant_id=$1 ORDER BY id FOR UPDATE`, merchantID)
+	chans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Channel, error) { return scanChannel(r) })
+	if err != nil {
+		return changed, err
+	}
+	for _, c := range chans {
+		dirty := false
+		for k, v := range c.secrets {
+			enc, stale, err := s.box.Reseal(ctx, tx, c.MerchantID, v, secretAAD(c.UID, k), dryRun)
+			if err != nil {
+				return changed, fmt.Errorf("kênh %s, trường %s: %w", c.UID, k, err)
+			}
+			c.secrets[k], dirty = enc, dirty || stale
+		}
+		if !dirty {
+			continue
+		}
+		if changed++; dryRun {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE channels SET secrets=$2, updated_at=now() WHERE id=$1`, c.ID, c.secrets); err != nil {
+			return changed, err
+		}
+	}
+	rows, _ = tx.Query(ctx, `SELECT id, merchant_id, key_id, sign_secret FROM api_keys WHERE sign_secret IS NOT NULL AND ($1::bigint = 0 OR merchant_id=$1) ORDER BY id FOR UPDATE`, merchantID)
+	type signKey struct {
+		ID, MerchantID int64
+		KeyID, Secret  string
+	}
+	sks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[signKey])
+	if err != nil {
+		return changed, err
+	}
+	for _, k := range sks {
+		enc, stale, err := s.box.Reseal(ctx, tx, k.MerchantID, k.Secret, keyAAD(k.KeyID), dryRun)
+		if err != nil {
+			return changed, fmt.Errorf("khoá ký của API key %d: %w", k.ID, err)
+		}
+		if !stale {
+			continue
+		}
+		if changed++; dryRun {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE api_keys SET sign_secret=$2 WHERE id=$1`, k.ID, enc); err != nil {
+			return changed, err
+		}
+	}
+	n, err := notify.Reseal(ctx, tx, s.box, merchantID, dryRun)
+	if changed += n; err != nil || users == nil {
+		return changed, err
+	}
+	n, err = account.RotateKeys(ctx, tx, users, dryRun)
+	return changed + n, err
 }
 
 func checkLimits(min, max int64) error {
@@ -335,7 +358,9 @@ func (s *Service) UpdateChannel(ctx context.Context, by audit.Actor, merchantID 
 		note("tối đa", c.MaxAmount, u.MaxAmount)
 		for _, f := range info.Fields {
 			if v, ok := secrets[f.Key]; ok {
-				c.secrets[f.Key] = s.keys.Encrypt(v, secretAAD(c.UID, f.Key))
+				if c.secrets[f.Key], err = s.box.Seal(ctx, tx, merchantID, v, secretAAD(c.UID, f.Key)); err != nil {
+					return err
+				}
 				changes = append(changes, f.Key+": đã thay bí mật")
 			} else if !f.Secret {
 				note(f.Key, c.settings[f.Key], settings[f.Key])

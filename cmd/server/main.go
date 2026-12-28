@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"slices"
@@ -54,7 +55,9 @@ const usage = `Cách dùng: server [lệnh]
   set-origins      -merchant -origins https://shop.example,…; tên miền khách được quay về
   conformance      -app -webhook [-listen] [-base] [-quiet]; kiểm tra một plugin bằng core giả, không cần database
   healthcheck      kiểm tra dịch vụ đang chạy trên máy này
-  rotate-keys      mã hoá lại key bằng khoá đầu tiên trong MASTER_KEYS
+  rotate-keys      bọc lại khoá của mọi merchant bằng khoá đầu tiên trong MASTER_KEYS, hoặc bằng KMS_URL
+  replace-key      -merchant; đổi khoá riêng của một merchant khi nghi bị lộ
+  public-key       in MASTER_PUBLIC_KEY cho tiến trình ROLE=admin
   version          in phiên bản
 Dùng bởi kịch bản sao lưu ở deploy/private:
   backup-seal, backup-open [-info], mark-backup, verify-data, after-restore`
@@ -105,7 +108,7 @@ func run() error {
 		return f(ctx, cfg, args)
 	}
 	switch cmd {
-	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys":
+	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys", "replace-key":
 	default:
 		return errors.New(usage)
 	}
@@ -133,10 +136,10 @@ func run() error {
 		providers = append(providers, m)
 		mockPay = m
 	}
-	svc := payment.New(db, gateway.NewRegistry(providers...), cfg.Keys, cfg.PublicURL, log)
+	svc := payment.New(db, gateway.NewRegistry(providers...), cfg.Box, cfg.PublicURL, log)
 
 	var merchantID int64
-	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins"}, cmd) {
+	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins", "replace-key"}, cmd) {
 		if merchantID, err = svc.MerchantID(ctx, *merchant); err != nil {
 			return err
 		}
@@ -178,7 +181,7 @@ func run() error {
 		}
 		fmt.Println("webhook URL:", svc.WebhookURL(ch))
 	case "set-webhook":
-		secret, err := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log).SetURL(ctx, audit.CLI, merchantID, *hookURL)
+		secret, err := notify.New(db, cfg.Box, cfg.AllowPrivateWebhooks, log).SetURL(ctx, audit.CLI, merchantID, *hookURL)
 		if err != nil {
 			return err
 		}
@@ -194,20 +197,27 @@ func run() error {
 		}
 		fmt.Println("đã lưu")
 	case "rotate-keys":
-		n, err := svc.RotateKeys(ctx, audit.CLI)
+		n, err := svc.RotateKeys(ctx, audit.CLI, cfg.UserKeys)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("đã mã hoá lại %d khoá\n", n)
+	case "replace-key":
+		n, err := svc.ReplaceMerchantKey(ctx, audit.CLI, merchantID)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("đã đổi khoá và niêm phong lại %d mục\n", n)
+		fmt.Fprintln(os.Stderr, "Key của cổng có thể đã lộ cùng khoá cũ: hãy đổi cả ở phía cổng.")
 	case "create-admin":
-		pw, err := account.New(db, cfg.Keys).CreateUser(ctx, audit.CLI, *email, true)
+		pw, err := account.New(db, cfg.UserKeys).CreateUser(ctx, audit.CLI, *email, true)
 		if err != nil {
 			return err
 		}
 		fmt.Println("mật khẩu:", pw)
-		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.PublicURL+"/admin/")
+		fmt.Fprintln(os.Stderr, "Hãy lưu lại ngay, mật khẩu này không xem lại được. Đăng nhập tại", cfg.AdminURL+"/admin/")
 	case "reset-2fa":
-		acc := account.New(db, cfg.Keys)
+		acc := account.New(db, cfg.UserKeys)
 		id, err := acc.UserID(ctx, *email)
 		if err == nil {
 			err = acc.ResetTOTP(ctx, audit.CLI, id)
@@ -221,10 +231,10 @@ func run() error {
 		rec := recon.New(ctx, db, svc, log)
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()
-		hooks := notify.New(db, cfg.Keys, cfg.AllowPrivateWebhooks, log)
-		o := web.Options{Limits: cfg.Limits, Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
+		hooks := notify.New(db, cfg.Box, cfg.AllowPrivateWebhooks, log)
+		o := web.Options{Limits: cfg.Limits, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
 		if cfg.Role.Is(config.RoleAdmin) {
-			o.Admin = admin.Handler(db, svc, account.New(db, cfg.Keys), rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.PublicURL, "https://"), log)
+			o.Admin = admin.Handler(db, svc, account.New(db, cfg.UserKeys), rec, hooks, admin.System{Version: currentVersion(), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
 		}
 		var background []func(context.Context)
 		if cfg.Role.Is(config.RoleWorker) { // chạy nhiều bản được: mỗi việc do đúng một bản nhận
@@ -239,6 +249,15 @@ func run() error {
 		return serve(ctx, cfg.ListenAddr, web.TrustProxies(cfg.TrustedProxies, web.Handler(svc, log, o)), background, log)
 	}
 	return nil
+}
+
+// adminHost khác rỗng khi trang quản trị có tên miền riêng.
+func adminHost(cfg config.Config) string {
+	u, err := url.Parse(cfg.AdminURL)
+	if err != nil || cfg.AdminURL == cfg.PublicURL {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func runConformance(args []string) error {

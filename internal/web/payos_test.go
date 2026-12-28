@@ -94,7 +94,7 @@ func TestPayOSFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	svc := payment.New(db, gateway.NewRegistry(payos.NewAt(api.URL)), keys, srv.URL, log)
+	svc := payment.New(db, gateway.NewRegistry(payos.NewAt(api.URL)), secret.LocalBox(keys), srv.URL, log)
 	h = Handler(svc, log, options(nil))
 	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a")
 	if err != nil {

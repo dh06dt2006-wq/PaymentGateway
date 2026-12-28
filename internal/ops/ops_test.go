@@ -33,7 +33,7 @@ func TestCheckAndVerify(t *testing.T) {
 	ctx := context.Background()
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
-	svc := payment.New(db, gateway.NewRegistry(mock.New("http://x")), keys(t, "k1", 'a'), "http://x", log)
+	svc := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)
 	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "A")
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestCheckAndVerify(t *testing.T) {
 	defer self.Close()
 	find := func(s *payment.Service, name string) Result {
 		t.Helper()
-		for _, r := range (Checker{DB: db, Svc: s, Cfg: config.Config{PublicURL: self.URL, Production: true}}).Run(ctx) {
+		for _, r := range (Checker{DB: db, Svc: s, Cfg: config.Config{Box: secret.LocalBox(keys(t, "k1", 'a')), PublicURL: self.URL, Production: true}}).Run(ctx) {
 			if r.Name == name {
 				return r
 			}
@@ -60,14 +60,14 @@ func TestCheckAndVerify(t *testing.T) {
 	if find(svc, "Địa chỉ công khai").Level != Bad {
 		t.Error("tên miền trỏ nhầm chỗ")
 	}
-	wrong := payment.New(db, nil, keys(t, "k1", 'b'), "http://x", log)
+	wrong := payment.New(db, nil, secret.LocalBox(keys(t, "k1", 'b')), "http://x", log)
 	if r := find(wrong, "Khoá chính"); r.Level != Bad || !strings.Contains(r.Detail, "kênh") {
 		t.Error("sai khoá chính phải báo", r)
 	}
-	if _, err := VerifyData(ctx, db, wrong); err == nil {
+	if _, err := VerifyData(ctx, db, wrong, nil); err == nil {
 		t.Error("bản khôi phục không khớp khoá phải bị từ chối")
 	}
-	if s, err := VerifyData(ctx, db, svc); err != nil || s.Merchants != 1 || s.Channels != 1 || s.Latest != nil {
+	if s, err := VerifyData(ctx, db, svc, nil); err != nil || s.Merchants != 1 || s.Channels != 1 || s.Latest != nil {
 		t.Error(s, err)
 	}
 	for ago, want := range map[time.Duration]Level{time.Hour: OK, 72 * time.Hour: Bad} {
@@ -103,7 +103,7 @@ func TestVerifySecretsKeepsData(t *testing.T) {
 	ctx := context.Background()
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
-	old := payment.New(db, gateway.NewRegistry(mock.New("http://x")), keys(t, "k1", 'a'), "http://x", log)
+	old := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)
 	id, err := old.CreateMerchant(ctx, audit.CLI, "a", "A")
 	if err != nil {
 		t.Fatal(err)
@@ -116,9 +116,9 @@ func TestVerifySecretsKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := payment.New(db, nil, both, "http://x", log)
+	svc := payment.New(db, nil, secret.LocalBox(both), "http://x", log)
 	for range 2 { // kiểm tra không sửa gì nên lần hai vẫn thấy một mục cũ
-		if stale, err := svc.VerifySecrets(ctx); err != nil || stale != 1 {
+		if stale, err := svc.VerifySecrets(ctx, nil); err != nil || stale != 1 {
 			t.Error(stale, err)
 		}
 	}
@@ -126,10 +126,10 @@ func TestVerifySecretsKeepsData(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action='keys.rotate'`).Scan(&logs); err != nil || logs != 0 {
 		t.Error("kiểm tra không được ghi nhật ký", logs, err)
 	}
-	if n, err := svc.RotateKeys(ctx, audit.CLI); err != nil || n != 1 {
+	if n, err := svc.RotateKeys(ctx, audit.CLI, nil); err != nil || n != 1 {
 		t.Error(n, err)
 	}
-	if stale, err := svc.VerifySecrets(ctx); err != nil || stale != 0 {
+	if stale, err := svc.VerifySecrets(ctx, nil); err != nil || stale != 0 {
 		t.Error(stale, err)
 	}
 }
