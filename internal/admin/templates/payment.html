@@ -5,8 +5,8 @@
 <h1>{{money $p.Amount $p.Currency}} <span class="badge {{$p.Status}}">{{status $p.Status}}</span></h1>
 {{if eq $p.Status "review"}}<p class="note warn">Cổng báo khác số tiền yêu cầu. Mở giao dịch bên dưới để duyệt hoặc từ chối.</p>{{end}}
 {{if $p.DuplicateAmount}}<section class="note {{if $p.DuplicateResolvedAt}}ok{{else}}bad{{end}}">
-  <p><strong>Khách trả trùng {{money $p.DuplicateAmount $p.Currency}}.</strong> {{if $p.DuplicateResolvedAt}}Đã ghi nhận hoàn lúc {{time $p.DuplicateResolvedAt}}.{{else}}Tiền đã vào tài khoản của bạn. Hãy hoàn cho khách ở trang của cổng rồi đánh dấu ở đây.{{end}}</p>
-  {{if and $op (not $p.DuplicateResolvedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/refunded"><button>Đã hoàn cho khách</button></form>{{end}}
+  <p><strong>Khách trả trùng {{money $p.DuplicateAmount $p.Currency}}.</strong> {{if $p.DuplicateResolvedAt}}Đã ghi nhận hoàn lúc {{time $p.DuplicateResolvedAt}}.{{else}}Tiền đã vào tài khoản của bạn. Mở giao dịch trả trùng bên dưới để hoàn qua cổng. Nếu bạn đã hoàn trên trang của cổng thì đánh dấu ở đây.{{end}}</p>
+  {{if and $op (not $p.DuplicateResolvedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/refunded"><button class="plain">Tôi đã hoàn ở nơi khác</button></form>{{end}}
 </section>{{end}}
 <dl>
   <dt>Mã thanh toán</dt><dd><code>{{$p.UID}}</code></dd>
@@ -14,6 +14,7 @@
   {{if $p.AccountRef}}<dt>Khách</dt><dd><a href="{{$m}}/payments?q={{$p.AccountRef}}">{{$p.AccountRef}}</a></dd>{{end}}
   {{if $p.Description}}<dt>Nội dung</dt><dd>{{$p.Description}}</dd>{{end}}
   {{if $p.PaidAmount}}{{if ne (deref $p.PaidAmount) $p.Amount}}<dt>Đã nhận</dt><dd><strong>{{money (deref $p.PaidAmount) $p.Currency}}</strong> (khác số yêu cầu)</dd>{{end}}{{end}}
+  {{if $p.Refunded}}<dt>Đã hoàn</dt><dd>{{money $p.Refunded $p.Currency}}</dd>{{end}}
   {{if $p.CardUID}}<dt>Cách trả</dt><dd>{{if $p.AutopayUID}}Tự động trừ thẻ đã lưu theo lịch{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
   {{if eq $p.Flow "direct"}}<dt>Cách trả</dt><dd>Khách trả trên giao diện của ứng dụng, kênh {{$p.OnlyChannel}}</dd>{{end}}
   {{if $p.LinkUID}}<dt>Từ link</dt><dd><a href="{{$m}}/links/{{$p.LinkUID}}">Xem link</a></dd>{{end}}
@@ -30,4 +31,9 @@
 {{if .Data.Attempts}}<div class="scroll"><table><thead><tr><th>Mã giao dịch</th><th>Trạng thái</th><th>Kênh</th><th>Lý do</th><th>Tạo lúc</th></tr></thead><tbody>
 {{range .Data.Attempts}}<tr><td><a href="{{$m}}/t/{{.Ref}}"><code>{{.Ref}}</code></a></td><td><span class="badge {{.Status}}">{{status .Status}}</span></td><td>{{.ChannelCode}}</td><td>{{reason .FailureReason}}</td><td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">Khách chưa chọn cách thanh toán nào.</p>{{end}}
+{{if .Data.Refunds}}<h2>Hoàn tiền</h2>
+<div class="scroll"><table><thead><tr><th>Mã</th><th>Trạng thái</th><th class="right">Số tiền</th><th>Giao dịch</th><th>Tạo lúc</th></tr></thead><tbody>
+{{range .Data.Refunds}}<tr><td><code>{{.ID}}</code></td><td><span class="badge {{.Status}}">{{refundstatus .Status}}</span></td><td class="right">{{money .Amount .Currency}}</td><td><a href="{{$m}}/t/{{.TransactionRef}}"><code>{{.TransactionRef}}</code></a></td><td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
+{{if eq $p.Status "paid"}}{{if .Can "admin"}}<p><a href="{{$m}}/t/{{$p.PaidRef}}#refund">Hoàn tiền cho khách</a></p>{{end}}{{end}}
 {{end}}

@@ -52,6 +52,14 @@ if ($event['type'] === 'payment.paid') {
 }
 ```
 
+## Hoàn tiền
+
+```php
+$r = $pay->createRefund($p['id'], ['request_id' => 'order-1042-hoan-1', 'amount' => 40000, 'reason' => 'Trả hàng']);
+```
+
+Key phải được bật quyền hoàn tiền và có hạn mức mỗi ngày. `status` là `succeeded`, `failed`, hoặc `pending` khi cổng chưa trả lời; khi đó chờ webhook `refund.succeeded` hay `refund.failed`. Ném lỗi có `isTemporary()` thì gửi lại **đúng `request_id` cũ**, vì tiền có thể đã được hoàn.
+
 Ví dụ chạy được: `examples/php/app.php` trong mã nguồn. Phần chưa có hàm riêng thì gọi `$pay->call('GET', '/api/v1/…')`; danh sách ở `docs/api/openapi.json`.
 
 ## Kiểm thử

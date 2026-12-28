@@ -12,7 +12,7 @@ Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ n
 
 1. **Kênh thanh toán**: nhập key cổng đứng tên bạn. Key cổng không bao giờ nằm trong plugin.
 2. **Tích hợp**: khai tên miền được đưa khách về. Nếu bán credit thì đặt quy tắc quy đổi.
-3. **API key**: tạo key cho plugin. Mặc định key chỉ tạo và xem được thanh toán, **không trừ được thẻ đã lưu**, và phải ký từng yêu cầu. Nên giới hạn theo IP máy chủ của bạn.
+3. **API key**: tạo key cho plugin. Mặc định key chỉ tạo và xem được thanh toán, **không hoàn tiền và không trừ được thẻ đã lưu**, và phải ký từng yêu cầu. Nên giới hạn theo IP máy chủ của bạn.
 4. **Webhook**: đặt URL HTTPS nhận kết quả và cất khoá ký.
 
 API key và khoá webhook chỉ để ở máy chủ, không đưa vào trình duyệt hay ứng dụng điện thoại.
@@ -135,7 +135,8 @@ Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 
 |---|---|
 | `payment.paid` | Đã thu tiền |
 | `payment.failed`, `payment.expired` | Chưa thu được |
-| `payment.duplicate` | Khách trả hai lần; hoàn `duplicate_amount` cho khách trên trang của cổng |
+| `payment.duplicate` | Khách trả hai lần; hoàn `duplicate_amount` cho khách ở trang quản trị |
+| `refund.succeeded`, `refund.failed` | Một lần hoàn tiền có kết quả |
 | `card.saved`, `autopay.paused` | Lưu thẻ xong; lịch trừ thẻ bị dừng |
 | `ping` | Bấm **Gửi thử** |
 
@@ -150,7 +151,28 @@ Số dư credit do **bạn** giữ. Core chỉ tính, khoá và báo.
 
 Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/payments` kèm `card_id`. Việc này cần một key **khác**, có quyền `card:charge` và hạn mức mỗi ngày, đặt ở máy chủ của bạn chứ không trong plugin.
 
-## 7. Bộ kiểm thử chung
+## 7. Hoàn tiền
+
+`POST /api/v1/payments/{id}/refunds` trả tiền từ tài khoản của bạn ở cổng về đúng ví, thẻ hoặc tài khoản khách đã dùng. Người quản trị cũng hoàn được ở trang giao dịch, không cần viết code.
+
+```json
+{"request_id": "order-1042-hoan-1", "amount": 40000, "reason": "Trả hàng"}
+```
+
+1. Key phải có quyền `payment:refund` kèm **hạn mức mỗi ngày**. Lộ key thì kẻ xấu không lấy được tiền, nhưng có thể hoàn bừa các đơn đã giao, nên hãy đặt hạn mức sát nhu cầu.
+2. `request_id` là mã của **lần hoàn**, không phải mã đơn. Ghi mã này vào database **trước khi gọi**. Mất câu trả lời thì gửi lại nguyên mã đó; dùng mã mới là khách có thể được hoàn hai lần.
+3. `status` là `pending` nghĩa là cổng chưa cho biết kết quả. Chờ `refund.succeeded` hoặc `refund.failed`, có thể mất vài ngày với ngân hàng. Khoản đang chờ vẫn tính là đã hoàn khi xét số còn lại.
+4. Hoàn nhiều lần được. Vượt số đã thu thì nhận `refund_exceeds_payment`; cổng không có API hoàn tiền thì nhận `not_refundable`.
+5. Thanh toán vẫn `paid` sau khi hoàn; xem `refunded_amount`.
+
+| Cổng | Hoàn qua API |
+|---|---|
+| VNPAY | Được. VNPAY không cho tra riêng từng lần hoàn, nên khi mất phản hồi người quản trị phải xem trên trang VNPAY rồi kết luận |
+| MoMo, ZaloPay | Được |
+| Stripe | Được. Khoá hạn chế `rk_…` cần thêm quyền ghi **Refunds** |
+| payOS | Không có API, hoàn trên trang của payOS |
+
+## 8. Bộ kiểm thử chung
 
 Bộ này đóng vai core, cố tình gây lỗi rồi xem ứng dụng có giao đúng đơn, đúng một lần hay không: chữ ký sai, tin cũ, tin lặp, sai tiền, sai tiền tệ, sai mã đơn, mất câu trả lời, webhook tới sớm và các trường hợp khác. Không cần database. Core giả chỉ có cách mặc định; phần xử lý webhook và giao hàng nó kiểm tra thì dùng chung cho mọi cách.
 

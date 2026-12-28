@@ -76,6 +76,7 @@ type QueryRequest struct {
 	Amount               int64
 	Currency             string
 	CreatedAt            time.Time
+	Refunded             int64 // đã hoàn qua hệ thống này; 0 mà cổng báo có hoàn là hoàn ở nơi khác
 }
 
 type WebhookRequest struct {
@@ -135,6 +136,31 @@ type CardResult struct {
 	Card              Card
 	Brand, Last4      string
 	ExpMonth, ExpYear int
+}
+
+// Refunder là phần cổng có thể hỗ trợ thêm: trả tiền lại cho khách qua chính cổng đã thu.
+type Refunder interface {
+	// Refund được gọi đúng một lần cho mỗi Ref. Lỗi Rejection nghĩa là chắc chắn chưa hoàn; lỗi khác là
+	// chưa rõ kết quả, và phải tra bằng QueryRefund chứ không được gọi lần nữa.
+	Refund(ctx context.Context, cfg Config, r RefundRequest) (RefundResult, error)
+	// QueryRefund chỉ kết luận khi cổng nói rõ về đúng lần hoàn này; không chắc thì trả lỗi.
+	QueryRefund(ctx context.Context, cfg Config, r RefundRequest) (RefundResult, error)
+}
+
+type RefundRequest struct {
+	Ref                          string // mã của lần hoàn: yymmdd và 9 chữ số
+	PaymentRef, ProviderTxnID    string // giao dịch gốc
+	Amount, Paid, RefundedBefore int64  // Paid: số đã thu; RefundedBefore: các lần hoàn trước
+	Currency                     string
+	PaymentCreatedAt, CreatedAt  time.Time
+	ProviderRefundID             string // có khi tra lại
+}
+
+// RefundResult: StatusPaid là tiền đã được trả cho khách, StatusPending là cổng đã nhận nhưng chưa xong.
+type RefundResult struct {
+	Status           Status
+	ProviderRefundID string
+	RawCode          string
 }
 
 // Outcome là kết quả xử lý, để mỗi cổng trả lời webhook theo chuẩn riêng.

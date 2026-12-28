@@ -77,6 +77,26 @@ sleep(8); // chờ cả webhook tới, để thấy nếu bị ghi nhận hai l�
 $s = $state($id);
 need($s['paid'] === true && $s['times_paid'] === 1 && $s['status'] === 'processing', 'đơn được ghi nhận đúng một lần', $s);
 
+// Hoàn tiền trong trang đơn hàng: một phần, quá số còn lại, rồi phần còn lại.
+$refund = function (int $id, string $amount, bool $lose = false) use ($shop): array {
+    return json_decode(http('POST', "$shop/index.php/kit/orders", json_encode(['id' => $id, 'refund' => $amount, 'lose' => $lose]), ['Content-Type: application/json'])['body'], true) ?: ['error' => 'không đọc được'];
+};
+$r = $refund($id, '200000');
+need($r['error'] === '' && (float) $r['refunded'] === 200000.0, 'hoàn một phần', $r);
+need(strpos(implode($state($id)['notes']), 'Cổng đã hoàn 200000 VND') !== false, 'đơn có ghi chú đã hoàn', $state($id));
+$r = $refund($id, '400000');
+need($r['error'] !== '' && (float) $r['refunded'] === 200000.0, 'hoàn quá số còn lại bị từ chối', $r);
+$r = $refund($id, '100000', true);
+need(strpos($r['error'], 'Chưa biết') !== false && (float) $r['refunded'] === 200000.0, 'mất câu trả lời thì chưa ghi sổ', $r);
+$r = $refund($id, '50000');
+need(strpos($r['error'], 'chưa rõ kết quả') !== false, 'chưa rõ lần trước thì không hoàn số khác', $r);
+$r = $refund($id, '100000');
+need($r['error'] === '' && (float) $r['refunded'] === 300000.0, 'bấm lại thì nhận đúng lần hoàn cũ', $r);
+$r = $refund($id, '200000');
+need($r['error'] === '' && $r['status'] === 'refunded', 'hoàn nốt phần còn lại', $r);
+sleep(6); // webhook refund.succeeded tới sau không được ghi chú lần nữa
+need(substr_count(implode($state($id)['notes']), 'Cổng đã hoàn') === 3, 'mỗi lần hoàn một ghi chú', $state($id));
+
 // Sửa trạng thái trên URL khách quay về không được tính là đã trả.
 [$id, $url, $order] = $place();
 $url2 = str_replace([$first['order_key'], (string) $first['order_id']], [$order['order_key'], (string) $id], explode('&payment_id', $back)[0]);

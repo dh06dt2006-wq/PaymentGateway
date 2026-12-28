@@ -178,7 +178,7 @@ func TestKeyDailyLimit(t *testing.T) {
 	m := bridge(t)
 	card := m.saveCard("u1", mock.CardOK)
 	bad := m.saveCard("u1", mock.CardDecline)
-	m.key = m.newKey(payment.NewAPIKey{Scopes: payment.Scopes, Bearer: true, DailyLimits: map[string]int64{"VND": 20_000}})
+	m.key = m.newKey(payment.NewAPIKey{Scopes: payment.Scopes, Bearer: true, DailyLimits: map[string]int64{"VND": 20_000}, RefundLimits: map[string]int64{"VND": 20_000}})
 	charge := func(id, card string) int {
 		code, _ := m.call("POST", "/api/v1/payments", fmt.Sprintf(`{"request_id":%q,"amount":5000,"currency":"VND","account_ref":"u1","card_id":%q}`, id, card))
 		return code

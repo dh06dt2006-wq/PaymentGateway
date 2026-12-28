@@ -15,7 +15,7 @@ class Gateway extends \WC_Payment_Gateway
         $this->method_title = 'PaymentGateway';
         $this->method_description = 'Khách chọn VNPAY, MoMo, ZaloPay, payOS, Stripe… trên trang thanh toán của bạn. Thêm hay đổi cổng làm ở trang quản trị PaymentGateway, không phải ở đây.';
         $this->has_fields = false;
-        $this->supports = ['products'];
+        $this->supports = ['products', 'refunds'];
         $this->init_form_fields();
         $this->init_settings();
         $this->title = $this->get_option('title');
@@ -32,7 +32,7 @@ class Gateway extends \WC_Payment_Gateway
             'description' => ['title' => 'Mô tả', 'type' => 'textarea', 'default' => 'Bạn sẽ được chuyển sang trang chọn cách trả tiền.'],
             'connection' => ['title' => 'Kết nối', 'type' => 'title', 'description' => 'Lấy ở trang quản trị PaymentGateway của bạn.'],
             'core_url' => ['title' => 'Địa chỉ', 'type' => 'text', 'placeholder' => 'https://pay.example.com', 'default' => ''],
-            'api_key' => ['title' => 'API key', 'type' => 'secret', 'hint' => 'pgs_…', 'description' => 'Tab API key. Chỉ chọn quyền tạo và xem thanh toán; đừng cho quyền trừ thẻ.'],
+            'api_key' => ['title' => 'API key', 'type' => 'secret', 'hint' => 'pgs_…', 'description' => 'Tab API key. Muốn bấm hoàn tiền ngay trong WooCommerce thì bật quyền hoàn tiền kèm hạn mức mỗi ngày; đừng cho quyền trừ thẻ.'],
             'webhook_secret' => ['title' => 'Khoá webhook', 'type' => 'secret', 'hint' => 'whsec_…', 'description' => 'Tab Webhook, sau khi khai địa chỉ bên dưới.'],
             'webhook' => ['title' => 'Khai ở PaymentGateway', 'type' => 'info'],
         ];
@@ -120,6 +120,24 @@ class Gateway extends \WC_Payment_Gateway
     public function is_available(): bool
     {
         return parent::is_available() && Settings::configured() && isset(Money::DECIMALS[get_woocommerce_currency()]);
+    }
+
+    /** Chỉ đơn đã thu qua PaymentGateway mới hoàn được ở đây. */
+    public function can_refund_order($order): bool
+    {
+        return $order instanceof \WC_Order && $order->get_payment_method() === ID && strpos((string) $order->get_transaction_id(), 'pay_') === 0 && Settings::configured();
+    }
+
+    /** @return true|\WP_Error true thì WooCommerce ghi sổ lần hoàn; WP_Error thì không */
+    public function process_refund($order_id, $amount = null, $reason = '')
+    {
+        try {
+            Orders::refund((int) $order_id, (string) $amount, (string) $reason);
+            return true;
+        } catch (\Exception $e) {
+            Settings::log('error', "hoàn tiền đơn $order_id: " . $e->getMessage());
+            return new \WP_Error('paymentgateway', $e->getMessage());
+        }
     }
 
     public function process_payment($order_id): array

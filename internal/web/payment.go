@@ -64,6 +64,26 @@ func (s *server) listPayments(w http.ResponseWriter, r *http.Request, c payment.
 	return writeJSON(w, http.StatusOK, map[string]any{"data": out, "next_after": next})
 }
 
+func (s *server) createRefund(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	var req payment.GatewayRefundRequest
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	f, created, err := s.svc.CreateRefund(r.Context(), c, r.PathValue("id"), req)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, createdStatus(created), f)
+}
+
+func (s *server) listRefunds(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	fs, err := s.svc.ListRefunds(r.Context(), c.MerchantID, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"data": append([]payment.GatewayRefund{}, fs...)})
+}
+
 func (s *server) ackCredit(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
 	p, err := s.svc.AckCredit(r.Context(), apiActor, c.MerchantID, r.PathValue("id"))
 	if err != nil {

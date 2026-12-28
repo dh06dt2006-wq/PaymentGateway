@@ -30,6 +30,10 @@ func (m *merchant) seed() map[string]string {
 		m.Fatal(out)
 	}
 	pay := m.order("p1", 5000, `,"description":"`+mark+`","account_ref":"user-42"`)["id"].(string)
+	m.pay(m.attempt(pay, "main"), gateway.StatusPaid, 5000)
+	if code, out := m.refund(pay, "f1", 1000, `,"reason":"`+mark+`"`); code != 201 {
+		m.Fatal(out)
+	}
 	card := m.saveCard("user-42", mock.CardOK)
 	auto := m.autopay("a1", "user-42", card, `"type":"schedule","every":"month","amount":5000`)
 	m.exec(`UPDATE credit_rules SET unit=$1`, mark)
@@ -44,6 +48,7 @@ func TestSweepAPI(t *testing.T) {
 	bodies := map[string]string{ // thêm đường dẫn POST thì phải khai nội dung ở đây
 		"/api/v1/payments":                  `{"request_id":"x","amount":5000,"currency":"VND","account_ref":"user-42","card_id":"` + ids["cards"] + `"}`,
 		"/api/v1/payments/{id}/credit_ack":  `{}`,
+		"/api/v1/payments/{id}/refunds":     `{"request_id":"x","amount":1000}`,
 		"/api/v1/credit_quotes":             `{"amount":5000,"currency":"VND"}`,
 		"/api/v1/topups":                    `{"request_id":"x","amount":5000,"account_ref":"user-42","card_id":"` + ids["cards"] + `"}`,
 		"/api/v1/wallets/{account}/debits":  `{"request_id":"x","amount":1000,"currency":"VND"}`,
@@ -88,7 +93,7 @@ func TestSweepAPI(t *testing.T) {
 		}
 		seen++
 	}
-	if seen < 21 {
+	if seen < 23 {
 		t.Error("quét được ít đường dẫn hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, a.id); !maps.Equal(before, after) {

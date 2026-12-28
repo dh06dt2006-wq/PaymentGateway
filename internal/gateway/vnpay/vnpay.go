@@ -199,59 +199,17 @@ func (p *Provider) Query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 }
 
 func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.QueryRequest, id string, now time.Time) (gateway.Result, error) {
-	key, tmn := cfg.Get("hash_secret"), cfg.Get("tmn_code")
-	b := map[string]string{
-		"vnp_RequestId": id, "vnp_Version": version, "vnp_Command": "querydr", "vnp_TmnCode": tmn, "vnp_TxnRef": q.Ref,
-		"vnp_TransactionDate": q.CreatedAt.In(ict).Format(dateLayout), "vnp_CreateDate": now.In(ict).Format(dateLayout),
-		"vnp_IpAddr": "127.0.0.1", "vnp_OrderInfo": "Truy van " + q.Ref,
-	}
-	b["vnp_SecureHash"] = mac(key, join(b, "vnp_RequestId", "vnp_Version", "vnp_Command", "vnp_TmnCode", "vnp_TxnRef",
-		"vnp_TransactionDate", "vnp_CreateDate", "vnp_IpAddr", "vnp_OrderInfo"))
-	body, err := json.Marshal(b)
+	r, err := p.lookup(ctx, cfg, q.Ref, q.CreatedAt, id, now)
 	if err != nil {
 		return gateway.Result{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Get("api_url"), bytes.NewReader(body))
-	if err != nil {
-		return gateway.Result{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := p.client.Do(req)
-	if err != nil {
-		return gateway.Result{}, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return gateway.Result{}, fmt.Errorf("VNPAY trả HTTP %d", res.StatusCode)
-	}
-	var raw map[string]any
-	d := json.NewDecoder(io.LimitReader(res.Body, maxResponse))
-	d.UseNumber()
-	if err := d.Decode(&raw); err != nil {
-		return gateway.Result{}, errors.New("VNPAY trả nội dung không phải JSON hợp lệ")
-	}
-	r := map[string]string{}
-	for k, v := range raw {
-		if v != nil {
-			r[k] = fmt.Sprint(v)
-		}
-	}
-	switch code := r["vnp_ResponseCode"]; code {
-	case "00":
-	case "91": // khách chưa mở trang thanh toán; không kết luận gì về tiền nên không cần chữ ký
-		return gateway.Result{Ref: q.Ref, Status: gateway.StatusNotFound, RawCode: code}, nil
-	default:
-		return gateway.Result{}, &gateway.Rejection{Code: code, Message: r["vnp_Message"]}
-	}
-	if !validMAC(key, join(r, "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message", "vnp_TmnCode", "vnp_TxnRef",
-		"vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus",
-		"vnp_OrderInfo", "vnp_PromotionCode", "vnp_PromotionAmount"), r["vnp_SecureHash"]) {
-		return gateway.Result{}, fmt.Errorf("phản hồi VNPAY: %w", gateway.ErrInvalidSignature)
-	}
-	if r["vnp_TmnCode"] != tmn || r["vnp_TxnRef"] != q.Ref {
-		return gateway.Result{}, errors.New("VNPAY trả kết quả của giao dịch khác")
+	if r == nil {
+		return gateway.Result{Ref: q.Ref, Status: gateway.StatusNotFound, RawCode: "91"}, nil
 	}
 	if t := r["vnp_TransactionType"]; t != "" && t != "01" {
+		if q.Refunded > 0 && (t == "02" || t == "03") { // chỉ hoàn được khoản đã thu, nên khoản gốc chắc chắn đã trả
+			return gateway.Result{Ref: q.Ref, Status: gateway.StatusPaid, Amount: q.Amount, Currency: "VND", RawCode: t}, nil
+		}
 		return gateway.Result{}, fmt.Errorf("VNPAY trả giao dịch hoàn tiền (loại %s), cần kiểm tra thủ công", t)
 	}
 	a, err := amount(r["vnp_Amount"])
@@ -265,6 +223,72 @@ func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 		return gateway.Result{}, fmt.Errorf("trạng thái VNPAY %q cần kiểm tra thủ công", status)
 	}
 	return gateway.Result{Ref: q.Ref, ProviderTxnID: txnNo(r["vnp_TransactionNo"]), Status: outcome(status), Amount: a, Currency: "VND", RawCode: status}, nil
+}
+
+// lookup trả nil khi khách chưa mở trang thanh toán (mã 91); mã này không kết luận gì về tiền nên không cần chữ ký.
+func (p *Provider) lookup(ctx context.Context, cfg gateway.Config, ref string, created time.Time, id string, now time.Time) (map[string]string, error) {
+	key, tmn := cfg.Get("hash_secret"), cfg.Get("tmn_code")
+	b := map[string]string{
+		"vnp_RequestId": id, "vnp_Version": version, "vnp_Command": "querydr", "vnp_TmnCode": tmn, "vnp_TxnRef": ref,
+		"vnp_TransactionDate": created.In(ict).Format(dateLayout), "vnp_CreateDate": now.In(ict).Format(dateLayout),
+		"vnp_IpAddr": "127.0.0.1", "vnp_OrderInfo": "Truy van " + ref,
+	}
+	b["vnp_SecureHash"] = mac(key, join(b, "vnp_RequestId", "vnp_Version", "vnp_Command", "vnp_TmnCode", "vnp_TxnRef",
+		"vnp_TransactionDate", "vnp_CreateDate", "vnp_IpAddr", "vnp_OrderInfo"))
+	r, err := p.call(ctx, cfg, b)
+	if err != nil {
+		return nil, err
+	}
+	switch code := r["vnp_ResponseCode"]; code {
+	case "00":
+	case "91":
+		return nil, nil
+	default:
+		return nil, &gateway.Rejection{Code: code, Message: r["vnp_Message"]}
+	}
+	if !validMAC(key, join(r, "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message", "vnp_TmnCode", "vnp_TxnRef",
+		"vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus",
+		"vnp_OrderInfo", "vnp_PromotionCode", "vnp_PromotionAmount"), r["vnp_SecureHash"]) {
+		return nil, fmt.Errorf("phản hồi VNPAY: %w", gateway.ErrInvalidSignature)
+	}
+	if r["vnp_TmnCode"] != tmn || r["vnp_TxnRef"] != ref {
+		return nil, errors.New("VNPAY trả kết quả của giao dịch khác")
+	}
+	return r, nil
+}
+
+// call gửi một yêu cầu tới API truy vấn và hoàn tiền. Người gọi tự kiểm tra chữ ký của phản hồi.
+func (p *Provider) call(ctx context.Context, cfg gateway.Config, b map[string]string) (map[string]string, error) {
+	body, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Get("api_url"), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := p.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("VNPAY trả HTTP %d", res.StatusCode)
+	}
+	var raw map[string]any
+	d := json.NewDecoder(io.LimitReader(res.Body, maxResponse))
+	d.UseNumber()
+	if err := d.Decode(&raw); err != nil {
+		return nil, errors.New("VNPAY trả nội dung không phải JSON hợp lệ")
+	}
+	r := map[string]string{}
+	for k, v := range raw {
+		if v != nil {
+			r[k] = fmt.Sprint(v)
+		}
+	}
+	return r, nil
 }
 
 func join(m map[string]string, keys ...string) string {

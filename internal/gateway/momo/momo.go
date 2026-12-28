@@ -210,7 +210,7 @@ func (p *Provider) Query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.QueryRequest, id string) (gateway.Result, error) {
 	m := map[string]string{"partnerCode": cfg.Get("partner_code"), "requestId": id, "orderId": q.Ref, "lang": "vi"}
 	m["signature"] = querySignature(cfg.Get("access_key"), cfg.Get("secret_key"), m)
-	res, refunded, err := p.call(ctx, cfg, "query", m)
+	res, refunds, err := p.call(ctx, cfg, "query", m)
 	if err != nil {
 		return gateway.Result{}, err
 	}
@@ -230,7 +230,7 @@ func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 	if s != gateway.StatusPaid {
 		return r, nil
 	}
-	if refunded {
+	if len(refunds) > 0 && q.Refunded == 0 {
 		return gateway.Result{}, errors.New("giao dịch MoMo đã có hoàn tiền, cần kiểm tra thủ công")
 	}
 	r.Amount, err = amount(res["amount"])
@@ -238,49 +238,59 @@ func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 }
 
 // decode giữ nguyên chữ số như MoMo gửi, vì chữ ký tính trên chuỗi đó.
-func decode(r io.Reader) (m map[string]string, refunded bool, err error) {
+func decode(r io.Reader) (m map[string]string, refunds []map[string]string, err error) {
 	var in map[string]any
 	d := json.NewDecoder(r)
 	d.UseNumber()
 	if err := d.Decode(&in); err != nil || in == nil {
-		return nil, false, errors.New("nội dung không phải JSON hợp lệ")
+		return nil, nil, errors.New("nội dung không phải JSON hợp lệ")
 	}
-	m = map[string]string{}
+	m = flat(in)
+	for _, k := range []string{"refundTrans", "refundTransList"} {
+		list, _ := in[k].([]any)
+		for _, v := range list {
+			item, _ := v.(map[string]any)
+			refunds = append(refunds, flat(item))
+		}
+	}
+	return m, refunds, nil
+}
+
+func flat(in map[string]any) map[string]string {
+	m := map[string]string{}
 	for k, v := range in {
 		switch v := v.(type) {
 		case string:
 			m[k] = v
 		case json.Number:
 			m[k] = v.String()
-		case []any:
-			refunded = refunded || k == "refundTrans" && len(v) > 0
 		}
 	}
-	return m, refunded, nil
+	return m
 }
 
-func (p *Provider) call(ctx context.Context, cfg gateway.Config, op string, body any) (map[string]string, bool, error) {
+func (p *Provider) call(ctx context.Context, cfg gateway.Config, op string, body any) (map[string]string, []map[string]string, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Get("endpoint")+"/v2/gateway/api/"+op, bytes.NewReader(b))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	res, err := p.client.Do(req)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	// Lỗi nghiệp vụ có thể đi kèm HTTP 4xx, nên đọc JSON trước.
-	m, refunded, err := decode(io.LimitReader(res.Body, maxResponse))
+	m, refunds, err := decode(io.LimitReader(res.Body, maxResponse))
 	if err != nil || m["resultCode"] == "" {
-		return nil, false, fmt.Errorf("MoMo trả HTTP %d không có resultCode", res.StatusCode)
+		return nil, nil, fmt.Errorf("MoMo trả HTTP %d không có resultCode", res.StatusCode)
 	}
 	if res.StatusCode >= 500 || m["resultCode"] == "0" && res.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("MoMo trả HTTP %d", res.StatusCode)
+		return nil, nil, fmt.Errorf("MoMo trả HTTP %d", res.StatusCode)
 	}
-	return m, refunded, nil
+	return m, refunds, nil
 }

@@ -24,12 +24,13 @@ import (
 const (
 	ScopeCheckout = "checkout:create" // tạo thanh toán để khách tự trả, tính và báo đã cộng credit
 	ScopeRead     = "payment:read"
-	ScopeCharge   = "card:charge" // lưu thẻ, trừ thẻ đã lưu, đặt lịch trừ thẻ
-	ScopeWallet   = "wallet"      // nạp, trừ, hoàn số dư khi merchant bật chế độ giữ số dư
+	ScopeCharge   = "card:charge"    // lưu thẻ, trừ thẻ đã lưu, đặt lịch trừ thẻ
+	ScopeRefund   = "payment:refund" // trả tiền lại cho khách qua cổng đã thu
+	ScopeWallet   = "wallet"         // nạp, trừ, hoàn số dư khi merchant bật chế độ giữ số dư
 )
 
 var (
-	Scopes       = []string{ScopeCheckout, ScopeRead, ScopeCharge, ScopeWallet}
+	Scopes       = []string{ScopeCheckout, ScopeRead, ScopeCharge, ScopeRefund, ScopeWallet}
 	PluginScopes = []string{ScopeCheckout, ScopeRead}
 )
 
@@ -39,12 +40,13 @@ const (
 )
 
 type NewAPIKey struct {
-	Name        string
-	Scopes      []string
-	Bearer      bool // gửi thẳng key trong header thay vì ký từng yêu cầu
-	AllowedIPs  []string
-	DailyLimits map[string]int64 // tổng tiền trừ thẻ mỗi ngày theo tiền tệ; bắt buộc khi có ScopeCharge
-	ValidFor    time.Duration    // 0 là không hết hạn
+	Name         string
+	Scopes       []string
+	Bearer       bool // gửi thẳng key trong header thay vì ký từng yêu cầu
+	AllowedIPs   []string
+	DailyLimits  map[string]int64 // tổng tiền trừ thẻ mỗi ngày theo tiền tệ; bắt buộc khi có ScopeCharge
+	RefundLimits map[string]int64 // tổng tiền hoàn mỗi ngày theo tiền tệ; bắt buộc khi có ScopeRefund
+	ValidFor     time.Duration    // 0 là không hết hạn
 }
 
 func (n *NewAPIKey) validate() error {
@@ -70,13 +72,18 @@ func (n *NewAPIKey) validate() error {
 		}
 		n.AllowedIPs[i] = p.Masked().String()
 	}
-	for cur, v := range n.DailyLimits {
-		if len(cur) != 3 || v <= 0 || v > maxAmount {
-			return errf(CodeInvalid, "hạn mức trừ thẻ mỗi ngày không hợp lệ")
+	for _, limits := range []map[string]int64{n.DailyLimits, n.RefundLimits} {
+		for cur, v := range limits {
+			if len(cur) != 3 || v <= 0 || v > maxAmount {
+				return errf(CodeInvalid, "hạn mức mỗi ngày không hợp lệ")
+			}
 		}
 	}
 	if slices.Contains(n.Scopes, ScopeCharge) && len(n.DailyLimits) == 0 {
 		return errf(CodeInvalid, "key được trừ thẻ phải có hạn mức mỗi ngày")
+	}
+	if slices.Contains(n.Scopes, ScopeRefund) && len(n.RefundLimits) == 0 {
+		return errf(CodeInvalid, "key được hoàn tiền phải có hạn mức mỗi ngày")
 	}
 	if n.ValidFor < 0 {
 		return errf(CodeInvalid, "hạn dùng không hợp lệ")
@@ -114,8 +121,8 @@ func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID i
 	}
 	h := sha256.Sum256([]byte(key))
 	return key, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO api_keys (merchant_id, name, key_hash, scopes, key_id, sign_secret, allowed_ips, daily_limits, expires_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8,'{}'::jsonb),$9)`, merchantID, n.Name, h[:], n.Scopes, keyID, enc, n.AllowedIPs, n.DailyLimits, expires); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO api_keys (merchant_id, name, key_hash, scopes, key_id, sign_secret, allowed_ips, daily_limits, refund_limits, expires_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8,'{}'::jsonb),coalesce($9,'{}'::jsonb),$10)`, merchantID, n.Name, h[:], n.Scopes, keyID, enc, n.AllowedIPs, n.DailyLimits, n.RefundLimits, expires); err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, "api_key.create", n.Name, how+"; "+strings.Join(n.Scopes, ", "))
@@ -123,22 +130,23 @@ func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID i
 }
 
 type APIKey struct {
-	ID          int64
-	Name        string
-	CreatedAt   time.Time
-	RevokedAt   *time.Time
-	Scopes      []string
-	Signed      bool
-	AllowedIPs  []string
-	DailyLimits map[string]int64
-	ExpiresAt   *time.Time
-	LastUsedAt  *time.Time
+	ID           int64
+	Name         string
+	CreatedAt    time.Time
+	RevokedAt    *time.Time
+	Scopes       []string
+	Signed       bool
+	AllowedIPs   []string
+	DailyLimits  map[string]int64
+	RefundLimits map[string]int64
+	ExpiresAt    *time.Time
+	LastUsedAt   *time.Time
 }
 
 func (k APIKey) Expired() bool { return k.ExpiresAt != nil && !time.Now().Before(*k.ExpiresAt) }
 
 func (s *Service) ListAPIKeys(ctx context.Context, merchantID int64) ([]APIKey, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at, scopes, key_id IS NOT NULL, allowed_ips, daily_limits, expires_at, last_used_at
+	rows, err := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at, scopes, key_id IS NOT NULL, allowed_ips, daily_limits, refund_limits, expires_at, last_used_at
 		FROM api_keys WHERE merchant_id=$1 ORDER BY id DESC`, merchantID)
 	if err != nil {
 		return nil, err

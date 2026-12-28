@@ -52,6 +52,7 @@ type browser struct {
 	c               *http.Client
 	pw, email, totp string
 	recovery        []string
+	used            string // mã đã dùng lúc thiết lập
 }
 
 func setup(t *testing.T) *env {
@@ -80,7 +81,7 @@ func setup(t *testing.T) *env {
 		_, err = e.svc.CreateChannel(e.ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
 			MinAmount: 1, MaxAmount: 1e9, Config: map[string]string{"secret": hookSecret}})
 		e.must(err)
-		key, err := e.svc.CreateAPIKey(e.ctx, audit.CLI, id, payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}})
+		key, err := e.svc.CreateAPIKey(e.ctx, audit.CLI, id, payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}, RefundLimits: map[string]int64{"VND": 1e12, "USD": 1e9}})
 		e.must(err)
 		c, err := e.svc.Authenticate(e.ctx, payment.Credentials{Bearer: key})
 		e.must(err)
@@ -118,10 +119,11 @@ func (e *env) browser(email, pw string) *browser {
 	b := &browser{env: e, c: &http.Client{Jar: jar}}
 	code, body := b.post("/admin/login", "email", email, "password", pw)
 	b.pw, b.email, b.totp = pw, email, totpKey.FindString(body)
+	b.used = b.code(0)
 	if code != 200 || b.totp == "" {
 		e.Fatal("lần đầu đăng nhập phải thiết lập hai bước", code, body)
 	}
-	if code, body = b.post("/admin/2fa", "code", b.code(0)); code != 200 || !strings.Contains(body, "Mã dự phòng") {
+	if code, body = b.post("/admin/2fa", "code", b.used); code != 200 || !strings.Contains(body, "Mã dự phòng") {
 		e.Fatal(code, body)
 	}
 	b.recovery = recoveryCode.FindAllString(body, -1)

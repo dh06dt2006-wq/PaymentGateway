@@ -21,6 +21,9 @@ final class Orders
     private const PAYMENT = '_pgw_payment_';
     /** Những điều đã ghi chú vào đơn, để tin lặp không ghi lại. */
     private const NOTED = '_pgw_noted';
+    /** Lần hoàn chưa rõ core đã nhận hay chưa: {request_id, amount}. Lần bấm sau phải dùng lại đúng mã này. */
+    private const REFUND = '_pgw_refund_open';
+    private const REFUNDS = '_pgw_refund_count';
     private const SYNC = 'pgw_sync_order';
 
     public static function hooks(): void
@@ -247,6 +250,79 @@ final class Orders
         }
     }
 
+    // ---- Hoàn tiền ----
+
+    /**
+     * Hoàn tiền qua core. Trả về bình thường nghĩa là core đã nhận: đã hoàn xong hoặc đang chờ cổng.
+     *
+     * WooCommerce xoá lần hoàn khi có lỗi, nên người bán sẽ bấm lại. Mất câu trả lời mà bấm lại bằng mã mới thì khách
+     * được hoàn hai lần, vì vậy mã được ghi vào đơn TRƯỚC khi gọi và dùng lại cho tới khi rõ kết quả.
+     */
+    public static function refund(int $orderId, string $amount, string $reason): void
+    {
+        [$payment, $currency, $body] = self::locked($orderId, function (\WC_Order $o) use ($amount): array {
+            $currency = $o->get_currency();
+            $minor = Money::toMinor($amount, $currency);
+            if ($minor <= 0) {
+                throw new Refused('Số tiền hoàn phải lớn hơn 0.');
+            }
+            $open = $o->get_meta(self::REFUND);
+            if (is_array($open) && $open['amount'] !== $minor) {
+                throw new Refused(sprintf('Lần hoàn %s %s trước đó chưa rõ kết quả. Hãy hoàn lại đúng số tiền đó trước; khách không bị hoàn hai lần.', Money::toDecimal($open['amount'], $currency), $currency));
+            }
+            if (!is_array($open)) {
+                $n = (int) $o->get_meta(self::REFUNDS) + 1;
+                $open = ['request_id' => str_replace('wc-', 'wcr-', self::requestId($o, $n)), 'amount' => $minor];
+                $o->update_meta_data(self::REFUNDS, (string) $n);
+                $o->update_meta_data(self::REFUND, $open);
+                $o->save_meta_data();
+            }
+            return [$o->get_transaction_id(), $currency, $open];
+        });
+        $close = function () use ($orderId, $body): void {
+            self::locked($orderId, function (\WC_Order $o) use ($body): void {
+                $open = $o->get_meta(self::REFUND);
+                if (is_array($open) && $open['request_id'] === $body['request_id']) {
+                    $o->delete_meta_data(self::REFUND);
+                    $o->save_meta_data();
+                }
+            });
+        };
+        try {
+            $r = Settings::client(45)->createRefund($payment, $body + ['reason' => mb_substr(trim($reason), 0, 200)]);
+        } catch (Error $e) {
+            if ($e->isTemporary()) {
+                throw new \RuntimeException('Chưa biết đã hoàn được chưa (' . $e->getMessage() . '). Hãy bấm hoàn lại đúng số tiền này; khách không bị hoàn hai lần.');
+            }
+            $close();
+            if ($e->errorCode === 'insufficient_scope') {
+                throw new Refused('API key chưa có quyền hoàn tiền. Tạo key mới ở PaymentGateway và bật mục Hoàn tiền cho khách.');
+            }
+            throw $e;
+        }
+        $close();
+        if ($r['status'] === 'failed') {
+            throw new Refused('Cổng không hoàn được: ' . ($r['failure_reason'] ?? 'không rõ lý do') . '.');
+        }
+        self::locked($orderId, function (\WC_Order $o) use ($r): void {
+            self::refunded($o, $r);
+        });
+    }
+
+    private static function refunded(\WC_Order $order, array $r): void
+    {
+        $money = Money::toDecimal((int) $r['amount'], (string) $r['currency']) . ' ' . $r['currency'];
+        $ours = strpos((string) $r['request_id'], 'wcr-') === 0;
+        if ($r['status'] === 'pending') {
+            self::note($order, 'refund-wait-' . $r['id'], sprintf('Đã gửi yêu cầu hoàn %s, cổng đang xử lý. Mã hoàn %s.', $money, $r['id']));
+        } elseif ($r['status'] === 'succeeded') {
+            self::note($order, 'refund-ok-' . $r['id'], sprintf('Cổng đã hoàn %s cho khách. Mã hoàn %s, mã của cổng %s.', $money, $r['id'], $r['provider_refund_id'] ?? '?')
+                . ($ours ? '' : ' Lần hoàn này làm ở PaymentGateway; bấm hoàn tiền thủ công ở đây để ghi sổ.'));
+        } else {
+            self::note($order, 'refund-bad-' . $r['id'], sprintf('KHÔNG hoàn được %s: %s. Khách chưa nhận được tiền. Mã hoàn %s. Nếu WooCommerce đã ghi lần hoàn này thì xoá đi rồi hoàn lại.', $money, $r['failure_reason'] ?? 'không rõ lý do', $r['id']));
+        }
+    }
+
     // ---- Webhook ----
 
     public static function webhook(): void
@@ -264,19 +340,43 @@ final class Orders
             return 401;
         }
         update_option('pgw_last_webhook', time(), false);
-        if (strpos($event['type'], 'payment.') !== 0) {
+        $refund = strpos($event['type'], 'refund.') === 0;
+        if (!$refund && strpos($event['type'], 'payment.') !== 0) {
             return 200;
         }
         try {
+            if ($refund) {
+                self::refundEvent((string) ($event['data']['payment_id'] ?? ''), (string) ($event['data']['id'] ?? ''));
+                return 200;
+            }
             $p = Settings::client(8)->getPayment((string) ($event['data']['id'] ?? ''));
-            // Mã không phải của website này: core có thể còn phục vụ link thanh toán và ứng dụng khác.
-            if (preg_match('/^wc-(\d+)-[0-9a-f]{12}-\d+$/D', (string) $p['request_id'], $m) && wc_get_order((int) $m[1])) {
-                self::settle((int) $m[1], $p);
+            if ($id = self::orderOf((string) $p['request_id'])) {
+                self::settle($id, $p);
             }
             return 200;
         } catch (\Exception $e) {
             Settings::log('error', 'webhook: ' . $e->getMessage());
             return 503; // core sẽ gửi lại
+        }
+    }
+
+    /** Mã đơn, hoặc 0 khi thanh toán không phải của website này: core có thể còn phục vụ link thanh toán và ứng dụng khác. */
+    private static function orderOf(string $requestId): int
+    {
+        return preg_match('/^wc-(\d+)-[0-9a-f]{12}-\d+$/D', $requestId, $m) && wc_get_order((int) $m[1]) ? (int) $m[1] : 0;
+    }
+
+    private static function refundEvent(string $paymentId, string $refundId): void
+    {
+        foreach (Settings::client(8)->listRefunds($paymentId) as $r) { // hỏi lại, không tin nội dung tin
+            $id = self::orderOf((string) $r['payment_request_id']);
+            if ($r['id'] === $refundId && $id) {
+                self::locked($id, function (\WC_Order $o) use ($r): void {
+                    if (self::owns($o, (string) $r['payment_request_id'])) {
+                        self::refunded($o, $r);
+                    }
+                });
+            }
         }
     }
 

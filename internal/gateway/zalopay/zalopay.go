@@ -105,6 +105,7 @@ type response struct {
 	QRCode           string `json:"qr_code"`
 	Amount           int64  `json:"amount"`
 	ZPTransID        int64  `json:"zp_trans_id"`
+	RefundID         int64  `json:"refund_id"`
 }
 
 func (r response) rejection() error {

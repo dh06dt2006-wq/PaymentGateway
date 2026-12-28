@@ -314,7 +314,8 @@ func (u *ui) exportCSV(w http.ResponseWriter, r *http.Request, p page) {
 }
 
 type detailData struct {
-	T payment.Transaction
+	Refund payment.Refundable
+	T      payment.Transaction
 	payment.Detail
 	Note  string
 	Hooks []notify.Delivery
@@ -327,6 +328,9 @@ func (u *ui) showTx(w http.ResponseWriter, r *http.Request, p page, note string)
 	var err error
 	if d.T, err = u.svc.GetTransaction(r.Context(), p.Merchant.ID, r.PathValue("ref")); err == nil {
 		d.Detail, err = u.svc.TransactionDetail(r.Context(), d.T)
+	}
+	if err == nil && d.T.PaymentUID != "" {
+		d.Refund, err = u.svc.Refundable(r.Context(), d.T)
 	}
 	if err == nil {
 		d.Hooks, err = u.hooks.List(r.Context(), p.Merchant.ID, d.T.ID, false, 0, 50)
@@ -508,20 +512,22 @@ func (u *ui) editChannel(w http.ResponseWriter, r *http.Request, p page) {
 
 type keyForm struct {
 	Name, IPs, LimitVND, LimitUSD, Days string
-	Bearer, Charge, Wallet              bool
+	Bearer, Charge, Wallet, Refund      bool
+	RefundVND, RefundUSD                string
 }
 
 func (f keyForm) request() (n payment.NewAPIKey, err error) {
 	n = payment.NewAPIKey{Name: f.Name, Bearer: f.Bearer, Scopes: slices.Clone(payment.PluginScopes), AllowedIPs: strings.Fields(f.IPs)}
 	if f.Charge {
 		n.Scopes = append(n.Scopes, payment.ScopeCharge)
-		n.DailyLimits = map[string]int64{}
-		for cur, v := range map[string]string{"VND": f.LimitVND, "USD": f.LimitUSD} {
-			if v = strings.TrimSpace(v); v != "" {
-				if n.DailyLimits[cur], err = strconv.ParseInt(v, 10, 64); err != nil {
-					return n, account.Error("Hạn mức phải là số nguyên, viết liền không dấu chấm.")
-				}
-			}
+		if n.DailyLimits, err = dailyLimits(f.LimitVND, f.LimitUSD); err != nil {
+			return n, err
+		}
+	}
+	if f.Refund {
+		n.Scopes = append(n.Scopes, payment.ScopeRefund)
+		if n.RefundLimits, err = dailyLimits(f.RefundVND, f.RefundUSD); err != nil {
+			return n, err
 		}
 	}
 	if f.Wallet {
@@ -535,6 +541,20 @@ func (f keyForm) request() (n payment.NewAPIKey, err error) {
 	return n, nil
 }
 
+func dailyLimits(vnd, usd string) (map[string]int64, error) {
+	out := map[string]int64{}
+	for cur, v := range map[string]string{"VND": vnd, "USD": usd} {
+		if v = strings.TrimSpace(v); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return nil, account.Error("Hạn mức phải là số nguyên, viết liền không dấu chấm.")
+			}
+			out[cur] = n
+		}
+	}
+	return out, nil
+}
+
 func (u *ui) keys(w http.ResponseWriter, r *http.Request, p page) {
 	d := struct {
 		Keys   []payment.APIKey
@@ -544,7 +564,7 @@ func (u *ui) keys(w http.ResponseWriter, r *http.Request, p page) {
 	var err error
 	if r.Method == http.MethodPost {
 		v := r.PostFormValue
-		d.Form = keyForm{v("name"), v("ips"), v("limit_vnd"), v("limit_usd"), v("days"), v("bearer") == "1", v("charge") == "1", v("wallet") == "1" && p.Merchant.Wallet}
+		d.Form = keyForm{v("name"), v("ips"), v("limit_vnd"), v("limit_usd"), v("days"), v("bearer") == "1", v("charge") == "1", v("wallet") == "1" && p.Merchant.Wallet, v("refund") == "1", v("refund_vnd"), v("refund_usd")}
 		n, err := d.Form.request()
 		if err == nil {
 			d.NewKey, err = u.svc.CreateAPIKey(r.Context(), p.User.Actor(), p.Merchant.ID, n)

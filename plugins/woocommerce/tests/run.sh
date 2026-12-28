@@ -51,7 +51,7 @@ core create-merchant -code shop -name "Shop thử"
 echo '{"secret":"x"}' | core create-channel -merchant shop -code thu -name "Ví điện tử" -provider mock >/dev/null
 core set-origins -merchant shop -origins http://localhost:8088
 hook=$(core set-webhook -merchant shop -url "$webhook")
-key=$(core create-api-key -merchant shop -name woo)
+key=$(core create-api-key -merchant shop -name woo -scopes checkout:create,payment:read,payment:refund -refund-limit VND=10000000)
 settings http://localhost:18077 "$key" "$hook"
 docker exec -i $P-wp php -- http://localhost:8088 "$product" <"$here/purchase.php" || fail "mua hàng"
 

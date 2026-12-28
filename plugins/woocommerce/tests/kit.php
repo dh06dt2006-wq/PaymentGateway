@@ -32,6 +32,15 @@ add_action('wp_loaded', function (): void {
         $order->update_status($o['set_status']);
         wp_send_json(['status' => $order->get_status()]);
     }
+    if (isset($o['refund'])) { // người bán bấm hoàn tiền trong trang đơn hàng
+        if (!empty($o['lose'])) { // core làm xong nhưng website không nhận được câu trả lời nào
+            add_filter('http_response', function () { return new WP_Error('thu', 'mất câu trả lời'); });
+        }
+        $order = wc_get_order((int) $o['id']);
+        $r = wc_create_refund(['order_id' => $order->get_id(), 'amount' => $o['refund'], 'reason' => 'thử', 'refund_payment' => true]);
+        $order = wc_get_order($order->get_id());
+        wp_send_json(['error' => is_wp_error($r) ? $r->get_error_message() : '', 'refunded' => $order->get_total_refunded(), 'status' => $order->get_status()]);
+    }
     if (isset($o['auto_cancel'])) { // như thể đơn đã để quá hạn giữ hàng, rồi WooCommerce chạy việc tự huỷ
         $order = wc_get_order((int) $o['id']);
         $wpdb->update($wpdb->posts, ['post_modified' => '2020-01-01 00:00:00', 'post_modified_gmt' => '2020-01-01 00:00:00'], ['ID' => $order->get_id()]);

@@ -217,6 +217,103 @@
         }
       }
     },
+    "/api/v1/payments/{id}/refunds": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createRefund",
+        "summary": "Hoàn tiền cho khách qua cổng đã thu",
+        "x-scope": "payment:refund",
+        "description": "Trả tiền từ tài khoản của bạn ở cổng về ví, thẻ hoặc tài khoản khách đã dùng. Hoàn nhiều lần được, tổng không quá số đã thu. status pending nghĩa là cổng chưa cho biết kết quả: chờ webhook, đừng tạo lần hoàn khác. Mất câu trả lời thì gửi lại nguyên request_id. payOS không có API hoàn tiền.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "request_id đã có; trả lần hoàn cũ với trạng thái hiện tại.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refund"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Đã ghi nhận.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refund"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listRefunds",
+        "summary": "Các lần hoàn tiền của một thanh toán",
+        "x-scope": "payment:read",
+        "responses": {
+          "200": {
+            "description": "Cũ nhất trước.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
     "/api/v1/payments/{id}/credit_ack": {
       "parameters": [
         {
@@ -906,6 +1003,73 @@
         "security": []
       }
     },
+    "refund": {
+      "post": {
+        "summary": "refund.succeeded, refund.failed",
+        "description": "Một lần hoàn tiền đã có kết quả, kể cả lần hoàn bấm ở trang quản trị. Hỏi lại GET /payments/{id}/refunds rồi mới ghi sổ.",
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "t=<giây Unix>,v1=<hex>; đang đổi khoá thì có hai phần v1.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Event-Id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "event_id",
+                  "type",
+                  "created_at",
+                  "data"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Bỏ qua tin có mã đã xử lý."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "refund.succeeded",
+                      "refund.failed"
+                    ]
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Lúc phát sinh."
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Refund"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Đã nhận. Mã khác, redirect hoặc quá 10 giây là lỗi và tin được gửi lại, tối đa 10 lần trong khoảng 11 giờ."
+          }
+        },
+        "security": []
+      }
+    },
     "card": {
       "post": {
         "summary": "card.saved",
@@ -1113,7 +1277,7 @@
         }
       },
       "E409": {
-        "description": "request_id_conflict: request_id đã dùng cho nội dung khác.",
+        "description": "request_id_conflict: request_id đã dùng cho nội dung khác. Khi hoàn tiền còn có refund_exceeds_payment và not_refundable.",
         "content": {
           "application/json": {
             "schema": {
@@ -1414,6 +1578,11 @@
             "format": "int64",
             "description": "Tiền khách trả thừa do trả hai lần; cần hoàn lại cho khách."
           },
+          "refunded_amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tổng tiền đã trả lại cho khách qua cổng, gồm cả khoản trả trùng. status vẫn là paid."
+          },
           "failure_reason": {
             "type": "string"
           },
@@ -1440,6 +1609,129 @@
             ],
             "format": "date-time",
             "description": "Lúc trả."
+          }
+        }
+      },
+      "RefundRequest": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "amount"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Mã của lần hoàn phía bạn. Cùng mã chỉ hoàn một lần.",
+            "maxLength": 100
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số tiền hoàn. Đơn vị nhỏ nhất: đồng với VND, cent với USD."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Ghi vào lịch sử, không gửi cho khách.",
+            "maxLength": 200
+          },
+          "transaction_ref": {
+            "type": "string",
+            "description": "Chỉ cần khi hoàn khoản khách trả trùng: mã của giao dịch trả trùng, xem ở trang quản trị. Bỏ trống là khoản đã nhận."
+          }
+        }
+      },
+      "Refund": {
+        "type": "object",
+        "required": [
+          "id",
+          "request_id",
+          "payment_id",
+          "payment_request_id",
+          "transaction_ref",
+          "status",
+          "amount",
+          "currency",
+          "reason",
+          "created_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Mã lần hoàn, dùng khi tra cứu với cổng."
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "payment_id": {
+            "type": "string"
+          },
+          "payment_request_id": {
+            "type": "string",
+            "description": "request_id của thanh toán gốc, thường suy ra được mã đơn của bạn."
+          },
+          "transaction_ref": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "pending: chưa rõ kết quả. succeeded: cổng đã trả tiền cho khách. failed: khách không nhận được tiền từ lần hoàn này.",
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Đơn vị nhỏ nhất: đồng với VND, cent với USD."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Mã tiền tệ.",
+            "examples": [
+              "VND",
+              "USD"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "failure_reason": {
+            "type": "string",
+            "description": "provider:<mã của cổng>, not_received hoặc closed_by_admin."
+          },
+          "provider_refund_id": {
+            "type": "string",
+            "description": "Mã hoàn tiền của cổng."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Lúc tạo.",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Lúc có kết quả."
+          }
+        }
+      },
+      "RefundList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Refund"
+            }
           }
         }
       },

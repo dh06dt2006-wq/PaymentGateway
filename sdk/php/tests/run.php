@@ -71,6 +71,8 @@ $client->getPayment('pay_1');
 $client->listChannels();
 $client->quoteCredit(1, 'VND');
 $client->ackCredit('pay_1');
+$client->createRefund('pay_1', ['request_id' => 'f', 'amount' => 1]);
+$client->listRefunds('pay_1');
 foreach ($seen as [$method, $uri, $h, $body]) {
     $path = str_replace('pay_1', '{id}', $uri);
     check(isset($api['paths'][$path][strtolower($method)]), "$method $path không có trong openapi.json");
@@ -81,6 +83,9 @@ check(strpos($seen[0][3], '"Đơn/1"') !== false, 'JSON giữ nguyên tiếng Vi
 $seen = [];
 $answers = [new \RuntimeException('đứt'), [201, '{"id":"p"}']];
 check($client->createPayment(['request_id' => 'a'])['id'] === 'p' && $seen[0][3] === $seen[1][3] && $seen[0][2]['X-Nonce'] !== $seen[1][2]['X-Nonce'], 'gửi lại cùng nội dung, khác nonce');
+$seen = [];
+$answers = [[502, ''], [200, '{"id":"f"}']];
+check($client->createRefund('p', ['request_id' => 'f'])['id'] === 'f' && $seen[0][3] === $seen[1][3], 'hoàn tiền gửi lại nguyên request_id');
 foreach ([[400, 1], [409, 1], [429, 1], [500, 2]] as [$status, $times]) {
     $seen = [];
     $answers = array_fill(0, 2, [$status, '{"error":{"code":"x","message":"m"}}']);

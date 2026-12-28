@@ -4,6 +4,7 @@
 <h1>Thanh toán</h1>
 {{if $d.Summary.Review}}<p class="note warn"><a href="{{$m}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
 {{if $d.Attention.Duplicate}}<p class="note bad"><a href="{{$b}}?issue=duplicate">{{$d.Attention.Duplicate}} khoản khách trả trùng</a>, cần hoàn lại cho khách.</p>{{end}}
+{{if $d.Attention.Refunds}}<p class="note warn"><a href="{{$b}}?issue=refund">{{$d.Attention.Refunds}} lần hoàn tiền chưa có kết quả sau một ngày</a>. Xem trên trang của cổng rồi kết luận ở trang giao dịch.</p>{{end}}
 {{if $d.Attention.Unacked}}<p class="note warn"><a href="{{$b}}?issue=credit">{{$d.Attention.Unacked}} khoản đã trả tiền nhưng hệ thống của bạn chưa báo đã cộng credit</a> sau 15 phút.</p>{{end}}
 {{if $d.DeadHooks}}<p class="note bad"><a href="{{$m}}/webhook?dead=1">{{$d.DeadHooks}} webhook không gửi được</a> về hệ thống của bạn sau nhiều lần thử.</p>{{end}}
 <p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Balance .Currency}}</strong>{{end}}.</p>
@@ -25,7 +26,7 @@
 <tbody>{{range $d.Items}}<tr>
   <td><a href="{{$b}}/{{.UID}}">{{.RequestID}}</a></td>
   <td class="right nowrap">{{money .Amount .Currency}}{{if .PaidAmount}}{{if ne (deref .PaidAmount) .Amount}}<br><small>nhận {{money (deref .PaidAmount) .Currency}}</small>{{end}}{{end}}</td>
-  <td><span class="badge {{.Status}}">{{status .Status}}</span>{{if and .DuplicateAmount (not .DuplicateResolvedAt)}}<br><small>trả trùng {{money .DuplicateAmount .Currency}}</small>{{end}}</td>
+  <td><span class="badge {{.Status}}">{{status .Status}}</span>{{if .Refunded}}<br><small>đã hoàn {{money .Refunded .Currency}}</small>{{end}}{{if and .DuplicateAmount (not .DuplicateResolvedAt)}}<br><small>trả trùng {{money .DuplicateAmount .Currency}}</small>{{end}}</td>
   <td class="right">{{if .Credit}}{{.Credit.Amount}} {{.Credit.Unit}}{{if and (eq .Status "paid") (not .CreditAckedAt)}}<br><small>chưa báo cộng</small>{{end}}{{end}}</td>
   <td>{{.AccountRef}}</td><td>{{.PaidChannel}}</td><td class="nowrap">{{time .CreatedAt}}</td>
 </tr>{{end}}</tbody></table></div>

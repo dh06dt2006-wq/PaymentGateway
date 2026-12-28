@@ -29,7 +29,7 @@ import (
 
 const hookSecret = "khoa-rat-bi-mat-123"
 
-var allScopes = payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}}
+var allScopes = payment.NewAPIKey{Name: "test", Bearer: true, Scopes: payment.Scopes, DailyLimits: map[string]int64{"VND": 1e12, "USD": 1e9}, RefundLimits: map[string]int64{"VND": 1e12, "USD": 1e9}}
 
 type env struct {
 	*testing.T

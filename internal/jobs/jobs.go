@@ -15,6 +15,7 @@ const (
 	pollEvery    = 30 * time.Second
 	deliverEvery = 5 * time.Second
 	autopayEvery = 5 * time.Second
+	refundEvery  = 5 * time.Second
 )
 
 // Deliver gửi webhook về merchant cho tới khi ctx bị huỷ.
@@ -46,6 +47,22 @@ func Autopay(ctx context.Context, svc *payment.Service, log *slog.Logger) {
 	for {
 		if _, err := svc.RunAutopays(ctx); err != nil && ctx.Err() == nil {
 			log.Error("tự nạp lỗi", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Refunds gửi và tra các lần hoàn tiền cho tới khi ctx bị huỷ.
+func Refunds(ctx context.Context, svc *payment.Service, log *slog.Logger) {
+	t := time.NewTicker(refundEvery)
+	defer t.Stop()
+	for {
+		if _, err := svc.RunRefunds(ctx); err != nil && ctx.Err() == nil {
+			log.Error("hoàn tiền lỗi", "err", err)
 		}
 		select {
 		case <-ctx.Done():

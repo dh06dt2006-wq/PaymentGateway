@@ -34,7 +34,11 @@ type Provider struct {
 	orders  map[string]*order
 	cards   map[string]*card
 
+	refunds    map[string]gateway.Status
+	refundMode RefundMode
+
 	Charges int      // số lần bị gọi trừ thẻ, cho test
+	Refunds int      // số lần bị gọi hoàn tiền, cho test
 	Removed []string // khách đã gỡ thẻ, cho test
 }
 

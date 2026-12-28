@@ -27,6 +27,16 @@ func TestSweepPages(t *testing.T) {
 	e.must(err)
 	p, _, err := e.svc.CreatePayment(e.ctx, e.keys["b"], payment.PaymentRequest{RequestID: "p1", Amount: 5000, Currency: "VND", Description: mark})
 	e.must(err)
+	paid, _, err := e.svc.CreatePayment(e.ctx, e.keys["b"], payment.PaymentRequest{RequestID: "p2", Amount: 5000, Currency: "VND", Channel: "main", Flow: "direct"})
+	e.must(err)
+	var paidRef string
+	e.must(e.db.QueryRow(e.ctx, `SELECT ref FROM transactions WHERE payment_id=(SELECT id FROM payments WHERE uid=$1)`, paid.UID).Scan(&paidRef))
+	e.pay("b", paidRef, 5000, "VND")
+	e.mock.SetRefund(mock.RefundPending)
+	refund, _, err := e.svc.CreateRefund(e.ctx, e.keys["b"], paid.UID, payment.GatewayRefundRequest{RequestID: "f1", Amount: 1000, Reason: mark})
+	e.must(err)
+	e.mock.SetRefund(mock.RefundOK)
+	e.sql(`UPDATE refunds SET sent_at=now()-interval '1 day'`)
 	l, err := e.svc.CreateLink(e.ctx, audit.CLI, id, payment.NewLink{Title: mark, Amount: 5000, Currency: "VND"})
 	e.must(err)
 	k, err := e.svc.SetupCard(e.ctx, e.keys["b"], payment.CardRequest{AccountRef: "u", Channel: "main"})
@@ -51,7 +61,7 @@ func TestSweepPages(t *testing.T) {
 		e.must(e.db.QueryRow(e.ctx, sql).Scan(&n))
 		return fmt.Sprint(n)
 	}
-	ids := map[string]string{"t": ref, "payments": p.UID, "links": l.UID, "debits": num(`SELECT max(id) FROM wallet_debits WHERE merchant_id=2`), "recon": num(`SELECT max(id) FROM recon_runs WHERE merchant_id=2`),
+	ids := map[string]string{"t": paidRef, "refunds": refund.ID, "payments": p.UID, "links": l.UID, "debits": num(`SELECT max(id) FROM wallet_debits WHERE merchant_id=2`), "recon": num(`SELECT max(id) FROM recon_runs WHERE merchant_id=2`),
 		"items": num(`SELECT max(id) FROM recon_items WHERE merchant_id=2`), "autopay": auto.UID, "cards": k.UID, "webhook": num(`SELECT max(id) FROM outbox WHERE merchant_id=2`),
 		"channels": "main", "keys": num(`SELECT max(id) FROM api_keys WHERE merchant_id=2`), "members": num(`SELECT max(user_id) FROM merchant_users WHERE merchant_id=2`)}
 
@@ -100,7 +110,7 @@ func TestSweepPages(t *testing.T) {
 		}
 		seen++
 	}
-	if seen < 45 {
+	if seen < 48 {
 		t.Error("quét được ít trang hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, id); !maps.Equal(before, after) {

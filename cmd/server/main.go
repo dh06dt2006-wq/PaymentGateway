@@ -51,7 +51,7 @@ const usage = `Cách dùng: server [lệnh]
   reset-2fa        -email; gỡ xác thực hai bước khi mất điện thoại
   create-merchant  -code -name [-email]; email là tài khoản có quyền Quản trị ở merchant này
   add-member       -merchant -email; cho tài khoản quyền Quản trị ở merchant
-  create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-ips] [-days] [-bearer]
+  create-api-key   -merchant -name [-scopes] [-daily-limit VND=…,USD=…] [-refund-limit VND=…] [-ips] [-days] [-bearer]
   create-channel   -merchant -code -provider -currency -min -max [-name]; cấu hình JSON đọc từ stdin
   set-webhook      -merchant -url; lần đầu in ra khoá ký webhook
   set-origins      -merchant -origins https://shop.example,…; tên miền khách được quay về
@@ -93,6 +93,7 @@ func run() error {
 	maxAmount := fs.Int64("max", 50_000_000, "số tiền tối đa, đơn vị nhỏ nhất")
 	scopes := fs.String("scopes", strings.Join(payment.PluginScopes, ","), "quyền của API key")
 	limits := fs.String("daily-limit", "", "tổng tiền trừ thẻ mỗi ngày, ví dụ VND=10000000")
+	refundLimits := fs.String("refund-limit", "", "tổng tiền hoàn cho khách mỗi ngày, ví dụ VND=10000000")
 	ips := fs.String("ips", "", "IP hoặc CIDR được dùng key, cách nhau bằng dấu phẩy")
 	days := fs.Int("days", 365, "hạn dùng API key, 0 là không hết hạn")
 	bearer := fs.Bool("bearer", false, "gửi thẳng key thay vì ký từng yêu cầu")
@@ -159,16 +160,11 @@ func run() error {
 		}
 	case "create-api-key":
 		n := payment.NewAPIKey{Name: *name, Scopes: list(*scopes), Bearer: *bearer, AllowedIPs: list(*ips), ValidFor: time.Duration(*days) * 24 * time.Hour}
-		for _, v := range list(*limits) {
-			cur, amount, _ := strings.Cut(v, "=")
-			x, err := strconv.ParseInt(amount, 10, 64)
-			if err != nil {
-				return fmt.Errorf("-daily-limit %q phải có dạng VND=10000000", v)
-			}
-			if n.DailyLimits == nil {
-				n.DailyLimits = map[string]int64{}
-			}
-			n.DailyLimits[cur] = x
+		if n.DailyLimits, err = parseLimits("-daily-limit", list(*limits)); err != nil {
+			return err
+		}
+		if n.RefundLimits, err = parseLimits("-refund-limit", list(*refundLimits)); err != nil {
+			return err
 		}
 		key, err := svc.CreateAPIKey(ctx, audit.CLI, merchantID, n)
 		if err != nil {
@@ -268,6 +264,7 @@ func run() error {
 			background = []func(context.Context){
 				func(ctx context.Context) { jobs.Run(ctx, svc, rec, cfg.ReconAt, log) },
 				func(ctx context.Context) { jobs.Autopay(ctx, svc, log) },
+				func(ctx context.Context) { jobs.Refunds(ctx, svc, log) },
 				func(ctx context.Context) { jobs.Deliver(ctx, hooks, log) },
 				func(ctx context.Context) { mail.Run(ctx, db, cfg.Mail, log) },
 			}
@@ -276,6 +273,22 @@ func run() error {
 		return serve(ctx, cfg.ListenAddr, web.TrustProxies(cfg.TrustedProxies, web.Handler(svc, log, o)), background, log)
 	}
 	return nil
+}
+
+func parseLimits(flag string, vs []string) (map[string]int64, error) {
+	var out map[string]int64
+	for _, v := range vs {
+		cur, amount, _ := strings.Cut(v, "=")
+		x, err := strconv.ParseInt(amount, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s %q phải có dạng VND=10000000", flag, v)
+		}
+		if out == nil {
+			out = map[string]int64{}
+		}
+		out[cur] = x
+	}
+	return out, nil
 }
 
 // adminHost khác rỗng khi trang quản trị có tên miền riêng.

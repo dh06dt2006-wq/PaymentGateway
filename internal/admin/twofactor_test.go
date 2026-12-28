@@ -36,7 +36,7 @@ func TestTwoFactorLogin(t *testing.T) {
 			t.Error("mới qua mật khẩu đã vào được", path)
 		}
 	}
-	if code, body := b.post("/admin/2fa", "code", a.code(0)); code != 401 || !strings.Contains(body, "đã dùng") {
+	if code, body := b.post("/admin/2fa", "code", a.used); code != 401 || !strings.Contains(body, "đã dùng") {
 		t.Error("mã đã dùng lúc thiết lập phải bị từ chối", code)
 	}
 	u, _ := url.Parse(e.url + "/admin")

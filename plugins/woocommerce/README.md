@@ -40,7 +40,10 @@ define('PAYMENTGATEWAY_WEBHOOK_SECRET', 'whsec_…');
 
 - Không nhận được webhook thì plugin tự hỏi lại khi khách quay về, sau 10 phút, 45 phút và một ngày. Trong trang đơn hàng, mục **Hành động** có nút hỏi lại ngay.
 - WooCommerce tự huỷ đơn chưa trả sau một thời gian. Plugin hỏi PaymentGateway trước, nên đơn khách đang trả hoặc đã trả không bị huỷ nhầm.
-- **Hoàn tiền** làm ở trang của cổng thanh toán, rồi bấm hoàn thủ công trong WooCommerce để ghi sổ.
+- **Hoàn tiền**: bấm hoàn ngay trong trang đơn hàng, toàn bộ hoặc một phần. API key phải bật mục **Hoàn tiền cho khách** và có hạn mức mỗi ngày.
+  - Cổng xử lý chậm thì đơn có ghi chú "cổng đang xử lý", rồi thêm ghi chú khi có kết quả. **Thấy ghi chú KHÔNG hoàn được thì khách chưa nhận tiền**, dù WooCommerce đã ghi sổ.
+  - Báo "chưa biết đã hoàn được chưa" thì bấm hoàn lại đúng số tiền đó; khách không bị hoàn hai lần.
+  - payOS không có API hoàn tiền: hoàn trên trang của payOS rồi bấm hoàn thủ công trong WooCommerce để ghi sổ. Khoản khách trả trùng thì hoàn ở trang quản trị PaymentGateway.
 
 ## Khi có trục trặc
 

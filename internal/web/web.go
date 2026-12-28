@@ -110,6 +110,8 @@ func (s *server) api() []apiRoute {
 		{"POST /api/v1/payments", "", s.createPayment},
 		{"GET /api/v1/payments", payment.ScopeRead, s.listPayments},
 		{"GET /api/v1/payments/{id}", payment.ScopeRead, s.getPayment},
+		{"POST /api/v1/payments/{id}/refunds", payment.ScopeRefund, s.createRefund},
+		{"GET /api/v1/payments/{id}/refunds", payment.ScopeRead, s.listRefunds},
 		{"POST /api/v1/payments/{id}/credit_ack", payment.ScopeCheckout, s.ackCredit},
 		{"POST /api/v1/credit_quotes", payment.ScopeCheckout, s.quoteCredit},
 		{"GET /api/v1/credit_rules", payment.ScopeCheckout, s.creditRules},
@@ -185,7 +187,7 @@ func (s *server) auth(scope string, next apiFunc) http.HandlerFunc {
 		switch pe.Code {
 		case payment.CodeNotFound:
 			status = http.StatusNotFound
-		case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds:
+		case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds, payment.CodeRefundOverPaid, payment.CodeNotRefundable:
 			status = http.StatusConflict
 		case payment.CodeUnauthorized:
 			status = http.StatusUnauthorized

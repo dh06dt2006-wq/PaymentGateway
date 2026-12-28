@@ -270,9 +270,13 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 	if err != nil {
 		return r, err
 	}
+	var refunded int64
+	if err := s.db.QueryRow(ctx, `SELECT coalesce(sum(amount),0)::bigint FROM refunds WHERE transaction_id=$1 AND status <> 'failed'`, t.ID).Scan(&refunded); err != nil {
+		return r, err
+	}
 	qctx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	r, err = p.Query(qctx, cfg, gateway.QueryRequest{Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
+	r, err = p.Query(qctx, cfg, gateway.QueryRequest{Refunded: refunded, Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
 		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt, Card: t.card})
 	if err == nil && r.Ref != t.Ref {
 		err = fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)

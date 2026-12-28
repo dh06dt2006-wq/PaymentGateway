@@ -25,7 +25,7 @@ func (u *ui) payments(w http.ResponseWriter, r *http.Request, p page) {
 	const size = 50
 	ctx, q := r.Context(), r.URL.Query()
 	d := paymentsData{Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Issue: q.Get("issue")}
-	f := payment.PaymentFilter{Status: d.Status, Search: d.Q, After: q.Get("after"), Unacked: d.Issue == "credit", Duplicate: d.Issue == "duplicate", Limit: size + 1}
+	f := payment.PaymentFilter{Status: d.Status, Search: d.Q, After: q.Get("after"), Unacked: d.Issue == "credit", Duplicate: d.Issue == "duplicate", Refunds: d.Issue == "refund", Limit: size + 1}
 	var err error
 	if d.Items, err = u.svc.ListPayments(ctx, p.Merchant.ID, f); err == nil {
 		d.Attention, err = u.svc.PaymentAttention(ctx, p.Merchant.ID)
@@ -63,10 +63,14 @@ func (u *ui) payment(w http.ResponseWriter, r *http.Request, p page) {
 		P        payment.Payment
 		View     payment.PaymentView
 		Attempts []payment.Transaction
+		Refunds  []payment.GatewayRefund
 	}
 	var err error
 	if d.P, err = u.svc.GetPayment(r.Context(), p.Merchant.ID, r.PathValue("id")); err == nil {
 		d.Attempts, err = u.svc.Attempts(r.Context(), d.P.ID)
+	}
+	if err == nil {
+		d.Refunds, err = u.svc.ListRefunds(r.Context(), p.Merchant.ID, d.P.UID)
 	}
 	if err != nil {
 		u.fail(w, r, p, err)

@@ -48,19 +48,44 @@ final class Client
      */
     public function createPayment(array $payment): array
     {
+        return $this->twice('/api/v1/payments', $payment);
+    }
+
+    /** Chỉ dùng cho yêu cầu có request_id: gửi lại không làm hai lần. */
+    private function twice(string $uri, array $data): array
+    {
         try {
-            return $this->call('POST', '/api/v1/payments', $payment);
+            return $this->call('POST', $uri, $data);
         } catch (Error $e) {
             if (!$e->isTemporary() || $e->status === 429) {
                 throw $e;
             }
-            return $this->call('POST', '/api/v1/payments', $payment);
+            return $this->call('POST', $uri, $data);
         }
     }
 
     public function getPayment(string $id): array
     {
         return $this->call('GET', '/api/v1/payments/' . rawurlencode($id));
+    }
+
+    /**
+     * Hoàn tiền cho khách qua cổng đã thu. API key cần quyền payment:refund.
+     *
+     * status là pending nghĩa là chưa rõ kết quả: chờ webhook refund.succeeded hoặc refund.failed, đừng tạo lần hoàn khác.
+     * Ném Error có isTemporary() thì gửi lại đúng request_id cũ, vì tiền có thể đã được hoàn.
+     *
+     * @param array $refund request_id, amount (đơn vị nhỏ nhất), reason
+     */
+    public function createRefund(string $paymentId, array $refund): array
+    {
+        return $this->twice('/api/v1/payments/' . rawurlencode($paymentId) . '/refunds', $refund);
+    }
+
+    /** Các lần hoàn tiền của một thanh toán, cũ nhất trước. */
+    public function listRefunds(string $paymentId): array
+    {
+        return $this->call('GET', '/api/v1/payments/' . rawurlencode($paymentId) . '/refunds')['data'] ?? [];
     }
 
     /** Các kênh khách trả được. */
