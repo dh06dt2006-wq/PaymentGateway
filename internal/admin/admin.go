@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -53,7 +54,7 @@ func (p page) Can(role string) bool {
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
 	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.", "refund_sent": "Đã ghi nhận lần hoàn. Kết quả ở mục Hoàn tiền bên dưới.",
-	"revoked": "Đã thu hồi API key.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"revoked": "Đã thu hồi API key.", "disconnected": "Đã ngắt kết nối. Key của website hết hiệu lực ngay.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
@@ -73,7 +74,7 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 		http.ServeFileFS(w, r, files, "templates/style.css")
 	})
 	mux.HandleFunc("GET /admin/login", func(w http.ResponseWriter, r *http.Request) {
-		u.render(w, r, http.StatusOK, "login.html", page{})
+		u.render(w, r, http.StatusOK, "login.html", page{Data: loginData{Next: localPath(r.URL.Query().Get("next"))}})
 	})
 	mux.HandleFunc("POST /admin/login", u.login)
 	mux.HandleFunc("GET /admin/setup", u.setup)
@@ -86,6 +87,9 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("POST /admin/2fa", u.twoFactor)
 	mux.HandleFunc("GET /admin/password", u.user(u.password))
 	mux.HandleFunc("POST /admin/password", u.user(u.password))
+
+	mux.HandleFunc("GET /admin/connect", u.user(u.sensitive(u.connect)))
+	mux.HandleFunc("POST /admin/connect", u.user(u.sensitive(u.connect)))
 
 	mux.HandleFunc("POST /admin/merchants", u.platform(u.sensitive(u.createMerchant)))
 	mux.HandleFunc("POST /admin/m/{m}/enabled", u.platform(u.merchantEnabled))
@@ -142,6 +146,7 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"POST /admin/m/{m}/links/{id}", account.Operator, u.setLink},
 		{"GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration)},
 		{"POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration)},
+		{"POST /admin/m/{m}/connections/{id}/remove", account.Admin, u.sensitive(u.disconnect)},
 		{"GET /admin/m/{m}/ledger", account.Viewer, u.ledger},
 		{"GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV},
 		{"GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refundForm)},
@@ -189,7 +194,7 @@ func (u *ui) user(next pageFunc) http.HandlerFunc {
 				return
 			}
 			if ok && usr.ConfirmedAt == nil { // mới đúng mật khẩu
-				http.Redirect(w, r, "/admin/2fa", http.StatusSeeOther)
+				http.Redirect(w, r, "/admin/2fa"+nextQuery(r), http.StatusSeeOther)
 				return
 			}
 			if ok {
@@ -197,9 +202,19 @@ func (u *ui) user(next pageFunc) http.HandlerFunc {
 				return
 			}
 		}
-		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/login"+nextQuery(r), http.StatusSeeOther)
 	}
 }
+
+// nextQuery nhớ trang đang mở để đăng nhập xong quay lại đúng đó.
+func nextQuery(r *http.Request) string {
+	if r.Method != http.MethodGet || r.URL.Path == "/admin/" {
+		return ""
+	}
+	return "?next=" + url.QueryEscape(r.URL.RequestURI())
+}
+
+type loginData struct{ Email, Next string }
 
 func (u *ui) platform(next pageFunc) http.HandlerFunc {
 	return u.user(func(w http.ResponseWriter, r *http.Request, p page) {
@@ -299,7 +314,7 @@ func (p page) base() string { return "/admin/m/" + p.Merchant.Code }
 
 func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
-	email := r.PostFormValue("email")
+	email, next := r.PostFormValue("email"), localPath(r.PostFormValue("next"))
 	token, err := u.acc.Login(r.Context(), email, r.PostFormValue("password"), ip)
 	if err != nil {
 		msg, ok := userError(err)
@@ -311,11 +326,11 @@ func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 		if err == account.ErrTooMany {
 			status = http.StatusTooManyRequests
 		}
-		u.render(w, r, status, "login.html", page{Err: msg, Data: email})
+		u.render(w, r, status, "login.html", page{Err: msg, Data: loginData{email, next}})
 		return
 	}
 	u.cookie(w, token, int(account.SessionTTL.Seconds()))
-	http.Redirect(w, r, "/admin/2fa", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/2fa?next="+url.QueryEscape(next), http.StatusSeeOther)
 }
 
 func (u *ui) cookie(w http.ResponseWriter, v string, maxAge int) {
@@ -408,7 +423,7 @@ var funcs = template.FuncMap{
 	"join":     strings.Join,
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
-		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key",
+		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key", "connection.approve": "Đồng ý kết nối", "connection.create": "Kết nối website", "connection.remove": "Ngắt kết nối website",
 		"member.set": "Đặt thành viên", "member.login_reset": "Đặt lại cách đăng nhập của thành viên", "support.grant": "Cho người vận hành vào hỗ trợ", "support.revoke": "Đóng quyền hỗ trợ", "support.access": "Người hỗ trợ mở trang", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.refund": "Hoàn tiền qua cổng", "payment.refund_closed": "Kết luận lần hoàn tiền", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
 		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "keys.replace": "Đổi khoá riêng của merchant", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",

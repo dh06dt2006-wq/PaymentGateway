@@ -34,9 +34,10 @@ type server struct {
 
 // Options chọn phần nào của dịch vụ được mở trên tiến trình này.
 type Options struct {
-	Limits config.Limits
-	Public bool         // API, trang khách, webhook từ cổng
-	Admin  http.Handler // giao diện quản trị, nil thì không mở
+	Limits   config.Limits
+	Public   bool         // API, trang khách, webhook từ cổng
+	Admin    http.Handler // giao diện quản trị, nil thì không mở
+	AdminURL string       // nơi có trang quản trị, để đưa người bấm Kết nối tới
 	// AdminHost khác rỗng: trang quản trị chỉ mở ở tên miền này, và tên miền này không có gì khác.
 	AdminHost string
 	MockPay   http.Handler // trang của cổng giả lập, nil thì không mở
@@ -61,7 +62,7 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 		io.WriteString(w, "ok")
 	})
 	if o.Public {
-		public(mux, svc, log, o.Limits)
+		public(mux, svc, log, o.Limits, o.AdminURL)
 	}
 	if o.Admin != nil {
 		host := o.AdminHost // rỗng là mọi tên miền
@@ -78,7 +79,7 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 	return mux
 }
 
-func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config.Limits) {
+func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config.Limits, adminURL string) {
 	share := func(perSecond, burst float64) *limiter {
 		n := max(l.Replicas, 1)
 		return newLimiter(perSecond/n, max(perSecond*burst/n, 1)) // burst tính bằng số giây dồn lại
@@ -88,6 +89,10 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 	for _, a := range s.api() {
 		mux.HandleFunc(a.pattern, s.auth(a.scope, a.fn))
 	}
+	mux.HandleFunc("GET /connect", s.public(func(w http.ResponseWriter, r *http.Request) { // plugin chỉ biết địa chỉ core
+		http.Redirect(w, r, adminURL+"/admin/connect?"+r.URL.RawQuery, http.StatusSeeOther)
+	}))
+	mux.HandleFunc("POST /connect/token", s.connect)
 	mux.HandleFunc("GET /pay/style.css", checkoutCSS)
 	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
 	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
@@ -109,15 +114,16 @@ func (s *server) api() []apiRoute {
 	return []apiRoute{
 		{"POST /api/v1/payments", "", s.createPayment},
 		{"GET /api/v1/payments", payment.ScopeRead, s.listPayments},
-		{"GET /api/v1/payments/{id}", payment.ScopeRead, s.getPayment},
-		{"POST /api/v1/payments/{id}/refunds", payment.ScopeRefund, s.createRefund},
-		{"GET /api/v1/payments/{id}/refunds", payment.ScopeRead, s.listRefunds},
-		{"POST /api/v1/payments/{id}/credit_ack", payment.ScopeCheckout, s.ackCredit},
+		{"GET /api/v1/payments/{id}", payment.ScopeRead, s.own(s.getPayment)},
+		{"POST /api/v1/payments/{id}/refunds", payment.ScopeRefund, s.own(s.createRefund)},
+		{"GET /api/v1/payments/{id}/refunds", payment.ScopeRead, s.own(s.listRefunds)},
+		{"POST /api/v1/payments/{id}/credit_ack", payment.ScopeCheckout, s.own(s.ackCredit)},
+		{"DELETE /api/v1/connection", payment.ScopeRead, s.disconnect},
 		{"POST /api/v1/credit_quotes", payment.ScopeCheckout, s.quoteCredit},
 		{"GET /api/v1/credit_rules", payment.ScopeCheckout, s.creditRules},
 		{"POST /api/v1/topups", payment.ScopeWallet, wallet(s.createTopup)},
-		{"GET /api/v1/topups/{ref}", payment.ScopeRead, s.getTopup},
-		{"GET /api/v1/transactions", payment.ScopeRead, s.listTransactions},
+		{"GET /api/v1/topups/{ref}", payment.ScopeRead, whole(s.getTopup)},
+		{"GET /api/v1/transactions", payment.ScopeRead, whole(s.listTransactions)},
 		{"GET /api/v1/channels", payment.ScopeRead, s.listChannels},
 		{"GET /api/v1/wallets/{account}", payment.ScopeWallet, wallet(s.getWallet)},
 		{"POST /api/v1/wallets/{account}/debits", payment.ScopeWallet, wallet(s.debitWallet)},
@@ -130,6 +136,25 @@ func (s *server) api() []apiRoute {
 		{"GET /api/v1/autopays", payment.ScopeCharge, s.listAutopays},
 		{"GET /api/v1/autopays/{id}", payment.ScopeCharge, s.getAutopay},
 		{"POST /api/v1/autopays/{id}/{action}", payment.ScopeCharge, s.setAutopay},
+	}
+}
+
+// own và whole giữ key của một website (nút Kết nối) trong phạm vi thanh toán của chính website đó.
+func (s *server) own(next apiFunc) apiFunc {
+	return func(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+		if err := s.svc.Owns(r.Context(), c, r.PathValue("id")); err != nil {
+			return err
+		}
+		return next(w, r, c)
+	}
+}
+
+func whole(next apiFunc) apiFunc {
+	return func(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+		if c.ConnectionID != 0 {
+			return &payment.Error{Code: payment.CodeScope, Message: "key của website đã kết nối chỉ xem được thanh toán của website đó"}
+		}
+		return next(w, r, c)
 	}
 }
 
@@ -174,33 +199,38 @@ func (s *server) auth(scope string, next apiFunc) http.HandlerFunc {
 			}
 			return next(w, r.WithContext(store.Merchant(r.Context(), c.MerchantID)), c)
 		}()
-		if err == nil {
-			return
-		}
-		var pe *payment.Error
-		if !errors.As(err, &pe) {
-			s.log.Error("API lỗi", "path", r.URL.Path, "err", err)
-			writeError(w, http.StatusInternalServerError, "internal", "lỗi hệ thống")
-			return
-		}
-		status := http.StatusBadRequest
-		switch pe.Code {
-		case payment.CodeNotFound:
-			status = http.StatusNotFound
-		case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds, payment.CodeRefundOverPaid, payment.CodeNotRefundable:
-			status = http.StatusConflict
-		case payment.CodeUnauthorized:
-			status = http.StatusUnauthorized
-		case payment.CodeRate:
-			w.Header().Set("Retry-After", "1")
-			status = http.StatusTooManyRequests
-		case payment.CodeFeatureOff, payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
-			status = http.StatusForbidden
-		case payment.CodeProvider:
-			status = http.StatusBadGateway
-		}
-		writeError(w, status, pe.Code, pe.Message)
+		s.reply(w, r, err)
 	}
+}
+
+// reply ghi lỗi dạng JSON; err nil là đã trả lời xong.
+func (s *server) reply(w http.ResponseWriter, r *http.Request, err error) {
+	if err == nil {
+		return
+	}
+	var pe *payment.Error
+	if !errors.As(err, &pe) {
+		s.log.Error("API lỗi", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "lỗi hệ thống")
+		return
+	}
+	status := http.StatusBadRequest
+	switch pe.Code {
+	case payment.CodeNotFound:
+		status = http.StatusNotFound
+	case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds, payment.CodeRefundOverPaid, payment.CodeNotRefundable:
+		status = http.StatusConflict
+	case payment.CodeUnauthorized:
+		status = http.StatusUnauthorized
+	case payment.CodeRate:
+		w.Header().Set("Retry-After", "1")
+		status = http.StatusTooManyRequests
+	case payment.CodeFeatureOff, payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
+		status = http.StatusForbidden
+	case payment.CodeProvider:
+		status = http.StatusBadGateway
+	}
+	writeError(w, status, pe.Code, pe.Message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) error {

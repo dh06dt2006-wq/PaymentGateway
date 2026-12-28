@@ -46,10 +46,28 @@ final class Settings
         return self::get('core_url') !== '' && self::get('api_key') !== '' && self::get('webhook_secret') !== '';
     }
 
+    /** Ghi đè vài giá trị, giữ nguyên phần còn lại. */
+    public static function save(array $values): void
+    {
+        $all = get_option(self::option(), []);
+        update_option(self::option(), $values + (is_array($all) ? $all : []));
+    }
+
+    public static function allowHttp(): bool
+    {
+        return defined('PAYMENTGATEWAY_ALLOW_HTTP') && PAYMENTGATEWAY_ALLOW_HTTP === true;
+    }
+
     /** @throws \InvalidArgumentException khi cấu hình chưa đúng */
     public static function client(int $timeout = 15): Client
     {
-        $send = function (string $method, string $url, array $headers, string $body) use ($timeout): array {
+        return new Client(self::get('core_url'), self::get('api_key'), self::sender($timeout), self::allowHttp());
+    }
+
+    /** Gửi bằng HTTP của WordPress, để theo đúng proxy và chứng chỉ của website. */
+    public static function sender(int $timeout): callable
+    {
+        return function (string $method, string $url, array $headers, string $body) use ($timeout): array {
             $res = wp_remote_request($url, [
                 'method' => $method,
                 'headers' => $headers,
@@ -64,8 +82,6 @@ final class Settings
             }
             return [(int) wp_remote_retrieve_response_code($res), wp_remote_retrieve_body($res)];
         };
-        $allowHttp = defined('PAYMENTGATEWAY_ALLOW_HTTP') && PAYMENTGATEWAY_ALLOW_HTTP === true;
-        return new Client(self::get('core_url'), self::get('api_key'), $send, $allowHttp);
     }
 
     public static function log(string $level, string $message): void

@@ -110,6 +110,7 @@ type integrationData struct {
 	Currencies []string
 	Form       creditForm
 	Embed      bool
+	Sites      []payment.Connection
 }
 
 func (u *ui) integration(w http.ResponseWriter, r *http.Request, p page) {
@@ -131,6 +132,10 @@ func (u *ui) showIntegration(w http.ResponseWriter, r *http.Request, p page, d i
 	}
 	in, err := u.svc.Integration(r.Context(), p.Merchant.ID)
 	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	if d.Sites, err = u.svc.Connections(r.Context(), p.Merchant.ID); err != nil {
 		u.fail(w, r, p, err)
 		return
 	}

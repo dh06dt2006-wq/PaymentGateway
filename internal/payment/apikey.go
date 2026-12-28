@@ -99,20 +99,34 @@ func keyAAD(keyID string) string { return "api_key:" + keyID }
 // CreateAPIKey trả key đúng một lần. Key gửi thẳng chỉ lưu bản băm; key ký phải lưu bản
 // mã hoá vì máy chủ cần nó để tính lại chữ ký.
 func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID int64, n NewAPIKey) (string, error) {
+	var key string
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if key, err = s.insertAPIKey(ctx, tx, merchantID, 0, n); err != nil {
+			return err
+		}
+		how := "ký yêu cầu"
+		if n.Bearer {
+			how = "gửi thẳng"
+		}
+		return audit.Write(ctx, tx, by, merchantID, "api_key.create", n.Name, how+"; "+strings.Join(n.Scopes, ", "))
+	})
+	return key, err
+}
+
+func (s *Service) insertAPIKey(ctx context.Context, tx pgx.Tx, merchantID, connectionID int64, n NewAPIKey) (string, error) {
 	if err := n.validate(); err != nil {
 		return "", err
 	}
 	key := "pgk_" + rand.Text() + rand.Text()
 	var keyID, enc *string
-	how := "gửi thẳng"
 	if !n.Bearer {
 		id := rand.Text()
 		key = signedPrefix + id + "_" + rand.Text() + rand.Text()
-		e, err := s.box.Seal(ctx, s.db, merchantID, key, keyAAD(id))
+		e, err := s.box.Seal(ctx, tx, merchantID, key, keyAAD(id))
 		if err != nil {
 			return "", err
 		}
-		keyID, enc, how = &id, &e, "ký yêu cầu"
+		keyID, enc = &id, &e
 	}
 	var expires *time.Time
 	if n.ValidFor > 0 {
@@ -120,13 +134,10 @@ func (s *Service) CreateAPIKey(ctx context.Context, by audit.Actor, merchantID i
 		expires = &t
 	}
 	h := sha256.Sum256([]byte(key))
-	return key, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO api_keys (merchant_id, name, key_hash, scopes, key_id, sign_secret, allowed_ips, daily_limits, refund_limits, expires_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8,'{}'::jsonb),coalesce($9,'{}'::jsonb),$10)`, merchantID, n.Name, h[:], n.Scopes, keyID, enc, n.AllowedIPs, n.DailyLimits, n.RefundLimits, expires); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, merchantID, "api_key.create", n.Name, how+"; "+strings.Join(n.Scopes, ", "))
-	})
+	_, err := tx.Exec(ctx, `INSERT INTO api_keys (merchant_id, name, key_hash, scopes, key_id, sign_secret, allowed_ips, daily_limits, refund_limits, expires_at, connection_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8,'{}'::jsonb),coalesce($9,'{}'::jsonb),$10,nullif($11::bigint,0))`,
+		merchantID, n.Name, h[:], n.Scopes, keyID, enc, n.AllowedIPs, n.DailyLimits, n.RefundLimits, expires, connectionID)
+	return key, err
 }
 
 type APIKey struct {
@@ -145,9 +156,10 @@ type APIKey struct {
 
 func (k APIKey) Expired() bool { return k.ExpiresAt != nil && !time.Now().Before(*k.ExpiresAt) }
 
+// ListAPIKeys không gồm key của website nối bằng nút Kết nối; những key đó quản lý ở trang Tích hợp.
 func (s *Service) ListAPIKeys(ctx context.Context, merchantID int64) ([]APIKey, error) {
 	rows, err := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at, scopes, key_id IS NOT NULL, allowed_ips, daily_limits, refund_limits, expires_at, last_used_at
-		FROM api_keys WHERE merchant_id=$1 ORDER BY id DESC`, merchantID)
+		FROM api_keys WHERE merchant_id=$1 AND connection_id IS NULL ORDER BY id DESC`, merchantID)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +169,7 @@ func (s *Service) ListAPIKeys(ctx context.Context, merchantID int64) ([]APIKey, 
 func (s *Service) RevokeAPIKey(ctx context.Context, by audit.Actor, merchantID, id int64) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var name string
-		err := tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at=now() WHERE merchant_id=$1 AND id=$2 AND revoked_at IS NULL
+		err := tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at=now() WHERE merchant_id=$1 AND id=$2 AND revoked_at IS NULL AND connection_id IS NULL
 			RETURNING name`, merchantID, id).Scan(&name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(CodeNotFound, "không có API key đang hoạt động này")
@@ -172,7 +184,8 @@ func (s *Service) RevokeAPIKey(ctx context.Context, by audit.Actor, merchantID, 
 // Caller là danh tính lấy từ API key; mọi truy vấn của API giới hạn theo MerchantID.
 type Caller struct {
 	MerchantID, APIKeyID int64
-	Wallet               bool // merchant được bật chế độ giữ số dư
+	ConnectionID         int64 // khác 0: key của một website, chỉ thấy thanh toán của website đó
+	Wallet               bool  // merchant được bật chế độ giữ số dư
 	Scopes               []string
 }
 
@@ -219,10 +232,10 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 	var enc *string
 	var ips []string
 	var stale bool
-	err = s.db.QueryRow(store.System(ctx), `SELECT m.id, k.id, m.wallet_enabled, k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
+	err = s.db.QueryRow(store.System(ctx), `SELECT m.id, k.id, coalesce(k.connection_id,0), m.wallet_enabled, k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
 		FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
 		WHERE `+where+` AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND m.enabled`, arg).
-		Scan(&c.MerchantID, &c.APIKeyID, &c.Wallet, &c.Scopes, &enc, &ips, &stale)
+		Scan(&c.MerchantID, &c.APIKeyID, &c.ConnectionID, &c.Wallet, &c.Scopes, &enc, &ips, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, denied
 	}
@@ -283,6 +296,9 @@ func (s *Service) Clean(ctx context.Context) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM api_nonces WHERE created_at < now() - make_interval(secs => $1)`, (3 * clockSkew).Seconds())
 	if err == nil {
 		_, err = s.db.Exec(ctx, `DELETE FROM key_opens WHERE created_at < now() - interval '90 days'`)
+	}
+	if err == nil {
+		_, err = s.db.Exec(ctx, `DELETE FROM connect_codes WHERE expires_at < now()`)
 	}
 	return err
 }

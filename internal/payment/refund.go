@@ -54,6 +54,7 @@ type GatewayRefund struct {
 	paid                                     int64
 	providerTxnID                            string
 	txCreatedAt                              time.Time
+	connectionID                             int64
 }
 
 // CanClose: cổng không cho biết kết quả đủ lâu thì người quản trị xem trên trang của cổng rồi tự kết luận.
@@ -73,12 +74,12 @@ type GatewayRefundRequest struct {
 }
 
 const refundSelect = `SELECT f.ref, f.request_id, p.uid, p.request_id, t.ref, f.status, f.amount, f.currency, f.reason, f.failure_reason, f.provider_refund_id,
-	f.created_at, f.finished_at, f.created_by, f.note, f.sent_at, f.id, f.merchant_id, t.id, t.channel_id, t.paid_amount, t.provider_txn_id, t.created_at
+	f.created_at, f.finished_at, f.created_by, f.note, f.sent_at, f.id, f.merchant_id, t.id, t.channel_id, t.paid_amount, t.provider_txn_id, t.created_at, coalesce(p.connection_id,0)
 	FROM refunds f JOIN payments p ON p.id = f.payment_id JOIN transactions t ON t.id = f.transaction_id `
 
 func scanRefund(row pgx.Row) (f GatewayRefund, err error) {
 	err = row.Scan(&f.ID, &f.RequestID, &f.PaymentID, &f.PaymentRequestID, &f.TransactionRef, &f.Status, &f.Amount, &f.Currency, &f.Reason, &f.FailureReason, &f.ProviderRefundID,
-		&f.CreatedAt, &f.FinishedAt, &f.CreatedBy, &f.Note, &f.SentAt, &f.id, &f.merchantID, &f.transactionID, &f.channelID, &f.paid, &f.providerTxnID, &f.txCreatedAt)
+		&f.CreatedAt, &f.FinishedAt, &f.CreatedBy, &f.Note, &f.SentAt, &f.id, &f.merchantID, &f.transactionID, &f.channelID, &f.paid, &f.providerTxnID, &f.txCreatedAt, &f.connectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có lần hoàn này")
 	}
@@ -387,7 +388,7 @@ func finishRefundTx(ctx context.Context, tx pgx.Tx, f GatewayRefund, status, rea
 	if f, err = scanRefund(tx.QueryRow(ctx, refundSelect+`WHERE f.id=$1`, f.id)); err != nil {
 		return false, err
 	}
-	return true, notify.Enqueue(ctx, tx, f.merchantID, f.transactionID, "refund."+status, f)
+	return true, notify.Enqueue(ctx, tx, f.merchantID, f.connectionID, f.transactionID, "refund."+status, f)
 }
 
 // CloseRefund: người quản trị đã xem trên trang của cổng và kết luận thay cho API.

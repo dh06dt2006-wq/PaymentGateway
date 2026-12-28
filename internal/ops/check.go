@@ -162,7 +162,7 @@ func (c Checker) data(ctx context.Context, r *report) {
 	}
 	var admins, late int
 	if err := c.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM admin_users WHERE is_platform_admin AND enabled),
-		(SELECT count(*) FROM outbox o JOIN merchants m ON m.id = o.merchant_id AND m.enabled AND m.webhook_url <> '' WHERE o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at < now() - interval '10 minutes')`, notify.MaxAttempts).Scan(&admins, &late); err != nil {
+		(SELECT count(*) FROM outbox o JOIN merchants m ON m.id = o.merchant_id AND m.enabled AND (o.connection_id IS NOT NULL OR m.webhook_url <> '') WHERE o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at < now() - interval '10 minutes')`, notify.MaxAttempts).Scan(&admins, &late); err != nil {
 		r.add(Bad, "Dữ liệu", "%v", err)
 		return
 	}

@@ -18,7 +18,7 @@ fail() { echo "HỎNG: $*" >&2; docker logs --tail 20 $P-core >&2 || true; docke
 docker run -d --name $P-db -p 127.0.0.1:8088:8088 -p 127.0.0.1:18077:18077 -e MARIADB_ROOT_PASSWORD=x -e MARIADB_DATABASE=wp --tmpfs /var/lib/mysql "$mysql" >/dev/null
 net=(--network "container:$P-db")
 docker run -d --name $P-pg "${net[@]}" -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql/data "$postgres" >/dev/null
-docker run -d --name $P-wp "${net[@]}" -v $P-html:/var/www/html -e WORDPRESS_DB_HOST=127.0.0.1 -e WORDPRESS_DB_USER=root -e WORDPRESS_DB_PASSWORD=x -e WORDPRESS_DB_NAME=wp \
+docker run -d --name $P-wp "${net[@]}" -v $P-html:/var/www/html -v "$here:/tests:ro" -e WORDPRESS_DB_HOST=127.0.0.1 -e WORDPRESS_DB_USER=root -e WORDPRESS_DB_PASSWORD=x -e WORDPRESS_DB_NAME=wp \
 	-e WORDPRESS_CONFIG_EXTRA="define('PGW_TEST', true); define('WP_DEBUG_LOG', '/tmp/wp.log'); define('WP_DEBUG_DISPLAY', false); define('DISABLE_WP_CRON', true); define('WP_HTTP_BLOCK_EXTERNAL', true); define('WP_ACCESSIBLE_HOSTS', 'localhost');" \
 	-e WORDPRESS_DEBUG=1 "$wordpress" bash -c "sed -i 's/80/8088/g' /etc/apache2/ports.conf /etc/apache2/sites-enabled/*.conf && exec docker-entrypoint.sh apache2-foreground" >/dev/null
 docker run -d --name $P-cli "${net[@]}" --user 33:33 --volumes-from $P-wp -v "$plugin:/tmp/plugin.zip:ro" -v "$woo:/tmp/woo.zip:ro" -e HOME=/tmp -e WORDPRESS_DB_HOST=127.0.0.1 -e WORDPRESS_DB_USER=root -e WORDPRESS_DB_PASSWORD=x -e WORDPRESS_DB_NAME=wp "$wpcli" sleep 3600 >/dev/null
@@ -47,13 +47,12 @@ docker run -d --name $P-core "${net[@]}" -e DATABASE_URL='postgres://postgres@12
 	-e PUBLIC_URL=http://localhost:18077 -e LISTEN_ADDR=:18077 -e ENABLE_MOCK=true -e WEBHOOK_ALLOW_PRIVATE=true "$core" >/dev/null
 until docker exec $P-core /server healthcheck 2>/dev/null; do sleep 1; done
 core() { docker exec -i $P-core /server "$@" 2>/dev/null; }
-core create-merchant -code shop -name "Shop thử"
+password=$(core create-admin -email chu@example.com | sed -n 's/^mật khẩu: //p')
+core create-merchant -code shop -name "Shop thử" -email chu@example.com
 echo '{"secret":"x"}' | core create-channel -merchant shop -code thu -name "Ví điện tử" -provider mock >/dev/null
-core set-origins -merchant shop -origins http://localhost:8088
-hook=$(core set-webhook -merchant shop -url "$webhook")
-key=$(core create-api-key -merchant shop -name woo -scopes checkout:create,payment:read,payment:refund -refund-limit VND=10000000)
-settings http://localhost:18077 "$key" "$hook"
-docker exec -i $P-wp php -- http://localhost:8088 "$product" <"$here/purchase.php" || fail "mua hàng"
+settings "" "" "" # nút Kết nối phải lo hết: key, webhook, tên miền
+docker exec $P-wp php /tests/connect.php http://localhost:8088 http://localhost:18077 chu@example.com "$password" || fail "kết nối"
+docker exec $P-wp php /tests/purchase.php http://localhost:8088 "$product" || fail "mua hàng"
 
 if docker exec $P-wp grep -i "paymentgateway" /tmp/wp.log; then fail "plugin sinh cảnh báo PHP"; fi
 echo "plugin đạt"

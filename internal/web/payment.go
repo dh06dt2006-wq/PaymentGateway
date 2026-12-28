@@ -48,7 +48,7 @@ func (s *server) listPayments(w http.ResponseWriter, r *http.Request, c payment.
 		}
 	}
 	ps, err := s.svc.ListPayments(r.Context(), c.MerchantID, payment.PaymentFilter{Status: q.Get("status"), Search: q.Get("q"),
-		Unacked: q.Get("credit_unacked") == "true", After: q.Get("after"), Limit: limit + 1})
+		Unacked: q.Get("credit_unacked") == "true", Connection: c.ConnectionID, After: q.Get("after"), Limit: limit + 1})
 	if err != nil {
 		return err
 	}
@@ -90,6 +90,39 @@ func (s *server) ackCredit(w http.ResponseWriter, r *http.Request, c payment.Cal
 		return err
 	}
 	return writeJSON(w, http.StatusOK, p.View())
+}
+
+// connect đổi mã dùng một lần lấy key. Chỉ máy chủ của website gọi, không bao giờ từ trình duyệt.
+func (s *server) connect(w http.ResponseWriter, r *http.Request) {
+	s.reply(w, r, func() error {
+		if !s.allowIP(r) {
+			return tooFast
+		}
+		var req struct {
+			Code     string `json:"code"`
+			Verifier string `json:"verifier"`
+		}
+		if err := decode(w, r, &req); err != nil {
+			return err
+		}
+		out, err := s.svc.Connect(r.Context(), req.Code, req.Verifier)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		return writeJSON(w, http.StatusOK, out)
+	}())
+}
+
+// disconnect: website tự ngắt kết nối; key vừa dùng để gọi cũng hết hiệu lực.
+func (s *server) disconnect(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
+	if c.ConnectionID == 0 {
+		return &payment.Error{Code: payment.CodeNotFound, Message: "key này không thuộc website nào nối bằng nút Kết nối"}
+	}
+	if err := s.svc.Disconnect(r.Context(), apiActor, c.MerchantID, c.ConnectionID); err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]bool{"disconnected": true})
 }
 
 func (s *server) quoteCredit(w http.ResponseWriter, r *http.Request, c payment.Caller) error {

@@ -55,7 +55,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			documented[strings.ToUpper(method)+" "+path] = o.Scope
 		}
 	}
-	served := map[string]string{}
+	served := map[string]string{"GET /connect": "", "POST /connect/token": ""} // không dùng API key
 	for _, r := range (&server{}).api() {
 		// Chế độ giữ số dư tắt mặc định và không thuộc hợp đồng dành cho plugin.
 		if !strings.Contains(r.pattern, "/topups") && !strings.Contains(r.pattern, "/wallets") {
@@ -66,7 +66,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 		t.Errorf("code: %v\ntài liệu: %v", served, documented)
 	}
 
-	for name, v := range map[string]any{"PaymentRequest": payment.PaymentRequest{}, "CreditRequest": payment.CreditRequest{}, "Credit": payment.Credit{},
+	for name, v := range map[string]any{"PaymentRequest": payment.PaymentRequest{}, "CreditRequest": payment.CreditRequest{}, "Connected": payment.Connected{}, "Credit": payment.Credit{},
 		"Payment": payment.PaymentView{}, "Refund": payment.GatewayRefund{}, "RefundRequest": payment.GatewayRefundRequest{}, "NextAction": payment.NextAction{}, "CreditRule": payment.CreditRule{}, "Card": payment.Card{}, "CardRequest": payment.CardRequest{},
 		"Autopay": payment.Autopay{}, "AutopayRequest": payment.AutopayRequest{}, "Transaction": payment.View{}} {
 		all, always := jsonFields(reflect.TypeOf(v))

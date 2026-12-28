@@ -63,13 +63,14 @@ type Payment struct {
 	PaidChannel, PaidRef    string
 	PaidTxnID, MerchantName string
 
-	checkoutURL string
+	checkoutURL  string
+	connectionID int64
 }
 
 const paymentSelect = `SELECT p.id, p.merchant_id, p.uid, p.request_id, p.account_ref, p.amount, p.currency, p.description, p.return_url, p.channel,
 	p.status, p.failure_reason, coalesce(k.uid,''), coalesce(a.uid,''), p.paid_at, p.duplicate_amount, p.credit_amount, p.credit_unit, coalesce(r.uid,''),
 	p.credit_acked_at, p.duplicate_resolved_at, p.expires_at, p.created_at, t.paid_amount, coalesce(c.code,''), coalesce(t.ref,''), coalesce(t.provider_txn_id,''), m.name, CASE WHEN p.card_id IS NOT NULL THEN 'card' ELSE p.flow END, coalesce(l.uid,''),
-	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded')
+	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded'), coalesce(p.connection_id,0)
 	FROM payments p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN cards k ON k.id = p.card_id LEFT JOIN autopays a ON a.id = p.autopay_id
 	LEFT JOIN credit_rules r ON r.id = p.credit_rule_id LEFT JOIN transactions t ON t.id = p.paid_transaction_id LEFT JOIN channels c ON c.id = t.channel_id
 	LEFT JOIN payment_links l ON l.id = p.link_id `
@@ -78,7 +79,7 @@ func (s *Service) scanPayment(row pgx.Row) (p Payment, err error) {
 	var c Credit
 	err = row.Scan(&p.ID, &p.MerchantID, &p.UID, &p.RequestID, &p.AccountRef, &p.Amount, &p.Currency, &p.Description, &p.ReturnURL, &p.OnlyChannel,
 		&p.Status, &p.FailureReason, &p.CardUID, &p.AutopayUID, &p.PaidAt, &p.DuplicateAmount, &c.Amount, &c.Unit, &c.RuleID,
-		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded)
+		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded, &p.connectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errf(CodeNotFound, "không có thanh toán này")
 	}
@@ -182,6 +183,8 @@ var plainHost = regexp.MustCompile(`^[a-z0-9.-]+(:\d+)?$`)
 
 func origin(u *url.URL) string { return strings.ToLower(u.Scheme + "://" + u.Host) }
 
+const maxOrigins = 20
+
 // SetReturnOrigins nhận dạng https://shop.example; http chỉ cho máy đang phát triển.
 func (s *Service) SetReturnOrigins(ctx context.Context, by audit.Actor, merchantID int64, raw []string) error {
 	out := []string{}
@@ -190,16 +193,15 @@ func (s *Service) SetReturnOrigins(ctx context.Context, by audit.Actor, merchant
 			continue
 		}
 		u, err := url.Parse(v)
-		if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || !plainHost.MatchString(strings.ToLower(u.Host)) ||
-			(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
+		if err != nil || u.Host == "" || !checkOrigin(u) || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
 			return errf(CodeInvalid, "%q không hợp lệ: cần dạng https://shop.example, không kèm đường dẫn", v)
 		}
 		if o := origin(u); !slices.Contains(out, o) {
 			out = append(out, o)
 		}
 	}
-	if len(out) > 20 {
-		return errf(CodeInvalid, "tối đa 20 tên miền")
+	if len(out) > maxOrigins {
+		return errf(CodeInvalid, "tối đa %d tên miền", maxOrigins)
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE merchants SET return_origins=$2 WHERE id=$1`, merchantID, out); err != nil {
@@ -282,7 +284,7 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 		return p, false, err
 	}
 	hash := sha256.Sum256(raw)
-	if p, err = s.samePayment(ctx, caller.MerchantID, r.RequestID, hash[:]); !IsCode(err, CodeNotFound) {
+	if p, err = s.samePayment(ctx, caller, r.RequestID, hash[:]); !IsCode(err, CodeNotFound) {
 		if err == nil && p.Status == "pending" && p.Flow != FlowHosted { // lần trước có thể dừng trước khi kịp gọi cổng
 			p, err = s.runAttempt(ctx, p, r.ClientIP)
 		}
@@ -342,14 +344,14 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 			}
 		}
 		return tx.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
-			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at, flow, link_id)
-		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18,$19,nullif($20::bigint,0))
+			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at, flow, link_id, connection_id)
+		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18,$19,nullif($20::bigint,0),nullif($21::bigint,0))
 		ON CONFLICT ON CONSTRAINT payments_request_key DO NOTHING RETURNING id`,
 			caller.MerchantID, caller.APIKeyID, uid, r.RequestID, hash[:], r.AccountRef, r.Amount, r.Currency, r.Description,
-			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID).Scan(&id)
+			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID, caller.ConnectionID).Scan(&id)
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // yêu cầu cùng request_id vừa thắng
-		p, err = s.samePayment(ctx, caller.MerchantID, r.RequestID, hash[:])
+		p, err = s.samePayment(ctx, caller, r.RequestID, hash[:])
 		return p, false, err
 	}
 	if err != nil {
@@ -361,8 +363,8 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	return p, true, err
 }
 
-func (s *Service) samePayment(ctx context.Context, merchantID int64, requestID string, hash []byte) (Payment, error) {
-	p, err := s.payment(ctx, `p.merchant_id=$1 AND p.request_id=$2`, merchantID, requestID)
+func (s *Service) samePayment(ctx context.Context, caller Caller, requestID string, hash []byte) (Payment, error) {
+	p, err := s.payment(ctx, `p.merchant_id=$1 AND p.request_id=$2`, caller.MerchantID, requestID)
 	if err != nil {
 		return p, err
 	}
@@ -370,7 +372,7 @@ func (s *Service) samePayment(ctx context.Context, merchantID int64, requestID s
 	if err := s.db.QueryRow(ctx, `SELECT request_hash = $2 FROM payments WHERE id=$1`, p.ID, hash).Scan(&same); err != nil {
 		return p, err
 	}
-	if !same {
+	if !same || (caller.ConnectionID != 0 && p.connectionID != caller.ConnectionID) {
 		return Payment{}, errf(CodeConflict, "request_id đã dùng cho một yêu cầu khác")
 	}
 	return p, nil
@@ -483,7 +485,7 @@ func (s *Service) notifyPayment(ctx context.Context, tx pgx.Tx, id, txID int64, 
 	if err != nil {
 		return err
 	}
-	return notify.Enqueue(ctx, tx, p.MerchantID, txID, typ, p.View())
+	return notify.Enqueue(ctx, tx, p.MerchantID, p.connectionID, txID, typ, p.View())
 }
 
 // attemptChanged cập nhật thanh toán khi một lần thử của nó đổi trạng thái. Chạy trong
@@ -668,7 +670,8 @@ type PaymentFilter struct {
 	Search        string // khớp chính xác mã thanh toán, mã yêu cầu, mã khách hoặc mã link
 	Unacked       bool   // đã trả tiền nhưng merchant chưa báo đã cộng credit
 	Duplicate     bool
-	Refunds       bool // có lần hoàn chưa rõ kết quả sau một ngày
+	Refunds       bool  // có lần hoàn chưa rõ kết quả sau một ngày
+	Connection    int64 // khác 0: chỉ của website này
 	Limit         int
 }
 
@@ -684,7 +687,8 @@ func (s *Service) ListPayments(ctx context.Context, merchantID int64, f PaymentF
 	rows, err := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref, l.uid))
 		AND (NOT $4 OR (p.status='paid' AND p.credit_amount > 0 AND p.credit_acked_at IS NULL)) AND (NOT $5 OR (p.duplicate_amount > 0 AND p.duplicate_resolved_at IS NULL))
 		AND ($6::bigint IS NULL OR p.id < $6) AND (NOT $8 OR EXISTS (SELECT 1 FROM refunds f WHERE f.payment_id=p.id AND f.status='pending' AND f.created_at < now() - make_interval(secs => $9)))
-		ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit, f.Refunds, refundStale.Seconds())
+		AND ($10::bigint = 0 OR p.connection_id=$10)
+		ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit, f.Refunds, refundStale.Seconds(), f.Connection)
 	if err != nil {
 		return nil, err
 	}

@@ -5,35 +5,8 @@
  *   php purchase.php <địa chỉ cửa hàng> <mã sản phẩm>
  */
 declare(strict_types=1);
+require __DIR__ . '/http.php';
 [, $shop, $product] = $argv;
-$jar = tempnam(sys_get_temp_dir(), 'jar');
-
-function http(string $method, string $url, $body = null, array $headers = []): array
-{
-    global $jar;
-    $c = curl_init($url);
-    curl_setopt_array($c, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEJAR => $jar, CURLOPT_COOKIEFILE => $jar, CURLOPT_HTTPHEADER => $headers, CURLOPT_TIMEOUT => 30]);
-    if ($body !== null) {
-        curl_setopt($c, CURLOPT_POSTFIELDS, $body);
-    }
-    $r = curl_exec($c);
-    if ($r === false) {
-        throw new RuntimeException("$method $url: " . curl_error($c));
-    }
-    [$head, $text] = explode("\r\n\r\n", $r, 2) + [1 => ''];
-    preg_match('/^location: (.*)$/mi', $head, $l);
-    preg_match('/^nonce: (.*)$/mi', $head, $n);
-    curl_close($c);
-    return ['status' => (int) explode(' ', $head)[1], 'body' => $text, 'location' => trim($l[1] ?? ''), 'nonce' => trim($n[1] ?? '')];
-}
-function need(bool $ok, string $what, $detail = ''): void
-{
-    if (!$ok) {
-        fwrite(STDERR, "HỎNG: $what\n" . (is_string($detail) ? $detail : json_encode($detail, JSON_UNESCAPED_UNICODE)) . "\n");
-        exit(1);
-    }
-    echo "đạt   $what\n";
-}
 $store = function (string $method, string $path, ?array $data = null) use ($shop): array {
     static $nonce = '';
     $r = http($method, "$shop/?rest_route=/wc/store/v1/$path", $data === null ? null : json_encode($data), ['Content-Type: application/json', "Nonce: $nonce"]);
@@ -116,7 +89,8 @@ need($s['paid'] === false && $s['times_paid'] === 0 && $s['status'] === 'on-hold
 $pay($url, 'failed');
 need($state($id)['paid'] === false, 'huỷ thanh toán thì đơn chưa trả');
 $pay($url, 'silent'); // cổng không báo cho core: core tự hỏi lại cổng, cửa hàng nhận webhook dù khách chưa quay về
-for ($i = 0; $i < 20 && !($s = $state($id))['paid']; $i++) {
+// WooCommerce lưu ngày trả rồi mới chạy các việc sau khi trả, nên phải đợi việc cuối cùng chứ không đợi ngày trả.
+for ($i = 0; $i < 20 && !($s = $state($id))['times_paid']; $i++) {
     sleep(1);
 }
 need($s['paid'] === true && $s['times_paid'] === 1, 'trả lại sau khi huỷ, cổng không báo', $s);
@@ -141,7 +115,7 @@ need($s['status'] === 'pending', 'không tự huỷ đơn khách đang trả', $
 // Người bán huỷ đơn rồi tiền mới về: đơn sống lại.
 $do(['id' => $id, 'set_status' => 'cancelled']);
 $pay($url, 'paid');
-$s = $wait($id, function ($s) { return $s['paid']; });
+$s = $wait($id, function ($s) { return $s['times_paid'] > 0; });
 need($s['status'] === 'processing' && $s['times_paid'] === 1, 'tiền về sau khi đơn bị huỷ thì đơn sống lại', $s);
 
 // Đơn đã chuyển sang cách trả khác và đang giao: chỉ ghi chú, không tính là trả lần nữa.

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace PaymentGateway;
 
-foreach (['Error', 'SignatureError', 'Money', 'Webhook', 'Client'] as $c) {
+foreach (['Error', 'SignatureError', 'Money', 'Webhook', 'Client', 'Connect'] as $c) {
     require __DIR__ . "/../src/$c.php";
 }
 $docs = __DIR__ . '/../../../docs/api';
@@ -73,6 +73,7 @@ $client->quoteCredit(1, 'VND');
 $client->ackCredit('pay_1');
 $client->createRefund('pay_1', ['request_id' => 'f', 'amount' => 1]);
 $client->listRefunds('pay_1');
+$client->disconnect();
 foreach ($seen as [$method, $uri, $h, $body]) {
     $path = str_replace('pay_1', '{id}', $uri);
     check(isset($api['paths'][$path][strtolower($method)]), "$method $path không có trong openapi.json");
@@ -98,6 +99,23 @@ foreach ([[400, 1], [409, 1], [429, 1], [500, 2]] as [$status, $times]) {
 }
 $answers = [[302, ''], [200, '<html>']];
 check(fails(fn() => $client->getPayment('a'), Error::class) && fails(fn() => $client->getPayment('a'), Error::class), 'redirect và HTML là lỗi');
+
+// Nút Kết nối: verifier không nằm trên URL, và core tính lại được challenge.
+$site = ['site' => 'https://shop.example', 'webhook_url' => 'https://shop.example/?a=1&b=2', 'return_url' => 'https://shop.example/về', 'scope' => 'checkout:create payment:read'];
+$c = Connect::start('https://a.com/', $site);
+parse_str(parse_url($c['url'], PHP_URL_QUERY), $q);
+check(strpos($c['url'], 'https://a.com/connect?') === 0 && strpos($c['url'], $c['verifier']) === false && $q['state'] === $c['state'] && $q['webhook_url'] === $site['webhook_url'], 'địa chỉ kết nối');
+check(preg_match('/^[A-Za-z0-9_-]{43}$/', $q['challenge']) === 1 && base64_decode(strtr($q['challenge'], '-_', '+/') . '=') === hash('sha256', $c['verifier'], true), 'challenge');
+foreach ($api['paths']['/connect']['get']['parameters'] as $x) {
+    check(!$x['required'] || isset($q[$x['name']]), 'thiếu tham số ' . $x['name']);
+}
+check(fails(fn() => Connect::start('http://a.com', $site), \InvalidArgumentException::class), 'kết nối qua http');
+$sent = [];
+$send = function (...$a) use (&$sent): array {
+    $sent = $a;
+    return [200, '{"api_key":"pgs_A_b"}'];
+};
+check(Connect::finish('https://a.com', 'pgc_1', 'v', $send)['api_key'] === 'pgs_A_b' && $sent[0] === 'POST' && $sent[1] === 'https://a.com/connect/token' && json_decode($sent[3], true) === ['code' => 'pgc_1', 'verifier' => 'v'], 'đổi mã');
 
 $paid = ['status' => 'paid', 'request_id' => 'r', 'amount' => 5, 'paid_amount' => 5, 'currency' => 'VND'];
 check(Client::isPaid($paid, 'r', 5, 'VND'), 'isPaid');

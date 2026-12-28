@@ -2,6 +2,17 @@
 {{define "main"}}
 {{$b := printf "/admin/m/%s/integration" .Merchant.Code}}{{$d := .Data}}{{$f := $d.Form}}
 <h1>Tích hợp</h1>
+<h2>Website đã kết nối</h2>
+{{if $d.Sites}}<div class="scroll"><table>
+<thead><tr><th>Website</th><th>Quyền</th><th>Kết nối</th><th>Hoạt động gần nhất</th><th></th></tr></thead>
+<tbody>{{range $d.Sites}}<tr><td>{{.Site}}{{if .Platform}}<br><small>{{.Platform}}</small>{{end}}</td>
+<td>{{range $i, $s := .Scopes}}{{if $i}}<br>{{end}}{{scope $s}}{{end}}{{if .RefundLimits}}<br><small>hoàn tối đa {{range $c, $v := .RefundLimits}}{{money $v $c}} {{end}}mỗi ngày</small>{{end}}</td>
+<td class="nowrap">{{time .ConnectedAt}}<br><small>{{.CreatedBy}}</small></td>
+<td>{{if .LastUsedAt}}Gọi tới {{time .LastUsedAt}}{{else}}Chưa gọi lần nào{{end}}{{if .LastDeliveredAt}}<br>Nhận tin {{time .LastDeliveredAt}}{{end}}{{if .FailedAt}}<br><a href="/admin/m/{{$.Merchant.Code}}/webhook?dead=1">Có tin không gửi được</a>{{end}}</td>
+<td class="right"><form method="post" action="/admin/m/{{$.Merchant.Code}}/connections/{{.ID}}/remove"><button class="link">Ngắt kết nối</button></form></td></tr>{{end}}</tbody>
+</table></div>
+<p class="hint">Mỗi website có key và địa chỉ nhận tin riêng, chỉ thấy đơn của chính nó. Ngắt một website không ảnh hưởng website khác.</p>
+{{else}}<p class="empty">Chưa có website nào. Cài plugin trên website của bạn, nhập địa chỉ dịch vụ này rồi bấm Kết nối.</p>{{end}}
 <h2>Trang khách quay về</h2>
 <form method="post" action="{{$b}}/origins" class="stack">
   <label>Tên miền được phép <textarea name="origins" rows="3" placeholder="https://shop.example">{{$d.Origins}}</textarea><small>Mỗi dòng một tên miền, phải dùng https. Yêu cầu có return_url ngoài danh sách này bị từ chối, để không ai mượn trang thanh toán dẫn khách sang trang giả.</small></label>

@@ -48,7 +48,7 @@ func Write(ctx context.Context, db execer, a Actor, merchantID int64, action, ta
 // notices là các thao tác được báo qua email khi máy chủ có cấu hình SMTP.
 var notices = map[string]string{
 	"channel.create": "Kênh thanh toán mới", "channel.update": "Kênh thanh toán bị sửa",
-	"api_key.create": "API key mới", "api_key.revoke": "API key bị thu hồi",
+	"api_key.create": "API key mới", "api_key.revoke": "API key bị thu hồi", "connection.create": "Website mới được kết nối",
 	"webhook.update": "URL webhook bị đổi", "webhook.replace_secret": "Khoá ký webhook bị đổi",
 	"return_origins.set": "Tên miền quay về bị đổi", "credit_rule.set": "Quy tắc credit bị đổi", "credit_rule.remove": "Quy tắc credit ngừng dùng",
 	"merchant.wallet": "Chế độ giữ số dư bị đổi", "merchant.embed": "Quyền nhúng trang thanh toán bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ", "member.login_reset": "Cách đăng nhập của một thành viên bị đặt lại",

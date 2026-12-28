@@ -20,7 +20,7 @@
 <p class="pager">{{if $d.Dead}}<strong>Chỉ tin không gửi được</strong><a href="{{$b}}/webhook">Xem tất cả</a>{{else}}<a href="{{$b}}/webhook?dead=1">Chỉ xem tin không gửi được</a>{{end}}</p>
 {{if $d.Items}}<div class="scroll"><table>
 <thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Giao dịch</th><th>Kết quả</th><th class="right">Số lần gửi</th><th></th></tr></thead>
-<tbody>{{range $d.Items}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.Type}}</code><br><small>{{.EventID}}</small></td>
+<tbody>{{range $d.Items}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.Type}}</code><br><small>{{.EventID}}</small>{{if .Site}}<br><small>tới {{deref_s .Site}}</small>{{end}}</td>
 <td>{{if .Ref}}<a href="{{$b}}/t/{{deref_s .Ref}}"><code>{{deref_s .Ref}}</code></a>{{end}}</td>
 <td><span class="badge {{.State}}">{{delivery .State}}</span>{{if not .DeliveredAt}}{{if .LastError}}<br><small>{{.LastError}}</small>{{end}}{{if eq .State "waiting"}}{{if .Attempts}}<br><small>Thử lại lúc {{time .NextAttemptAt}}</small>{{end}}{{end}}{{end}}</td>
 <td class="right">{{.Attempts}}</td><td class="right">{{if not .DeliveredAt}}<form method="post" action="{{$b}}/webhook/{{.ID}}/retry"><button class="link">Gửi lại ngay</button></form>{{end}}</td></tr>{{end}}</tbody>

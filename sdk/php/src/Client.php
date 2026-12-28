@@ -12,7 +12,7 @@ final class Client
     private $apiKey;
     /** @var string */
     private $keyId;
-    /** @var callable */
+    /** @var callable|null */
     private $send;
 
     /**
@@ -24,6 +24,18 @@ final class Client
      */
     public function __construct(string $core, string $apiKey, ?callable $send = null, bool $allowHttp = false)
     {
+        $this->core = self::checkCore($core, $allowHttp);
+        if (!preg_match('/^pgs_([A-Za-z0-9]+)_[\x21-\x7e]+$/D', $apiKey, $k)) {
+            throw new \InvalidArgumentException('API key phải có dạng pgs_…, tạo ở tab API key');
+        }
+        $this->apiKey = $apiKey;
+        $this->keyId = $k[1];
+        $this->send = $send;
+    }
+
+    /** @internal */
+    public static function checkCore(string $core, bool $allowHttp): string
+    {
         $core = rtrim($core, '/');
         if (!preg_match('#^(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:\d+)?$#D', $core, $m)) {
             throw new \InvalidArgumentException('địa chỉ core phải có dạng https://tên-miền, không có đường dẫn phía sau');
@@ -32,13 +44,7 @@ final class Client
         if ($m[1] === 'http' && !$allowHttp && !in_array($m[2], ['localhost', '127.0.0.1', '[::1]'], true)) {
             throw new \InvalidArgumentException('địa chỉ core phải dùng https');
         }
-        if (!preg_match('/^pgs_([A-Za-z0-9]+)_[\x21-\x7e]+$/D', $apiKey, $k)) {
-            throw new \InvalidArgumentException('API key phải có dạng pgs_…, tạo ở tab API key');
-        }
-        $this->core = $core;
-        $this->apiKey = $apiKey;
-        $this->keyId = $k[1];
-        $this->send = $send ?? [self::class, 'curl'];
+        return $core;
     }
 
     /**
@@ -106,6 +112,12 @@ final class Client
         return $this->call('POST', '/api/v1/payments/' . rawurlencode($id) . '/credit_ack');
     }
 
+    /** Ngắt website này khỏi PaymentGateway. Key hết hiệu lực ngay; chỉ dùng với key nhận qua nút Kết nối. */
+    public function disconnect(): void
+    {
+        $this->call('DELETE', '/api/v1/connection');
+    }
+
     /** Chỉ giao hàng khi hàm này đúng. $payment phải lấy từ getPayment, đừng lấy từ webhook hay từ URL khách quay về. */
     public static function isPaid(array $payment, string $requestId, int $amount, string $currency): bool
     {
@@ -137,8 +149,14 @@ final class Client
         if ($body !== '') {
             $headers['Content-Type'] = 'application/json';
         }
+        return self::exchange($this->send, $method, $this->core . $uri, $headers, $body);
+    }
+
+    /** @internal Gửi rồi đọc câu trả lời JSON. */
+    public static function exchange(?callable $send, string $method, string $url, array $headers, string $body): array
+    {
         try {
-            [$status, $text] = ($this->send)($method, $this->core . $uri, $headers, $body);
+            [$status, $text] = ($send ?? [self::class, 'curl'])($method, $url, $headers, $body);
         } catch (\Exception $e) {
             throw new Error('không gọi được PaymentGateway: ' . $e->getMessage(), 0, '', $e);
         }

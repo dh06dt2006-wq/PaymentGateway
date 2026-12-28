@@ -190,7 +190,7 @@ func (s *Service) refund(ctx context.Context, merchantID int64, keyID *int64, by
 		if err := audit.Write(ctx, tx, by, merchantID, "debit.refund", r.DebitRequestID, fmt.Sprintf("%s, hoàn %d %s; %s", account, r.Amount, currency, r.Description)); err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, merchantID, 0, "debit.refunded", f)
+		return notify.Enqueue(ctx, tx, merchantID, 0, 0, "debit.refunded", f)
 	})
 	if err != nil {
 		return Refund{}, false, err

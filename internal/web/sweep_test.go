@@ -93,7 +93,7 @@ func TestSweepAPI(t *testing.T) {
 		}
 		seen++
 	}
-	if seen < 23 {
+	if seen < 24 {
 		t.Error("quét được ít đường dẫn hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, a.id); !maps.Equal(before, after) {

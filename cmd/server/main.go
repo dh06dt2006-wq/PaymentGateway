@@ -251,7 +251,7 @@ func run() error {
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()
 		hooks := notify.New(db, cfg.Box, cfg.AllowPrivateWebhooks, log)
-		o := web.Options{Limits: cfg.Limits, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
+		o := web.Options{Limits: cfg.Limits, AdminURL: cfg.AdminURL, AdminHost: adminHost(cfg), Public: cfg.Role.Is(config.RolePublic), MockPay: mockPay, Ready: db.Ping}
 		if cfg.Role.Is(config.RoleAdmin) {
 			acc := account.New(db, cfg.UserKeys)
 			if cfg.Mail != nil {

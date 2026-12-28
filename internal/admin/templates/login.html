@@ -2,8 +2,9 @@
 {{define "main"}}
 <h1>Đăng nhập quản trị</h1>
 <form method="post" action="/admin/login" class="stack">
-  <label>Email <input type="email" name="email" value="{{.Data}}" autocomplete="username" required autofocus></label>
+  <label>Email <input type="email" name="email" value="{{.Data.Email}}" autocomplete="username" required autofocus></label>
   <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required></label>
+  <input type="hidden" name="next" value="{{.Data.Next}}">
   <div><button>Đăng nhập</button></div>
 </form>
 {{end}}

@@ -174,7 +174,7 @@ func (s *Service) completeCard(ctx context.Context, channelID int64, uid, sessio
 		if k, err = scanCard(tx.QueryRow(ctx, cardSelect+`WHERE k.id=$1`, k.ID)); err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, k.merchantID, 0, "card.saved", k)
+		return notify.Enqueue(ctx, tx, k.merchantID, 0, 0, "card.saved", k)
 	})
 }
 

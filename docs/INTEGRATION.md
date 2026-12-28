@@ -15,7 +15,37 @@ Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ n
 3. **API key**: tạo key cho plugin. Mặc định key chỉ tạo và xem được thanh toán, **không hoàn tiền và không trừ được thẻ đã lưu**, và phải ký từng yêu cầu. Nên giới hạn theo IP máy chủ của bạn.
 4. **Webhook**: đặt URL HTTPS nhận kết quả và cất khoá ký.
 
+Bước 2 đến 4 có thể thay bằng **nút Kết nối** trong plugin của bạn, xem ngay dưới đây.
+
 API key và khoá webhook chỉ để ở máy chủ, không đưa vào trình duyệt hay ứng dụng điện thoại.
+
+### Nút Kết nối
+
+Người bán bấm một nút trong plugin, đăng nhập PaymentGateway, đồng ý, rồi quay lại là dùng được. Không phải chép khoá nào.
+
+1. **Máy chủ** của bạn tạo hai chuỗi ngẫu nhiên từ 16 đến 200 ký tự `A-Z a-z 0-9 _ -`: `verifier` và `state`. Cất cả hai ở máy chủ, gắn với phiên của người đang bấm. Tính `challenge = base64url(sha256(verifier))`, bỏ dấu `=`.
+2. Chuyển trình duyệt tới `GET {core}/connect` với các tham số:
+
+   | Tham số | Ý nghĩa |
+   |---|---|
+   | `site` | Địa chỉ website, ví dụ `https://shop.example` |
+   | `webhook_url`, `return_url` | Phải cùng tên miền với `site` |
+   | `state`, `challenge` | Từ bước 1 |
+   | `scope` | Cách nhau bằng dấu cách. Luôn có `checkout:create payment:read`; xin thêm được `payment:refund` |
+   | `name`, `platform` | Tên website và nền tảng, để người đồng ý nhận ra |
+
+3. Người bán đồng ý thì trình duyệt về `return_url?code=pgc_…&state=…`. Huỷ thì về kèm `error=access_denied`. **So `state` với chuỗi đã cất trước khi làm gì tiếp**, nếu không người khác có thể nối website của bạn vào tài khoản của họ và nhận tiền thay bạn.
+4. Máy chủ của bạn gọi `POST {core}/connect/token` với `{"code": "…", "verifier": "…"}`, nhận `api_key`, `webhook_secret`, `merchant`, `site`, `scopes`. Mã sống 5 phút và mất ngay sau lần thử đầu tiên, dù đúng hay sai.
+
+Đọc `scopes` trong câu trả lời: người bán có thể không cho quyền hoàn tiền.
+
+Key nhận theo cách này khác key tạo tay:
+
+- Chỉ thấy thanh toán do chính website đó tạo, và chỉ nhận webhook của các thanh toán đó. Không dùng được thẻ đã lưu và `/transactions`.
+- Kết nối lại cùng một `site` thì key cũ hết hiệu lực ngay; đơn cũ vẫn thấy.
+- Ngắt bằng `DELETE /api/v1/connection`, hoặc người bán bấm **Ngắt kết nối** ở tab **Tích hợp**.
+
+SDK PHP làm sẵn các bước này trong lớp `Connect`.
 
 ## 2. Chọn cách tích hợp
 

@@ -296,7 +296,7 @@ final class Orders
             }
             $close();
             if ($e->errorCode === 'insufficient_scope') {
-                throw new Refused('API key chưa có quyền hoàn tiền. Tạo key mới ở PaymentGateway và bật mục Hoàn tiền cho khách.');
+                throw new Refused('API key chưa có quyền hoàn tiền. Kết nối lại, hoặc tạo key mới, và bật mục Hoàn tiền cho khách.');
             }
             throw $e;
         }

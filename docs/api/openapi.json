@@ -469,6 +469,46 @@
         }
       }
     },
+    "/api/v1/connection": {
+      "delete": {
+        "operationId": "disconnect",
+        "summary": "Website tự ngắt kết nối",
+        "x-scope": "payment:read",
+        "description": "Chỉ dùng được với key nhận qua nút Kết nối. Key hết hiệu lực ngay và core ngừng gửi webhook cho website này.",
+        "responses": {
+          "200": {
+            "description": "Đã ngắt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "disconnected"
+                  ],
+                  "properties": {
+                    "disconnected": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
     "/api/v1/transactions": {
       "get": {
         "operationId": "listTransactions",
@@ -925,6 +965,132 @@
           },
           "404": {
             "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          }
+        }
+      }
+    },
+    "/connect": {
+      "get": {
+        "operationId": "connect",
+        "summary": "Mở trang đồng ý kết nối",
+        "security": [],
+        "description": "Chuyển trình duyệt của người quản trị website tới đây. Xem mục Nút Kết nối trong docs/INTEGRATION.md.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": true,
+            "description": "Địa chỉ website, dạng https://shop.example.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook_url",
+            "in": "query",
+            "required": true,
+            "description": "Nơi nhận webhook, cùng tên miền với site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "return_url",
+            "in": "query",
+            "required": true,
+            "description": "Nơi quay về, cùng tên miền với site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "description": "Chuỗi ngẫu nhiên từ 16 đến 200 ký tự, gắn với phiên của người đang bấm.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "challenge",
+            "in": "query",
+            "required": true,
+            "description": "base64url không có dấu = của sha256(verifier).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "description": "Các quyền cách nhau bằng dấu cách. Luôn có checkout:create và payment:read; xin thêm được payment:refund.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "Tên website.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "description": "Nền tảng, ví dụ WooCommerce.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Tới trang đồng ý. Xong thì về return_url kèm code và state, hoặc error=access_denied và state."
+          }
+        }
+      }
+    },
+    "/connect/token": {
+      "post": {
+        "operationId": "exchangeCode",
+        "summary": "Đổi mã lấy key",
+        "security": [],
+        "description": "Gọi từ máy chủ của website, không bao giờ từ trình duyệt. Mã sống 5 phút và mất ngay sau lần thử đầu tiên, dù đúng hay sai.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Key và khoá webhook, chỉ trả một lần.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connected"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
           },
           "429": {
             "$ref": "#/components/responses/E429"
@@ -2375,6 +2541,58 @@
               "null"
             ],
             "description": "null là hết."
+          }
+        }
+      },
+      "ConnectToken": {
+        "type": "object",
+        "required": [
+          "code",
+          "verifier"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Mã nhận ở return_url."
+          },
+          "verifier": {
+            "type": "string",
+            "description": "Chuỗi ngẫu nhiên đã dùng để tính challenge."
+          }
+        }
+      },
+      "Connected": {
+        "type": "object",
+        "required": [
+          "api_key",
+          "webhook_secret",
+          "merchant",
+          "site",
+          "scopes"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "description": "Key dạng pgs_…, chỉ thấy thanh toán của website này."
+          },
+          "webhook_secret": {
+            "type": "string",
+            "description": "Khoá ký webhook dạng whsec_…"
+          },
+          "merchant": {
+            "type": "string",
+            "description": "Tên cửa hàng đã nối vào."
+          },
+          "site": {
+            "type": "string",
+            "description": "Địa chỉ website đã chuẩn hoá."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Quyền thực sự được cấp; có thể ít hơn đã xin."
           }
         }
       }

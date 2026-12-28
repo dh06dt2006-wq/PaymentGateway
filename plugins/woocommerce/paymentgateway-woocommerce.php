@@ -48,4 +48,5 @@ add_action('plugins_loaded', function (): void {
         return $links;
     });
     Orders::hooks();
+    Connector::hooks();
 });

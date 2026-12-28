@@ -77,7 +77,7 @@ func AfterRestore(ctx context.Context, db *pgxpool.Pool, taken time.Time) (pause
 			return err
 		}
 		paused = tag.RowsAffected()
-		for _, q := range []string{`UPDATE refunds SET sent_at=now() WHERE status='pending'`, `DELETE FROM admin_sessions`, `DELETE FROM password_links`, `UPDATE support_grants SET revoked_at=now() WHERE revoked_at IS NULL`} {
+		for _, q := range []string{`UPDATE refunds SET sent_at=now() WHERE status='pending'`, `DELETE FROM admin_sessions`, `DELETE FROM password_links`, `DELETE FROM connect_codes`, `UPDATE support_grants SET revoked_at=now() WHERE revoked_at IS NULL`} {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
 			}

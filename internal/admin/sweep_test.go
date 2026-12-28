@@ -55,6 +55,8 @@ func TestSweepPages(t *testing.T) {
 	e.sql(`UPDATE transactions SET description='` + mark + `' WHERE merchant_id=2`)
 	e.sql(`INSERT INTO recon_runs (merchant_id, channel_id, source, trigger, status, period_from, period_to, created_by) SELECT 2, id, 'api','manual','done', now(), now()+interval '1 day', '` + mark + `' FROM channels WHERE merchant_id=2`)
 	e.sql(`INSERT INTO recon_items (merchant_id, run_id, kind, ref) SELECT 2, id, 'missing_local', '` + mark + `' FROM recon_runs WHERE merchant_id=2`)
+	e.sql(`INSERT INTO connections (merchant_id, site, name, platform, webhook_url, webhook_secret, created_by) VALUES (2, 'https://` + mark + `', '` + mark + `', '', 'x', '', 'x')`)
+	e.sql(`INSERT INTO api_keys (merchant_id, name, key_hash, scopes, connection_id) SELECT 2, '` + mark + `', 'x', '{payment:read}', id FROM connections`)
 	num := func(sql string) string {
 		t.Helper()
 		var n int64
@@ -63,7 +65,7 @@ func TestSweepPages(t *testing.T) {
 	}
 	ids := map[string]string{"t": paidRef, "refunds": refund.ID, "payments": p.UID, "links": l.UID, "debits": num(`SELECT max(id) FROM wallet_debits WHERE merchant_id=2`), "recon": num(`SELECT max(id) FROM recon_runs WHERE merchant_id=2`),
 		"items": num(`SELECT max(id) FROM recon_items WHERE merchant_id=2`), "autopay": auto.UID, "cards": k.UID, "webhook": num(`SELECT max(id) FROM outbox WHERE merchant_id=2`),
-		"channels": "main", "keys": num(`SELECT max(id) FROM api_keys WHERE merchant_id=2`), "members": num(`SELECT max(user_id) FROM merchant_users WHERE merchant_id=2`)}
+		"connections": num(`SELECT max(id) FROM connections`), "channels": "main", "keys": num(`SELECT max(id) FROM api_keys WHERE merchant_id=2`), "members": num(`SELECT max(user_id) FROM merchant_users WHERE merchant_id=2`)}
 
 	b := e.login(account.Admin)
 	before := testdb.Snapshot(t, e.db, id)
@@ -110,7 +112,7 @@ func TestSweepPages(t *testing.T) {
 		}
 		seen++
 	}
-	if seen < 48 {
+	if seen < 49 {
 		t.Error("quét được ít trang hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, id); !maps.Equal(before, after) {

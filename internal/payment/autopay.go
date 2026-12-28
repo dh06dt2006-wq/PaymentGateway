@@ -411,6 +411,6 @@ func (s *Service) finishAutopay(ctx context.Context, a Autopay, paid bool, reaso
 		if cur, err = scanAutopay(tx.QueryRow(ctx, autopaySelect+`WHERE a.id=$1`, a.ID)); err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, a.merchantID, 0, "autopay.paused", cur)
+		return notify.Enqueue(ctx, tx, a.merchantID, 0, 0, "autopay.paused", cur)
 	})
 }

@@ -34,7 +34,7 @@ func (s *Service) addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, s
 	}
 	v := t.View()
 	v.PayURL, v.QRData = "", ""
-	return notify.Enqueue(ctx, tx, t.MerchantID, id, "topup."+to, v)
+	return notify.Enqueue(ctx, tx, t.MerchantID, 0, id, "topup."+to, v)
 }
 
 const reasonRejected = "rejected"
