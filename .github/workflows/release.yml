@@ -40,16 +40,18 @@ jobs:
             --output "type=image,name=$image:$VERSION,push=true,rewrite-timestamp=true" .
           ref=$image:$VERSION@$(jq -er '."containerimage.digest"' meta.json)
           scripts/package.sh "$VERSION" "$ref" dist
+          scripts/package-php.sh "$VERSION" dist
           docker buildx imagetools inspect "$ref" --format '{{json .SBOM}}' >"dist/sbom-$VERSION.json"
           echo "REF=$ref" >>"$GITHUB_ENV"
       - name: Ký
         run: |
           cosign="$RUNNER_TEMP/bin/cosign"
           "$cosign" sign --yes --recursive "$REF"
-          file=dist/paymentgateway-private-$VERSION.tar.gz
-          "$cosign" sign-blob --yes --bundle "$file.sigstore.json" "$file"
-          "$cosign" verify-blob "$file" --bundle "$file.sigstore.json" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$VERSION"
+          for file in "dist/paymentgateway-private-$VERSION.tar.gz" dist/*.zip; do
+            "$cosign" sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            "$cosign" verify-blob "$file" --bundle "$file.sigstore.json" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$VERSION"
+          done
       - name: Bản nháp phát hành
         run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$VERSION" --generate-notes dist/*

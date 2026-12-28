@@ -166,7 +166,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | **P0 Cổng thật** | Thử sandbox, rồi một khoản tiền nhỏ, với ít nhất một cổng Việt Nam và Stripe | Trả tiền, webhook, tra cứu, đối soát đều chạy với cổng thật |
 | **P1 Hợp đồng và bảo mật nền** | Thanh toán không qua ví, phiên thanh toán, trang chọn cổng, quy đổi credit, OpenAPI; S1 đến S6 | Trả một đơn mà không sinh ví; credit khoá đúng tỉ lệ; khoá plugin không trừ được thẻ; bộ kiểm thử chung chạy qua |
 | **P2 Bản private** (đã làm; còn thiếu người ngoài cài thử và bản phát hành đầu tiên) | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
-| **P3 SDK và plugin đầu tiên** | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
+| **P3 SDK và plugin đầu tiên** (đã làm, với cổng giả lập) | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
 | **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
 | **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
 
@@ -176,6 +176,11 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 - Khoản lệch tiền đang chờ duyệt (`review`) chưa được báo cho merchant bằng webhook.
 
 **Làm thêm sau P1:** chạy nhiều bản và tách vai trò; bốn cách để khách trả tiền (trang của core, giao diện của ứng dụng, iframe, link thanh toán). Cách dùng: [INTEGRATION.md](INTEGRATION.md#2-chọn-cách-tích-hợp).
+
+**Tình trạng P3:** SDK PHP (`sdk/php`), plugin WooCommerce (`plugins/woocommerce`), ứng dụng mẫu chỉ dùng HTTP (`examples/python`) và ứng dụng mẫu dùng SDK (`examples/php`). Cả ba đều qua đủ bộ kiểm thử chung. CI dựng WordPress thật, đặt một đơn, trả tiền qua cổng giả lập rồi kiểm tra đơn. Còn lại:
+
+- Plugin chưa hoàn tiền được từ WooCommerce, vì core chưa có hoàn tiền về cổng (P4).
+- Chọn giấy phép. Plugin đưa lên WordPress.org phải có giấy phép tương thích GPL.
 
 **P0 phải xong trước khi giao bản nào cho bên thứ ba.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
 
@@ -198,4 +203,4 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | D3 | Có API quy đổi tiền thành credit cho bên cần | Đã chốt |
 | D4 | Số dư credit do bên thứ ba giữ; app chỉ tính, khoá và báo | Đã chốt |
 | D5 | Private trước, trung tâm sau | Đề xuất |
-| D6 | Plugin đầu tiên là WooCommerce, nếu chưa có khách cụ thể | Đề xuất |
+| D6 | Plugin đầu tiên là WooCommerce, nếu chưa có khách cụ thể | Đã làm |

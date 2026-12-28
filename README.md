@@ -2,7 +2,7 @@
 
 Cầu nối giữa ứng dụng của bạn và nhiều cổng thanh toán: một API, một trang thanh toán, một loại webhook. Key cổng đứng tên bạn và tiền về thẳng tài khoản của bạn; dịch vụ không nhận hay giữ tiền.
 
-Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
+Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [Plugin WooCommerce](plugins/woocommerce/README.md) · [SDK PHP](sdk/php/README.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
 
 ## Tiến độ
 
@@ -14,6 +14,7 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
+- [x] **P3 SDK và plugin đầu tiên**: SDK PHP, plugin WooCommerce; mua trọn vẹn một đơn trên WordPress thật qua cổng giả lập, trên bản cũ nhất và mới nhất được hỗ trợ (chưa phát hành)
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.

@@ -2,9 +2,11 @@
 
 Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ nào cũng được.
 
+**Đã có sẵn:** cửa hàng WooCommerce thì cài [plugin](../plugins/woocommerce/README.md), không cần viết code. Ứng dụng PHP khác dùng [SDK PHP](../sdk/php/README.md).
+
 - Toàn bộ API và webhook: [api/openapi.json](api/openapi.json) (OpenAPI 3.1)
 - Mẫu chữ ký để thử hàm của bạn: [api/vectors.json](api/vectors.json)
-- Ứng dụng mẫu chỉ dùng HTTP: [examples/python](../examples/python)
+- Ứng dụng mẫu chỉ dùng HTTP: [examples/python](../examples/python). Dùng SDK PHP: [examples/php](../examples/php)
 
 ## 1. Chuẩn bị trong trang quản trị
 

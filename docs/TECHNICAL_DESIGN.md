@@ -419,3 +419,21 @@ Gói cài ở `deploy/private`: một file Compose, một kịch bản `pgw`, kh
 **Nâng cấp.** `.deployed.env` ghi bản đang chạy, `image.env` là bản trong gói. `upgrade` sao lưu bằng bản cũ, chạy bản mới, không lên được thì quay lại bản cũ. Nếu bản mới đã đổi cấu trúc database thì bản cũ từ chối khởi động thay vì ghi sai, và kịch bản in lệnh khôi phục.
 
 **Phát hành.** Image nền ghim theo digest; build hai lần ra cùng digest (kiểm tra trong CI). Gói ghi digest của image, và gói được ký bằng danh tính của workflow, nên kiểm một chữ ký là đủ cho cả hai.
+
+## 14. SDK PHP và plugin WooCommerce
+
+SDK không phụ thuộc thư viện nào và dùng chung mẫu chữ ký `docs/api/vectors.json` với core. Khi đóng gói plugin, namespace của SDK được đổi thành `PaymentGatewayWoo\Sdk` để không đụng bản SDK khác trên cùng website.
+
+**Một chỗ duy nhất ghi nhận đã trả.** Webhook, khách quay về, lịch hỏi lại và nút của người quản trị đều đi qua `Orders::settle()`. Hàm này chỉ nhận dữ liệu vừa hỏi từ core, chạy trong khoá MySQL (`GET_LOCK`) theo từng đơn, và đọc lại đơn từ database sau khi có khoá. Không gọi core khi đang giữ khoá, vì lúc đó core có thể đang gửi webhook cho chính đơn này.
+
+**Không thu hai lần.** Nội dung yêu cầu được ghi vào đơn *trước* khi gọi core, và `request_id` suy ra từ đơn cùng số lần thử. Mất câu trả lời thì lần sau gửi lại đúng yêu cầu cũ và nhận lại thanh toán cũ. Chỉ mở lần mới khi lần cũ đã hỏng, hết hạn, hoặc đơn đổi số tiền.
+
+| Rủi ro | Xử lý |
+|---|---|
+| Khách sửa `status=paid` trên URL quay về | URL chỉ dùng để tìm đơn (kèm khoá đơn); trạng thái hỏi từ core |
+| Webhook bị chặn hoặc mất | Hỏi lại khi khách quay về, sau 10 phút, 45 phút và một ngày |
+| WooCommerce tự huỷ đơn khách đang trả | Hỏi core trước khi cho huỷ |
+| Lộ khoá | Không in lại ở trang cài đặt; đặt được trong `wp-config.php` thay vì database. Key mặc định không trừ được thẻ |
+| Core qua HTTP thường | Từ chối, trừ localhost hoặc khi đặt `PAYMENTGATEWAY_ALLOW_HTTP` |
+
+**Khoản lệch tiền** (`review`) chưa có webhook, nên cửa hàng biết khi khách quay về hoặc tới lượt hỏi lại theo lịch. Trong lúc đó đơn vẫn ở trạng thái chờ thanh toán, không bị giao nhầm.
