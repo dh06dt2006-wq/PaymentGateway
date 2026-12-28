@@ -11,6 +11,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // System là phần của trang quản trị nói về chính bản cài này.
@@ -34,7 +35,7 @@ func (u *ui) setup(w http.ResponseWriter, r *http.Request) {
 		case !u.acc.HasKeyTail(f.Tail):
 			err = account.Error("8 ký tự cuối của khoá chính không đúng. Mở bản sao bạn vừa cất, không mở file trên máy chủ, để chắc bản sao dùng được.")
 		default:
-			err = u.acc.FinishSetup(ctx, f.Token, f.Email, v("password"), func(tx pgx.Tx, by audit.Actor) error {
+			err = u.acc.FinishSetup(store.System(ctx), f.Token, f.Email, v("password"), func(tx pgx.Tx, by audit.Actor) error {
 				_, err := payment.CreateMerchantTx(ctx, tx, by, f.Code, f.Name)
 				return err
 			})

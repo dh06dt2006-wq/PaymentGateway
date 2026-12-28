@@ -18,6 +18,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -243,7 +244,7 @@ func (s *Service) StartFile(ctx context.Context, by audit.Actor, merchantID, id 
 // launch chạy fn ở nền, giữ nhịp tim và ghi kết quả cuối.
 func (s *Service) launch(merchantID, id int64, fn func(context.Context, Run, *collector) error) {
 	s.wg.Go(func() {
-		ctx, cancel := context.WithCancel(s.ctx)
+		ctx, cancel := context.WithCancel(store.Merchant(s.ctx, merchantID))
 		defer cancel()
 		c := &collector{db: s.db, merchantID: merchantID, runID: id}
 		s.wg.Go(func() {
@@ -523,6 +524,7 @@ func (s *Service) runFile(ctx context.Context, run Run, c *collector, table Tabl
 
 // Tick dọn lượt treo và khởi chạy đối soát hằng ngày khi tới giờ. An toàn khi nhiều bản cùng gọi.
 func (s *Service) Tick(ctx context.Context, now time.Time, at time.Duration) error {
+	ctx = store.System(ctx)
 	if _, err := s.db.Exec(ctx, `UPDATE recon_runs SET status='failed', error='Bị ngắt giữa chừng, hãy chạy lại.', finished_at=now()
 		WHERE status='running' AND heartbeat_at < now() - make_interval(secs => $1)`, staleAfter.Seconds()); err != nil {
 		return err

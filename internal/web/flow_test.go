@@ -18,6 +18,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 type rejecting struct{ *mock.Provider }
@@ -95,7 +96,7 @@ func TestDirectFlowProviderDown(t *testing.T) {
 	}
 	svc := payment.New(m.db, gateway.NewRegistry(rejecting{m.mock}), secret.LocalBox(k), m.url, slog.New(slog.DiscardHandler))
 	for range 2 {
-		p, _, err := svc.CreatePayment(context.Background(), payment.Caller{MerchantID: m.id}, payment.PaymentRequest{RequestID: "x", Amount: 5000, Currency: "VND", Flow: "direct", Channel: "main"})
+		p, _, err := svc.CreatePayment(store.System(context.Background()), payment.Caller{MerchantID: m.id}, payment.PaymentRequest{RequestID: "x", Amount: 5000, Currency: "VND", Flow: "direct", Channel: "main"})
 		if err != nil || p.Status != "failed" || p.FailureReason != "create_failed" || p.Next != nil {
 			t.Error(p, err)
 		}
@@ -108,7 +109,7 @@ func (m *merchant) newLink(n payment.NewLink) payment.Link {
 	if n.Currency == "" {
 		n.Currency = "VND"
 	}
-	l, err := m.svc.CreateLink(context.Background(), audit.CLI, m.id, n)
+	l, err := m.svc.CreateLink(store.System(context.Background()), audit.CLI, m.id, n)
 	if err != nil {
 		m.Fatal(err)
 	}
@@ -195,11 +196,11 @@ func TestPaymentLinks(t *testing.T) {
 	if code, _, body := m.open(once); code != 400 || !strings.Contains(body, "Đã thanh toán") || strings.Contains(body, "<form") {
 		t.Error(code, body)
 	}
-	if got, _ := m.svc.GetLink(context.Background(), m.id, once.UID); got.Paid != 1 || got.PaidAmount != 20_000 || got.Open() {
+	if got, _ := m.svc.GetLink(store.System(context.Background()), m.id, once.UID); got.Paid != 1 || got.PaidAmount != 20_000 || got.Open() {
 		t.Error(got)
 	}
 
-	if err := m.svc.SetLinkEnabled(context.Background(), audit.CLI, m.id, l.UID, false); err != nil {
+	if err := m.svc.SetLinkEnabled(store.System(context.Background()), audit.CLI, m.id, l.UID, false); err != nil {
 		t.Fatal(err)
 	}
 	if code, id, _ := m.open(l, "amount", "50000", "ref", "hv1"); code != 400 || id != "" {
@@ -226,7 +227,7 @@ func TestPaymentLinks(t *testing.T) {
 		if n.Currency == "" {
 			n.Currency = "VND"
 		}
-		if _, err := m.svc.CreateLink(context.Background(), audit.CLI, m.id, n); err == nil {
+		if _, err := m.svc.CreateLink(store.System(context.Background()), audit.CLI, m.id, n); err == nil {
 			t.Error(name)
 		}
 	}
@@ -252,7 +253,7 @@ func TestLinkRateLimit(t *testing.T) {
 
 func TestEmbed(t *testing.T) {
 	m := bridge(t)
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	id := m.order("e1", 5000, "")["id"].(string)
 	csp := func(q string) string {
 		_, _, h := m.page("/pay/" + id + q)

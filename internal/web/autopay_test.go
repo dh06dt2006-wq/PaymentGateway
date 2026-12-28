@@ -12,6 +12,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // saveCard đi hết luồng lưu thẻ trên trang của cổng.
@@ -60,14 +61,14 @@ func (m *merchant) balance(account string) (b int64) {
 
 func (e *env) scan(dst any, sql string, args ...any) {
 	e.Helper()
-	if err := e.db.QueryRow(context.Background(), sql, args...).Scan(dst); err != nil {
+	if err := e.db.QueryRow(store.System(context.Background()), sql, args...).Scan(dst); err != nil {
 		e.Fatal(err)
 	}
 }
 
 func (e *env) exec(sql string, args ...any) {
 	e.Helper()
-	if _, err := e.db.Exec(context.Background(), sql, args...); err != nil {
+	if _, err := e.db.Exec(store.System(context.Background()), sql, args...); err != nil {
 		e.Fatal(err)
 	}
 }
@@ -289,11 +290,11 @@ func TestThresholdAutopay(t *testing.T) {
 	step("dưới ngưỡng", 1, 149_999, 2)
 	step("hết lượt trong ngày", 149_999, 0, 2)
 	e.exec(`UPDATE transactions SET created_at = created_at - interval '25 hours'`)
-	if err := e.svc.SetMerchantEnabled(context.Background(), audit.CLI, m.id, false); err != nil {
+	if err := e.svc.SetMerchantEnabled(store.System(context.Background()), audit.CLI, m.id, false); err != nil {
 		t.Fatal(err)
 	}
 	step("merchant bị khoá", 0, 0, 2)
-	if err := e.svc.SetMerchantEnabled(context.Background(), audit.CLI, m.id, true); err != nil {
+	if err := e.svc.SetMerchantEnabled(store.System(context.Background()), audit.CLI, m.id, true); err != nil {
 		t.Fatal(err)
 	}
 	m.call("POST", "/api/v1/autopays/"+id+"/pause", "")

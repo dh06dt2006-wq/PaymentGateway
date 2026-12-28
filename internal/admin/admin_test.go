@@ -26,6 +26,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
@@ -56,7 +57,7 @@ type browser struct {
 func setup(t *testing.T) *env {
 	t.Parallel()
 	log := slog.New(slog.DiscardHandler)
-	e := &env{T: t, ctx: context.Background(), db: testdb.New(t), ids: map[string]int64{}, keys: map[string]payment.Caller{}}
+	e := &env{T: t, ctx: store.System(context.Background()), db: testdb.New(t), ids: map[string]int64{}, keys: map[string]payment.Caller{}}
 	k, err := secret.ParseKeyring("k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +160,7 @@ func (e *env) pay(merchant, ref string, amount int64, cur string) {
 	e.must(err)
 	uid := e.svc.WebhookURL(ch)[len("http://x/webhooks/"):]
 	b, h := mock.Sign(hookSecret, ref, gateway.StatusPaid, amount, cur)
-	e.svc.HandleWebhook(e.ctx, uid, gateway.WebhookRequest{Header: h, Body: b})
+	e.svc.HandleWebhook(context.Background(), uid, gateway.WebhookRequest{Header: h, Body: b})
 }
 
 func (e *env) check(merchant, ref, status string, balance int64) {

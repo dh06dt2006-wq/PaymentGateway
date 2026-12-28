@@ -105,7 +105,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return f(ctx, cfg, args)
+		return f(store.System(ctx), cfg, args)
 	}
 	switch cmd {
 	case "serve", "create-admin", "reset-2fa", "create-merchant", "create-api-key", "create-channel", "set-webhook", "set-origins", "rotate-keys", "replace-key":
@@ -138,6 +138,8 @@ func run() error {
 	}
 	svc := payment.New(db, gateway.NewRegistry(providers...), cfg.Box, cfg.PublicURL, log)
 
+	serveCtx := ctx
+	ctx = store.System(ctx) // lệnh trên máy chủ; dịch vụ thì tự đặt phạm vi cho từng yêu cầu
 	var merchantID int64
 	if slices.Contains([]string{"create-api-key", "create-channel", "set-webhook", "set-origins", "replace-key"}, cmd) {
 		if merchantID, err = svc.MerchantID(ctx, *merchant); err != nil {
@@ -227,7 +229,7 @@ func run() error {
 		}
 		fmt.Println("đã gỡ, lần đăng nhập sau phải thiết lập lại")
 	case "serve":
-		ctx, cancel := context.WithCancel(ctx)
+		ctx, cancel := context.WithCancel(serveCtx)
 		rec := recon.New(ctx, db, svc, log)
 		defer rec.Wait() // chạy sau cancel, trước khi đóng database
 		defer cancel()

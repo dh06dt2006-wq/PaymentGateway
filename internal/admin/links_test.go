@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestLinkPages(t *testing.T) {
 		t.Fatal(ls)
 	}
 	one := p + "/" + ls[0].UID
-	id, err := e.svc.OpenLink(e.ctx, ls[0].UID, 0, "")
+	id, err := e.svc.OpenLink(context.Background(), ls[0].UID, 0, "")
 	e.must(err)
 	if _, body := op.get("/admin/m/a/payments?q=" + ls[0].UID); !strings.Contains(body, id) {
 		t.Error("tìm theo mã link")

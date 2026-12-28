@@ -18,11 +18,11 @@ var migrations embed.FS
 const migrationLock = 7241390011
 
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	db, err := pgxpool.New(ctx, url)
+	db, err := Pool(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(ctx, db); err != nil {
+	if err := migrate(System(ctx), db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migration: %w", err)
 	}

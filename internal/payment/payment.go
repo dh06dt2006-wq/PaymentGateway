@@ -19,6 +19,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -540,6 +541,7 @@ func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, 
 
 // ExpirePayments đóng các thanh toán quá hạn mà không còn lần thử nào đang chờ kết quả.
 func (s *Service) ExpirePayments(ctx context.Context) (n int, err error) {
+	ctx = store.System(ctx)
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE payments SET status='expired' WHERE id IN (
 			SELECT p.id FROM payments p WHERE p.status='pending' AND p.expires_at <= now() - interval '1 minute'
@@ -581,6 +583,9 @@ type Checkout struct {
 func (c Checkout) Open() bool { return c.Status == "pending" && time.Now().Before(c.ExpiresAt) }
 
 func (s *Service) Checkout(ctx context.Context, uid string) (c Checkout, err error) {
+	if ctx, err = s.owned(ctx, "payments", "uid", uid); err != nil {
+		return c, err
+	}
 	if c.Payment, err = s.payment(ctx, `p.uid=$1 AND m.enabled`, uid); err != nil {
 		return c, err
 	}
@@ -609,6 +614,9 @@ func (s *Service) Checkout(ctx context.Context, uid string) (c Checkout, err err
 // StartPayment mở một lần thử qua kênh khách chọn và trả link của cổng. payURL rỗng: không
 // còn gì để trả, trang thanh toán sẽ hiện trạng thái mới.
 func (s *Service) StartPayment(ctx context.Context, uid, channel, clientIP string) (payURL string, err error) {
+	if ctx, err = s.owned(ctx, "payments", "uid", uid); err != nil {
+		return "", err
+	}
 	c, err := s.Checkout(ctx, uid)
 	if err != nil || !c.Open() {
 		return "", err

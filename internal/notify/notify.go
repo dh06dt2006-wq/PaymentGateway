@@ -28,6 +28,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/safehttp"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -285,7 +286,7 @@ type job struct {
 // Deliver gửi một lô tin tới hạn, trả số tin đã nhận xử lý. Nhiều bản gọi song song được.
 func (s *Service) Deliver(ctx context.Context) (int, error) {
 	// Tăng attempts và dời next_attempt_at ngay lúc nhận: tiến trình chết giữa chừng thì tin tự quay lại.
-	rows, err := s.db.Query(ctx, `WITH ranked AS (
+	rows, err := s.db.Query(store.System(ctx), `WITH ranked AS (
 			SELECT o.id, o.next_attempt_at, row_number() OVER (PARTITION BY o.merchant_id ORDER BY o.next_attempt_at, o.id) AS rn
 			FROM outbox o JOIN merchants m ON m.id = o.merchant_id AND m.webhook_url <> ''
 			WHERE o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at <= now()
@@ -307,6 +308,7 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for _, j := range jobs {
+		ctx := store.Merchant(ctx, j.MerchantID)
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()

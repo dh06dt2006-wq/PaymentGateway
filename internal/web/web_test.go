@@ -23,6 +23,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
@@ -78,7 +79,7 @@ func setup(t *testing.T) *env {
 
 func (e *env) merchant(code string) *merchant {
 	e.Helper()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	id, err := e.svc.CreateMerchant(ctx, audit.CLI, code, code)
 	if err != nil {
 		e.Fatal(err)
@@ -157,7 +158,7 @@ func (m *merchant) expect(ref, status string, balance int64) {
 		got += int64(b.(map[string]any)["balance"].(float64))
 	}
 	var ledger int64
-	if err := m.db.QueryRow(context.Background(), `SELECT coalesce(sum(amount),0) FROM ledger_entries WHERE merchant_id=$1`, m.id).Scan(&ledger); err != nil {
+	if err := m.db.QueryRow(store.System(context.Background()), `SELECT coalesce(sum(amount),0) FROM ledger_entries WHERE merchant_id=$1`, m.id).Scan(&ledger); err != nil {
 		m.Fatal(err)
 	}
 	if got != balance || ledger != balance {
@@ -217,25 +218,25 @@ func TestAmountMismatchGoesToReview(t *testing.T) {
 // Tiêu chí 4, kèm hết hạn rồi trả muộn.
 func TestPollingRecoversLostWebhook(t *testing.T) {
 	m := setup(t).merchant("a")
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	ref := m.topup("r1", 100_000)
 	m.mock.SetStatus(ref, gateway.StatusPaid, 100_000)
-	if n, err := m.svc.PollPending(ctx, payment.DefaultPollPolicy); n != 0 || err != nil {
+	if n, err := m.svc.PollPending(context.Background(), payment.DefaultPollPolicy); n != 0 || err != nil {
 		t.Fatal("giao dịch còn quá mới", n, err)
 	}
 	now := payment.PollPolicy{Batch: 10, ExpireGrace: 0, ErrorGrace: time.Hour}
-	if n, err := m.svc.PollPending(ctx, now); n != 1 || err != nil {
+	if n, err := m.svc.PollPending(context.Background(), now); n != 1 || err != nil {
 		t.Fatal(n, err)
 	}
 	m.expect(ref, "paid", 100_000)
 
 	late := m.topup("r2", 7000)
-	m.svc.PollPending(ctx, now)
+	m.svc.PollPending(context.Background(), now)
 	m.expect(late, "pending", 100_000) // chưa tới hạn
 	if _, err := m.db.Exec(ctx, `UPDATE transactions SET expires_at=now()-interval '1 minute' WHERE ref=$1`, late); err != nil {
 		t.Fatal(err)
 	}
-	m.svc.PollPending(ctx, now)
+	m.svc.PollPending(context.Background(), now)
 	m.expect(late, "expired", 100_000)
 	m.pay(late, gateway.StatusPaid, 7000)
 	m.expect(late, "paid", 107_000)
@@ -244,7 +245,7 @@ func TestPollingRecoversLostWebhook(t *testing.T) {
 // Tiêu chí 5, kèm đổi khoá chính.
 func TestSecretsAtRestAndRotation(t *testing.T) {
 	m := setup(t).merchant("a")
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	raw := func() (s string) {
 		if err := m.db.QueryRow(ctx, `SELECT string_agg(c::text, '') FROM channels c`).Scan(&s); err != nil {
 			t.Fatal(err)
@@ -264,7 +265,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	}
 	was := m.topup("r0", 5000)
 	b, h := mock.Sign(hookSecret+"a", was, gateway.StatusPaid, 5000, "VND")
-	if rep := newService(t, m.db, m.mock, m.url, masterKeys("k1")).HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
+	if rep := newService(t, m.db, m.mock, m.url, masterKeys("k1")).HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
 	}
 	m.expect(was, "paid", 5000)
@@ -278,7 +279,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	only := newService(t, m.db, m.mock, m.url, masterKeys("k2"))
 	ref := m.topup2(only, "r1", 5000)
 	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
-	if rep := only.HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
+	if rep := only.HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
 	}
 	m.expect(ref, "paid", 10_000)
@@ -295,7 +296,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	}
 	ref = m.topup2(newService(t, m.db, m.mock, m.url, masterKeys("k2")), "r2", 5000)
 	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
-	if rep := only.HandleWebhook(ctx, m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
+	if rep := only.HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
 	}
 	m.expect(ref, "paid", 15_000)
@@ -303,11 +304,11 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 
 func (m *merchant) topup2(svc *payment.Service, reqID string, amount int64) string {
 	m.Helper()
-	c, err := svc.Authenticate(context.Background(), payment.Credentials{Bearer: m.key})
+	c, err := svc.Authenticate(store.System(context.Background()), payment.Credentials{Bearer: m.key})
 	if err != nil {
 		m.Fatal(err)
 	}
-	tx, _, err := svc.CreateTopup(context.Background(), c, payment.TopupRequest{RequestID: reqID, AccountRef: "user-42", Channel: "main", Amount: amount})
+	tx, _, err := svc.CreateTopup(store.System(context.Background()), c, payment.TopupRequest{RequestID: reqID, AccountRef: "user-42", Channel: "main", Amount: amount})
 	if err != nil {
 		m.Fatal(err)
 	}
@@ -332,14 +333,14 @@ func TestMerchantIsolation(t *testing.T) {
 		t.Error(out)
 	}
 	// Database tự chặn trỏ chéo kể cả khi code sai.
-	if _, err := e.db.Exec(context.Background(), `UPDATE transactions SET channel_id=$1 WHERE ref=$2`, b.channel.ID, ra); err == nil {
+	if _, err := e.db.Exec(store.System(context.Background()), `UPDATE transactions SET channel_id=$1 WHERE ref=$2`, b.channel.ID, ra); err == nil {
 		t.Error("database cho phép giao dịch trỏ tới kênh của merchant khác")
 	}
-	if _, err := e.db.Exec(context.Background(), `UPDATE ledger_entries SET amount=1`); err == nil {
+	if _, err := e.db.Exec(store.System(context.Background()), `UPDATE ledger_entries SET amount=1`); err == nil {
 		t.Error("sổ cái sửa được")
 	}
 	// Khoá merchant: API dừng, webhook vẫn được xử lý.
-	e.db.Exec(context.Background(), `UPDATE merchants SET enabled=false WHERE id=$1`, b.id)
+	e.db.Exec(store.System(context.Background()), `UPDATE merchants SET enabled=false WHERE id=$1`, b.id)
 	if code, _ := b.call("GET", "/api/v1/channels", ""); code != 401 {
 		t.Error(code)
 	}

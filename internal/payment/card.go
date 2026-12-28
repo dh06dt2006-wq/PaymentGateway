@@ -12,6 +12,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -179,6 +180,9 @@ func (s *Service) completeCard(ctx context.Context, channelID int64, uid, sessio
 
 // OnCardReturn được gọi khi khách rời trang lưu thẻ.
 func (s *Service) OnCardReturn(ctx context.Context, uid string) (k Card, returnURL string, err error) {
+	if ctx, err = s.owned(ctx, "cards", "uid", uid); err != nil {
+		return k, "", err
+	}
 	// Đánh dấu bằng updated_at để người lạ mở liên tục không gọi cổng liên tục.
 	tag, err := s.db.Exec(ctx, `UPDATE cards SET updated_at=now() WHERE uid=$1 AND status='pending' AND session_id <> ''
 		AND (updated_at = created_at OR updated_at < now() - interval '5 seconds')`, uid)
@@ -226,7 +230,7 @@ func (s *Service) RemoveCard(ctx context.Context, by audit.Actor, merchantID int
 
 // detachCards gỡ ở phía cổng các thẻ đã xoá; lỗi thì một giờ sau thử lại. uid rỗng là mọi thẻ tới hạn.
 func (s *Service) detachCards(ctx context.Context, uid string) {
-	rows, _ := s.db.Query(ctx, `UPDATE cards SET detach_at = now() + interval '1 hour' WHERE id IN (
+	rows, _ := s.db.Query(store.System(ctx), `UPDATE cards SET detach_at = now() + interval '1 hour' WHERE id IN (
 		SELECT id FROM cards WHERE detach_at <= now() AND ($1 = '' OR uid=$1) ORDER BY detach_at LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING uid`, uid)
 	uids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	for _, uid := range uids {
@@ -240,6 +244,10 @@ func (s *Service) detachCards(ctx context.Context, uid string) {
 }
 
 func (s *Service) detach(ctx context.Context, uid string) error {
+	ctx, err := s.owned(ctx, "cards", "uid", uid)
+	if err != nil {
+		return err
+	}
 	k, err := scanCard(s.db.QueryRow(ctx, cardSelect+`WHERE k.uid=$1`, uid))
 	if err != nil {
 		return err

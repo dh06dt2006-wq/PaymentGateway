@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -70,7 +71,7 @@ func (e *env) deliver() {
 	var wg sync.WaitGroup // hai bản cùng gửi: không được gửi trùng
 	for range 2 {
 		wg.Go(func() {
-			if _, err := e.hook.Deliver(e.ctx); err != nil {
+			if _, err := e.hook.Deliver(context.Background()); err != nil {
 				e.Error(err)
 			}
 		})
@@ -193,7 +194,7 @@ func TestWebhookBlocksPrivateNetwork(t *testing.T) {
 	_, err := strict.SetURL(e.ctx, audit.CLI, e.ids["a"], strings.Replace(rcv.URL, "http://", "https://", 1))
 	e.must(err)
 	e.must(strict.Ping(e.ctx, audit.CLI, e.ids["a"]))
-	if _, err := strict.Deliver(e.ctx); err != nil {
+	if _, err := strict.Deliver(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	ds, err := strict.List(e.ctx, e.ids["a"], 0, false, 0, 1)

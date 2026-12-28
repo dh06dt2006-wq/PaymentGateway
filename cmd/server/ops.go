@@ -49,7 +49,7 @@ var opsCommands = map[string]func(ctx context.Context, cfg config.Config, args [
 }
 
 func runCheck(ctx context.Context, cfg config.Config, _ []string) error {
-	db, err := pgxpool.New(ctx, cfg.DatabaseURL) // không nâng cấp database
+	db, err := store.Pool(ctx, cfg.DatabaseURL) // không nâng cấp database
 	if err != nil {
 		return err
 	}

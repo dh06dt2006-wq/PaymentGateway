@@ -17,6 +17,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/recon"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 //go:embed templates/*.html templates/style.css
@@ -93,53 +94,9 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("POST /admin/system/restored", u.platform(u.sensitive(u.ackRestore)))
 	mux.HandleFunc("GET /admin/audit", u.platform(u.platformAudit))
 
-	m := func(pattern string, need account.Role, h pageFunc) { mux.HandleFunc(pattern, u.merchant(need, h)) }
-	m("GET /admin/m/{m}", account.Viewer, u.transactions)
-	m("GET /admin/m/{m}/transactions.csv", account.Viewer, u.exportCSV)
-	m("GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction)
-	m("POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync)
-	m("POST /admin/m/{m}/t/{ref}/review", account.Admin, u.sensitive(u.review))
-	m("GET /admin/m/{m}/payments", account.Viewer, u.payments)
-	m("GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment)
-	m("POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment)
-	m("GET /admin/m/{m}/links", account.Viewer, u.links)
-	m("POST /admin/m/{m}/links", account.Operator, u.links)
-	m("GET /admin/m/{m}/links/{id}", account.Viewer, u.linkPage)
-	m("POST /admin/m/{m}/links/{id}", account.Operator, u.setLink)
-	m("GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration))
-	m("POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration))
-	m("GET /admin/m/{m}/ledger", account.Viewer, u.ledger)
-	m("GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV)
-	m("GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refundForm))
-	m("POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refund))
-	m("GET /admin/m/{m}/recon", account.Viewer, u.reconList)
-	m("POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI)
-	m("POST "+uploadPattern, account.Operator, u.reconUpload)
-	m("GET /admin/m/{m}/recon/{id}", account.Viewer, u.reconRun)
-	m("POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart)
-	m("POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve)
-	m("GET /admin/m/{m}/autopay", account.Viewer, u.autopay)
-	m("POST /admin/m/{m}/autopay", account.Admin, u.sensitive(u.createAutopay))
-	m("POST /admin/m/{m}/autopay/{id}/{action}", account.Admin, u.setAutopay)
-	m("POST /admin/m/{m}/autopay/cards/{id}/remove", account.Admin, u.removeCard)
-	m("GET /admin/m/{m}/webhook", account.Operator, u.webhook)
-	m("POST /admin/m/{m}/webhook/url", account.Admin, u.sensitive(u.webhookURL))
-	m("POST /admin/m/{m}/webhook/secret", account.Admin, u.sensitive(u.webhookSecret))
-	m("POST /admin/m/{m}/webhook/drop-secret", account.Admin, u.sensitive(u.webhookDropSecret))
-	m("POST /admin/m/{m}/webhook/ping", account.Operator, u.webhookPing)
-	m("POST /admin/m/{m}/webhook/{id}/retry", account.Operator, u.webhookRetry)
-	m("GET /admin/m/{m}/channels", account.Admin, u.channels)
-	m("GET /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel))
-	m("POST /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel))
-	m("GET /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel))
-	m("POST /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel))
-	m("GET /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys))
-	m("POST /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys))
-	m("POST /admin/m/{m}/keys/{id}/revoke", account.Admin, u.sensitive(u.revokeKey))
-	m("GET /admin/m/{m}/members", account.Admin, u.members)
-	m("POST /admin/m/{m}/members", account.Admin, u.sensitive(u.members))
-	m("POST /admin/m/{m}/members/{id}/remove", account.Admin, u.sensitive(u.removeMember))
-	m("GET /admin/m/{m}/audit", account.Admin, u.audit)
+	for _, a := range u.merchantRoutes() {
+		mux.HandleFunc(a.pattern, u.merchant(a.need, a.fn))
+	}
 
 	csrf := http.NewCrossOriginProtection() // chặn POST từ trang khác nguồn
 	return csrf.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +112,64 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	}))
+}
+
+type merchantRoute struct {
+	pattern string
+	need    account.Role
+	fn      pageFunc
+}
+
+// merchantRoutes là mọi trang của một merchant. Kiểm thử quét hết danh sách này bằng người của merchant khác.
+func (u *ui) merchantRoutes() []merchantRoute {
+	return []merchantRoute{
+		{"GET /admin/m/{m}", account.Viewer, u.transactions},
+		{"GET /admin/m/{m}/transactions.csv", account.Viewer, u.exportCSV},
+		{"GET /admin/m/{m}/t/{ref}", account.Viewer, u.transaction},
+		{"POST /admin/m/{m}/t/{ref}/sync", account.Operator, u.sync},
+		{"POST /admin/m/{m}/t/{ref}/review", account.Admin, u.sensitive(u.review)},
+		{"GET /admin/m/{m}/payments", account.Viewer, u.payments},
+		{"GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment},
+		{"POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment},
+		{"GET /admin/m/{m}/links", account.Viewer, u.links},
+		{"POST /admin/m/{m}/links", account.Operator, u.links},
+		{"GET /admin/m/{m}/links/{id}", account.Viewer, u.linkPage},
+		{"POST /admin/m/{m}/links/{id}", account.Operator, u.setLink},
+		{"GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration)},
+		{"POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration)},
+		{"GET /admin/m/{m}/ledger", account.Viewer, u.ledger},
+		{"GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV},
+		{"GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refundForm)},
+		{"POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refund)},
+		{"GET /admin/m/{m}/recon", account.Viewer, u.reconList},
+		{"POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI},
+		{"POST " + uploadPattern, account.Operator, u.reconUpload},
+		{"GET /admin/m/{m}/recon/{id}", account.Viewer, u.reconRun},
+		{"POST /admin/m/{m}/recon/{id}/start", account.Operator, u.reconStart},
+		{"POST /admin/m/{m}/recon/{id}/items/{item}", account.Operator, u.reconResolve},
+		{"GET /admin/m/{m}/autopay", account.Viewer, u.autopay},
+		{"POST /admin/m/{m}/autopay", account.Admin, u.sensitive(u.createAutopay)},
+		{"POST /admin/m/{m}/autopay/{id}/{action}", account.Admin, u.setAutopay},
+		{"POST /admin/m/{m}/autopay/cards/{id}/remove", account.Admin, u.removeCard},
+		{"GET /admin/m/{m}/webhook", account.Operator, u.webhook},
+		{"POST /admin/m/{m}/webhook/url", account.Admin, u.sensitive(u.webhookURL)},
+		{"POST /admin/m/{m}/webhook/secret", account.Admin, u.sensitive(u.webhookSecret)},
+		{"POST /admin/m/{m}/webhook/drop-secret", account.Admin, u.sensitive(u.webhookDropSecret)},
+		{"POST /admin/m/{m}/webhook/ping", account.Operator, u.webhookPing},
+		{"POST /admin/m/{m}/webhook/{id}/retry", account.Operator, u.webhookRetry},
+		{"GET /admin/m/{m}/channels", account.Admin, u.channels},
+		{"GET /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel)},
+		{"POST /admin/m/{m}/channels/new", account.Admin, u.sensitive(u.newChannel)},
+		{"GET /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel)},
+		{"POST /admin/m/{m}/channels/{code}/edit", account.Admin, u.sensitive(u.editChannel)},
+		{"GET /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys)},
+		{"POST /admin/m/{m}/keys", account.Admin, u.sensitive(u.keys)},
+		{"POST /admin/m/{m}/keys/{id}/revoke", account.Admin, u.sensitive(u.revokeKey)},
+		{"GET /admin/m/{m}/members", account.Admin, u.members},
+		{"POST /admin/m/{m}/members", account.Admin, u.sensitive(u.members)},
+		{"POST /admin/m/{m}/members/{id}/remove", account.Admin, u.sensitive(u.removeMember)},
+		{"GET /admin/m/{m}/audit", account.Admin, u.audit},
+	}
 }
 
 type pageFunc func(w http.ResponseWriter, r *http.Request, p page)
@@ -186,7 +201,7 @@ func (u *ui) platform(next pageFunc) http.HandlerFunc {
 			u.notFound(w, r, p)
 			return
 		}
-		next(w, r, p)
+		next(w, r.WithContext(store.System(r.Context())), p)
 	})
 }
 
@@ -208,7 +223,7 @@ func (u *ui) merchant(need account.Role, next pageFunc) http.HandlerFunc {
 			u.render(w, r, http.StatusForbidden, "error.html", p)
 			return
 		}
-		next(w, r, p)
+		next(w, r.WithContext(store.Merchant(r.Context(), m.ID)), p)
 	})
 }
 

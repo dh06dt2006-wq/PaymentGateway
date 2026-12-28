@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestIntegrationAndPaymentPages(t *testing.T) {
 
 	pay, _, err := e.svc.CreatePayment(e.ctx, e.keys["a"], payment.PaymentRequest{RequestID: "don-1", Amount: 100_000, Currency: "VND", AccountRef: "khach-1", Credit: &payment.CreditRequest{}})
 	e.must(err)
-	_, err = e.svc.StartPayment(e.ctx, pay.UID, "main", "127.0.0.1")
+	_, err = e.svc.StartPayment(context.Background(), pay.UID, "main", "127.0.0.1")
 	e.must(err)
 	ts, err := e.svc.Attempts(e.ctx, pay.ID)
 	e.must(err)

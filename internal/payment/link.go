@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // linkPrefix dành riêng cho request_id của thanh toán sinh từ link.
@@ -137,6 +138,10 @@ func (s *Service) SetLinkEnabled(ctx context.Context, by audit.Actor, merchantID
 
 // PublicLink cho trang khách mở. Ai có đường dẫn đều xem được.
 func (s *Service) PublicLink(ctx context.Context, uid string) (Link, error) {
+	ctx, err := s.owned(ctx, "payment_links", "uid", uid)
+	if err != nil {
+		return Link{}, err
+	}
 	return s.scanLink(s.db.QueryRow(ctx, linkSelect+`WHERE l.uid=$1 AND m.enabled`, uid))
 }
 
@@ -147,6 +152,7 @@ func (s *Service) OpenLink(ctx context.Context, uid string, amount int64, ref st
 	if err != nil {
 		return "", err
 	}
+	ctx = store.Merchant(ctx, l.MerchantID)
 	if !l.Open() {
 		return "", errf(CodeDisabled, "link này không còn nhận thanh toán")
 	}

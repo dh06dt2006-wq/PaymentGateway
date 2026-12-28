@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // Quyền của API key. Key đặt trong plugin chỉ nên có PluginScopes: lộ ra cũng không trừ được thẻ của khách.
@@ -210,7 +211,7 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 	var enc *string
 	var ips []string
 	var stale bool
-	err = s.db.QueryRow(ctx, `SELECT m.id, k.id, m.wallet_enabled, k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
+	err = s.db.QueryRow(store.System(ctx), `SELECT m.id, k.id, m.wallet_enabled, k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
 		FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
 		WHERE `+where+` AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND m.enabled`, arg).
 		Scan(&c.MerchantID, &c.APIKeyID, &c.Wallet, &c.Scopes, &enc, &ips, &stale)
@@ -220,6 +221,7 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 	if err != nil {
 		return c, err
 	}
+	ctx = store.Merchant(ctx, c.MerchantID)
 	if enc != nil {
 		if err := s.checkSignature(ctx, c, *enc, cr); err != nil {
 			return Caller{}, err
@@ -269,6 +271,7 @@ func (s *Service) checkSignature(ctx context.Context, c Caller, enc string, cr C
 
 // Clean xoá nonce đã quá xa so với độ lệch giờ cho phép, và nhật ký mở khoá cũ hơn 90 ngày.
 func (s *Service) Clean(ctx context.Context) error {
+	ctx = store.System(ctx)
 	_, err := s.db.Exec(ctx, `DELETE FROM api_nonces WHERE created_at < now() - make_interval(secs => $1)`, (3 * clockSkew).Seconds())
 	if err == nil {
 		_, err = s.db.Exec(ctx, `DELETE FROM key_opens WHERE created_at < now() - interval '90 days'`)

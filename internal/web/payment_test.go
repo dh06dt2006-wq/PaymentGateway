@@ -18,13 +18,14 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // bridge là merchant ở chế độ mặc định: không giữ số dư. Có hai kênh main và alt.
 func bridge(t *testing.T) *merchant {
 	t.Helper()
 	m := setup(t).merchant("a")
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	for _, err := range []error{
 		m.svc.SetWallet(ctx, audit.CLI, m.id, false),
 		m.svc.SetReturnOrigins(ctx, audit.CLI, m.id, []string{"https://shop.example"}),
@@ -43,7 +44,7 @@ func bridge(t *testing.T) *merchant {
 
 func (m *merchant) rule(c payment.CreditConfig) {
 	m.Helper()
-	if err := m.svc.SetCreditRule(context.Background(), audit.CLI, m.id, "VND", "xu", c); err != nil {
+	if err := m.svc.SetCreditRule(store.System(context.Background()), audit.CLI, m.id, "VND", "xu", c); err != nil {
 		m.Fatal(err)
 	}
 }
@@ -103,7 +104,7 @@ func (e *env) page(path string) (int, string, http.Header) {
 // events trả các webhook đã xếp hàng, theo thứ tự.
 func (m *merchant) events() (types []string, last payment.PaymentView) {
 	m.Helper()
-	rows, err := m.db.Query(context.Background(), `SELECT type, payload FROM outbox WHERE merchant_id=$1 ORDER BY id`, m.id)
+	rows, err := m.db.Query(store.System(context.Background()), `SELECT type, payload FROM outbox WHERE merchant_id=$1 ORDER BY id`, m.id)
 	if err != nil {
 		m.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func TestPaymentIdempotencyAndValidation(t *testing.T) {
 		t.Error(code)
 	}
 	for _, o := range []string{"http://shop.example", "shop.example", "https://a.example/duong-dan", "javascript:alert(1)", "https://u@a.example"} {
-		if m.svc.SetReturnOrigins(context.Background(), audit.CLI, m.id, []string{o}) == nil {
+		if m.svc.SetReturnOrigins(store.System(context.Background()), audit.CLI, m.id, []string{o}) == nil {
 			t.Error("phải từ chối", o)
 		}
 	}
@@ -291,7 +292,7 @@ func TestPaymentPaidTwice(t *testing.T) {
 	if a == b {
 		t.Fatal("đổi kênh phải là lần thử khác")
 	}
-	alt, err := m.svc.GetChannel(context.Background(), m.id, "alt")
+	alt, err := m.svc.GetChannel(store.System(context.Background()), m.id, "alt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +309,7 @@ func TestPaymentPaidTwice(t *testing.T) {
 	if p := m.payment(id); p["status"] != "paid" || p["duplicate_amount"] != 5000.0 {
 		t.Error(p)
 	}
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	if at, _ := m.svc.PaymentAttention(ctx, m.id); at.Duplicate != 1 {
 		t.Error(at)
 	}
@@ -334,7 +335,6 @@ func TestSwitchChannelAfterPaying(t *testing.T) {
 
 func TestPaymentFailRetryExpireLate(t *testing.T) {
 	m := bridge(t)
-	ctx := context.Background()
 	id := m.order("r1", 5000, "")["id"].(string)
 	a := m.attempt(id, "main")
 	m.pay(a, gateway.StatusFailed, 5000)
@@ -346,7 +346,7 @@ func TestPaymentFailRetryExpireLate(t *testing.T) {
 	}
 	b := m.attempt(id, "main")
 	m.exec(`UPDATE payments SET expires_at = now() - interval '1 hour'`)
-	if _, err := m.svc.ExpirePayments(ctx); err != nil || m.payment(id)["status"] != "pending" {
+	if _, err := m.svc.ExpirePayments(context.Background()); err != nil || m.payment(id)["status"] != "pending" {
 		t.Error("còn lần thử đang chờ thì chưa được đóng", err)
 	}
 	if code, to := m.choose(id, "main"); code != 303 || to != "/pay/"+id {
@@ -354,7 +354,7 @@ func TestPaymentFailRetryExpireLate(t *testing.T) {
 	}
 	m.exec(`UPDATE transactions SET status='expired' WHERE ref=$1`, b)
 	for range 2 {
-		if _, err := m.svc.ExpirePayments(ctx); err != nil {
+		if _, err := m.svc.ExpirePayments(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -366,7 +366,7 @@ func TestPaymentFailRetryExpireLate(t *testing.T) {
 
 func TestPaymentWrongAmount(t *testing.T) {
 	m := bridge(t)
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	by := audit.CLI
 	m.rule(payment.CreditConfig{PerAmount: 1000, Credits: 10})
 	ok := m.order("r1", 100_000, `,"credit":{}`)["id"].(string)

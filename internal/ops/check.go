@@ -90,12 +90,12 @@ func (c Checker) config(r *report) {
 func (c Checker) database(ctx context.Context, r *report) bool {
 	var ver int
 	var now time.Time
-	var super, tls bool
+	var bypass, tls bool
 	var used, most int
 	before := time.Now()
-	err := c.DB.QueryRow(ctx, `SELECT current_setting('server_version_num')::int, clock_timestamp(), (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
+	err := c.DB.QueryRow(ctx, `SELECT current_setting('server_version_num')::int, clock_timestamp(), (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user),
 		coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false), (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'), current_setting('max_connections')::int`).
-		Scan(&ver, &now, &super, &tls, &used, &most)
+		Scan(&ver, &now, &bypass, &tls, &used, &most)
 	if err != nil {
 		r.add(Bad, "Database", "Không kết nối được: %v", err)
 		return false
@@ -108,8 +108,12 @@ func (c Checker) database(ctx context.Context, r *report) bool {
 	if d := now.Sub(before); d < -30*time.Second || d > 30*time.Second {
 		r.add(Bad, "Đồng hồ", "Máy này và database lệch nhau %s. Bật đồng bộ giờ (NTP) trên cả hai.", d.Abs().Round(time.Second))
 	}
-	if super {
-		r.add(Warn, "Quyền database", "Dịch vụ đang dùng tài khoản superuser. Tạo tài khoản riêng chỉ sở hữu database này.")
+	if bypass {
+		level := Warn
+		if c.Cfg.Production {
+			level = Bad
+		}
+		r.add(level, "Quyền database", "Dịch vụ đang dùng tài khoản superuser hoặc BYPASSRLS, nên lớp ngăn cách merchant trong database không có tác dụng. Tạo tài khoản riêng chỉ sở hữu database này.")
 	}
 	if host := c.DB.Config().ConnConfig.Host; !tls && !private(host) {
 		r.add(Bad, "Database", "Kết nối tới %s không mã hoá. Thêm sslmode=verify-full vào DATABASE_URL.", host)

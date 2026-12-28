@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestAutopayPage(t *testing.T) {
 	k, err := e.svc.SetupCard(e.ctx, e.keys["a"], payment.CardRequest{AccountRef: "khach-1", Channel: "main"})
 	e.must(err)
 	e.mock.SaveCard(k.UID, mock.CardOK)
-	_, _, err = e.svc.OnCardReturn(e.ctx, k.UID)
+	_, _, err = e.svc.OnCardReturn(context.Background(), k.UID)
 	e.must(err)
 
 	b := e.login(account.Admin)

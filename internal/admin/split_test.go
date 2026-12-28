@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"log/slog"
 	"net/http/httptest"
 	"regexp"
@@ -51,11 +52,11 @@ func TestAdminWithoutKeys(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	e.check("a", ref, "pending", 0)
-	if n, err := e.svc.PollPending(e.ctx, payment.PollPolicy{MinAge: time.Hour, Interval: time.Hour, Batch: 10}); n != 1 || err != nil {
+	if n, err := e.svc.PollPending(context.Background(), payment.PollPolicy{MinAge: time.Hour, Interval: time.Hour, Batch: 10}); n != 1 || err != nil {
 		t.Fatal(n, err)
 	}
 	e.check("a", ref, "paid", 1000)
-	if n, _ := e.svc.PollPending(e.ctx, payment.PollPolicy{MinAge: time.Hour, Interval: time.Hour, Batch: 10}); n != 0 {
+	if n, _ := e.svc.PollPending(context.Background(), payment.PollPolicy{MinAge: time.Hour, Interval: time.Hour, Batch: 10}); n != 0 {
 		t.Error("yêu cầu đã làm xong không được lặp lại", n)
 	}
 
@@ -63,7 +64,7 @@ func TestAdminWithoutKeys(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "Đang chờ tới lượt") {
 		t.Fatal(code, body)
 	}
-	e.must(e.rec.Tick(e.ctx, time.Now(), -1))
+	e.must(e.rec.Tick(context.Background(), time.Now(), -1))
 	if r, kinds := e.finish("a"); r.Status != "done" || r.Matched != 1 || len(kinds) != 0 {
 		t.Error(r, kinds)
 	}

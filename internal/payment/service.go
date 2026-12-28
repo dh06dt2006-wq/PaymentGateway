@@ -2,14 +2,18 @@
 package payment
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // Error là lỗi nghiệp vụ có thể trả nguyên văn cho người gọi API.
@@ -58,6 +62,16 @@ type Service struct {
 
 func New(db *pgxpool.Pool, providers gateway.Registry, box *secret.Box, publicURL string, log *slog.Logger) *Service {
 	return &Service{db: db, providers: providers, box: box, publicURL: publicURL, log: log}
+}
+
+// owned giới hạn ctx vào merchant sở hữu dòng có uid này. Dùng cho đường dẫn công khai, nơi chỉ biết mã của đơn.
+func (s *Service) owned(ctx context.Context, table, column, uid string) (context.Context, error) {
+	var id int64
+	err := s.db.QueryRow(store.System(ctx), `SELECT merchant_id FROM `+table+` WHERE `+column+`=$1`, uid).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ctx, errf(CodeNotFound, "không tìm thấy")
+	}
+	return store.Merchant(ctx, id), err
 }
 
 // CanCallProviders: tiến trình được mở khoá của merchant để gọi cổng. Trang quản trị chạy riêng thì không,

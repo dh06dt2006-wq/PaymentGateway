@@ -16,6 +16,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
@@ -30,7 +31,7 @@ func keys(t *testing.T, id string, b byte) *secret.Keyring {
 
 func TestCheckAndVerify(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
 	svc := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)
@@ -100,7 +101,7 @@ func TestCheckAndVerify(t *testing.T) {
 
 func TestVerifySecretsKeepsData(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	db := testdb.New(t)
 	log := slog.New(slog.DiscardHandler)
 	old := payment.New(db, gateway.NewRegistry(mock.New("http://x")), secret.LocalBox(keys(t, "k1", 'a')), "http://x", log)

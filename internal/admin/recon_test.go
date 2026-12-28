@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"maps"
 	"mime/multipart"
@@ -150,13 +151,13 @@ func TestReconAPIAndDaily(t *testing.T) {
 		e.must(e.db.QueryRow(e.ctx, `SELECT count(*) FROM recon_runs WHERE trigger='daily'`).Scan(&n))
 		return n
 	}
-	e.must(e.rec.Tick(e.ctx, midnight.Add(59*time.Minute), time.Hour))
-	e.must(e.rec.Tick(e.ctx, midnight.Add(2*time.Hour), -1))
+	e.must(e.rec.Tick(context.Background(), midnight.Add(59*time.Minute), time.Hour))
+	e.must(e.rec.Tick(context.Background(), midnight.Add(2*time.Hour), -1))
 	if n := count(); n != 0 {
 		t.Error("chạy sai giờ", n)
 	}
 	for range 3 {
-		e.must(e.rec.Tick(e.ctx, midnight.Add(2*time.Hour), time.Hour))
+		e.must(e.rec.Tick(context.Background(), midnight.Add(2*time.Hour), time.Hour))
 		e.finish("a")
 	}
 	if n := count(); n != 1 { // merchant b không có giao dịch
@@ -165,7 +166,7 @@ func TestReconAPIAndDaily(t *testing.T) {
 	// Lượt treo (máy chủ chết giữa chừng) được giải phóng và chạy lại.
 	_, err := e.db.Exec(e.ctx, `UPDATE recon_runs SET status='running', heartbeat_at=now()-interval '1 hour' WHERE trigger='daily'`)
 	e.must(err)
-	e.must(e.rec.Tick(e.ctx, midnight.Add(2*time.Hour), time.Hour))
+	e.must(e.rec.Tick(context.Background(), midnight.Add(2*time.Hour), time.Hour))
 	if run, _ := e.finish("a"); run.Trigger != "daily" || run.Status != "done" || count() != 2 {
 		t.Errorf("%+v %d", run, count())
 	}

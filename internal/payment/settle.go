@@ -12,6 +12,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 // addEvent ghi diễn biến và, khi giao dịch có kết quả, xếp webhook gửi về merchant.
@@ -136,7 +137,8 @@ func (s *Service) total(ctx context.Context, channelID int64, r gateway.Result) 
 
 // HandleWebhook xử lý một lần cổng gọi vào và trả lời theo chuẩn của cổng đó.
 func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gateway.WebhookRequest) gateway.Reply {
-	ch, err := s.channel(ctx, `uid=$1`, channelUID)
+	ch, err := s.channel(store.System(ctx), `uid=$1`, channelUID)
+	ctx = store.Merchant(ctx, ch.MerchantID)
 	if IsCode(err, CodeNotFound) {
 		return gateway.Reply{Status: http.StatusNotFound, ContentType: "text/plain", Body: "not found"}
 	}
@@ -205,24 +207,28 @@ type PollPolicy struct {
 var DefaultPollPolicy = PollPolicy{MinAge: 2 * time.Minute, Interval: 5 * time.Minute,
 	ExpireGrace: 15 * time.Minute, ErrorGrace: 24 * time.Hour, Batch: 50}
 
+// job là một dòng mà tiến trình nền vừa nhận.
+type job struct{ MerchantID, ID int64 }
+
 // PollPending hỏi lại cổng các giao dịch chờ, để mất webhook không làm mất tiền.
 func (s *Service) PollPending(ctx context.Context, pol PollPolicy) (int, error) {
 	// Đặt last_checked_at ngay lúc nhận việc để các bản chạy song song không trùng nhau.
-	rows, err := s.db.Query(ctx, `UPDATE transactions SET last_checked_at=now(), sync_requested_at=NULL WHERE id IN (
+	rows, err := s.db.Query(store.System(ctx), `UPDATE transactions SET last_checked_at=now(), sync_requested_at=NULL WHERE id IN (
 		SELECT id FROM (SELECT id FROM transactions WHERE sync_requested_at IS NOT NULL ORDER BY sync_requested_at, id LIMIT $3 FOR UPDATE SKIP LOCKED) asked
 		UNION ALL SELECT id FROM (SELECT id FROM transactions WHERE status='pending' AND sync_requested_at IS NULL
 		AND created_at <= now() - make_interval(secs => $1)
 		AND (last_checked_at IS NULL OR last_checked_at <= now() - make_interval(secs => $2))
-		ORDER BY last_checked_at NULLS FIRST, id LIMIT $3 FOR UPDATE SKIP LOCKED) due) RETURNING id`,
+		ORDER BY last_checked_at NULLS FIRST, id LIMIT $3 FOR UPDATE SKIP LOCKED) due) RETURNING merchant_id, id`,
 		pol.MinAge.Seconds(), pol.Interval.Seconds(), pol.Batch)
 	if err != nil {
 		return 0, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	ids, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
+	for _, j := range ids {
+		ctx, id := store.Merchant(ctx, j.MerchantID), j.ID
 		if ctx.Err() != nil {
 			return len(ids), ctx.Err()
 		}
@@ -287,6 +293,10 @@ func (s *Service) sync(ctx context.Context, t Transaction, source string) error 
 // OnReturn được gọi khi khách quay về từ cổng: hỏi lại cổng (tối đa 5 giây một
 // lần cho mỗi giao dịch) rồi trả trạng thái mới nhất.
 func (s *Service) OnReturn(ctx context.Context, ref string) (Transaction, error) {
+	ctx, err := s.owned(ctx, "transactions", "ref", ref)
+	if err != nil {
+		return Transaction{}, err
+	}
 	tag, err := s.db.Exec(ctx, `UPDATE transactions SET last_checked_at=now() WHERE ref=$1 AND status='pending'
 		AND (last_checked_at IS NULL OR last_checked_at < now() - interval '5 seconds')`, ref)
 	if err != nil {

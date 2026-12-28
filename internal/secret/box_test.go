@@ -14,12 +14,13 @@ import (
 	"testing"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
 func TestBox(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	db := testdb.New(t)
 	exec := func(sql string, args ...any) {
 		t.Helper()

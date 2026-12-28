@@ -18,12 +18,13 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/vnpay"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
 func TestVNPayFlow(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	defer srv.Close()

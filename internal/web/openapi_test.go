@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"os"
@@ -54,17 +55,11 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			documented[strings.ToUpper(method)+" "+path] = o.Scope
 		}
 	}
-	src, err := os.ReadFile("web.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopes := map[string]string{`""`: "checkout:create, hoặc card:charge khi có card_id", "payment.ScopeCheckout": payment.ScopeCheckout,
-		"payment.ScopeRead": payment.ScopeRead, "payment.ScopeCharge": payment.ScopeCharge}
 	served := map[string]string{}
-	for _, m := range regexp.MustCompile(`HandleFunc\("(\w+ /api/[^"]+)", s\.auth\(([^,]+),`).FindAllStringSubmatch(string(src), -1) {
+	for _, r := range (&server{}).api() {
 		// Chế độ giữ số dư tắt mặc định và không thuộc hợp đồng dành cho plugin.
-		if !strings.Contains(m[1], "/topups") && !strings.Contains(m[1], "/wallets") {
-			served[m[1]] = scopes[m[2]]
+		if !strings.Contains(r.pattern, "/topups") && !strings.Contains(r.pattern, "/wallets") {
+			served[r.pattern] = cmp.Or(r.scope, "checkout:create, hoặc card:charge khi có card_id")
 		}
 	}
 	if len(served) < 10 || !maps.Equal(served, documented) {

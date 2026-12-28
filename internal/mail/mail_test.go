@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
@@ -57,7 +58,7 @@ func fakeSMTP(t *testing.T, reject *bool) (addr string, got chan string) {
 
 func TestDeliver(t *testing.T) {
 	db := testdb.New(t)
-	ctx, log := context.Background(), slog.New(slog.DiscardHandler)
+	ctx, log := store.System(context.Background()), slog.New(slog.DiscardHandler)
 	reject := true
 	addr, got := fakeSMTP(t, &reject)
 	c, err := ParseURL("smtp://"+addr, "pay@example.com")
@@ -73,17 +74,17 @@ func TestDeliver(t *testing.T) {
 		}
 		return n
 	}
-	if err := Deliver(ctx, db, c, log); err != nil || left() != 1 {
+	if err := Deliver(context.Background(), db, c, log); err != nil || left() != 1 {
 		t.Fatal("lỗi gửi thì giữ lại, tin quá cũ thì bỏ", err, left())
 	}
 	reject = false
-	if Deliver(ctx, db, c, log); len(got) != 0 {
+	if Deliver(context.Background(), db, c, log); len(got) != 0 {
 		t.Error("chưa tới giờ thử lại")
 	}
 	if _, err := db.Exec(ctx, `UPDATE mails SET next_attempt_at=now()`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Deliver(ctx, db, c, log); err != nil || left() != 0 {
+	if err := Deliver(context.Background(), db, c, log); err != nil || left() != 0 {
 		t.Fatal(err, left())
 	}
 	if m := <-got; !strings.Contains(m, "To: <a@example.com>\r\n") || !strings.Contains(m, "Subject: =?utf-8?q?") || !strings.Contains(m, "Dòng 1\r\n..Dòng 2") {
@@ -105,7 +106,7 @@ func TestRefusePlaintext(t *testing.T) {
 	reject := false
 	addr, got := fakeSMTP(t, &reject)
 	_, c.Port, _ = net.SplitHostPort(addr)
-	if err := c.send(context.Background(), "x@y.z", "s", "b"); err == nil || len(got) != 0 {
+	if err := c.send(store.System(context.Background()), "x@y.z", "s", "b"); err == nil || len(got) != 0 {
 		t.Error("phải từ chối", err)
 	}
 }

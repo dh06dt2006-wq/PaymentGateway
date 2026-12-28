@@ -12,6 +12,7 @@ import (
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -276,7 +277,7 @@ func (s *Service) RunAutopays(ctx context.Context) (int, error) {
 	s.detachCards(ctx, "")
 	// Tăng seq và đánh dấu đang chạy TRƯỚC khi gọi cổng: máy dừng giữa chừng thì
 	// lượt này được chạy lại với cùng request_id chứ không thành một lượt mới.
-	if _, err := s.db.Exec(ctx, `UPDATE autopays SET seq=seq+1, running=true, check_at=now() WHERE id IN (
+	if _, err := s.db.Exec(store.System(ctx), `UPDATE autopays SET seq=seq+1, running=true, check_at=now() WHERE id IN (
 		SELECT a.id FROM autopays a JOIN merchants m ON m.id = a.merchant_id AND m.enabled
 		WHERE a.status='active' AND NOT a.running AND a.next_run_at <= now() AND (a.type='schedule' OR (m.wallet_enabled AND
 			coalesce((SELECT balance FROM wallets w WHERE w.merchant_id=a.merchant_id AND w.account_ref=a.account_ref AND w.currency=a.currency),0) < a.threshold
@@ -284,21 +285,21 @@ func (s *Service) RunAutopays(ctx context.Context) (int, error) {
 		ORDER BY a.next_run_at LIMIT $1 FOR UPDATE OF a SKIP LOCKED)`, autopayBatch); err != nil {
 		return 0, err
 	}
-	rows, err := s.db.Query(ctx, `UPDATE autopays SET check_at=now() + interval '1 minute' WHERE id IN (
-		SELECT id FROM autopays WHERE running AND check_at <= now() ORDER BY check_at LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING id`, autopayBatch)
+	rows, err := s.db.Query(store.System(ctx), `UPDATE autopays SET check_at=now() + interval '1 minute' WHERE id IN (
+		SELECT id FROM autopays WHERE running AND check_at <= now() ORDER BY check_at LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING merchant_id, id`, autopayBatch)
 	if err != nil {
 		return 0, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	ids, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
+	for _, j := range ids {
 		if ctx.Err() != nil {
 			return len(ids), ctx.Err()
 		}
-		if err := s.runAutopay(ctx, id); err != nil {
-			s.log.Error("lượt tự nạp lỗi, sẽ kiểm tra lại", "autopay", id, "err", err)
+		if err := s.runAutopay(store.Merchant(ctx, j.MerchantID), j.ID); err != nil {
+			s.log.Error("lượt tự nạp lỗi, sẽ kiểm tra lại", "autopay", j.ID, "err", err)
 		}
 	}
 	return len(ids), nil

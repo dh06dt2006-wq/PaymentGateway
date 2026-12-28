@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -128,7 +129,7 @@ func TestSystemPageAndRestore(t *testing.T) {
 	if paused, err := ops.AfterRestore(e.ctx, e.db, taken); err != nil || paused != 1 {
 		t.Fatal(paused, err)
 	}
-	if _, err := e.svc.RunAutopays(e.ctx); err != nil {
+	if _, err := e.svc.RunAutopays(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if e.mock.Charges != 0 {

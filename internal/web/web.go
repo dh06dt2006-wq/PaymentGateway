@@ -17,6 +17,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 const (
@@ -84,36 +85,50 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 	}
 	s := &server{svc: svc, log: log, perIP: share(l.PerIP, 7), perKey: share(l.PerKey, 5), perMerchant: share(l.PerMerchant, 6),
 		links: share(l.PerIP/10, 7)} // mở link là tạo dòng mới trong database, nên siết hơn xem trang
-	mux.HandleFunc("POST /api/v1/payments", s.auth("", s.createPayment))
-	mux.HandleFunc("GET /api/v1/payments", s.auth(payment.ScopeRead, s.listPayments))
-	mux.HandleFunc("GET /api/v1/payments/{id}", s.auth(payment.ScopeRead, s.getPayment))
-	mux.HandleFunc("POST /api/v1/payments/{id}/credit_ack", s.auth(payment.ScopeCheckout, s.ackCredit))
-	mux.HandleFunc("POST /api/v1/credit_quotes", s.auth(payment.ScopeCheckout, s.quoteCredit))
-	mux.HandleFunc("GET /api/v1/credit_rules", s.auth(payment.ScopeCheckout, s.creditRules))
+	for _, a := range s.api() {
+		mux.HandleFunc(a.pattern, s.auth(a.scope, a.fn))
+	}
 	mux.HandleFunc("GET /pay/style.css", checkoutCSS)
 	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
 	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
 	mux.HandleFunc("GET /l/{id}", s.public(s.link))
 	mux.Handle("POST /l/{id}", http.NewCrossOriginProtection().Handler(s.public(s.openLink)))
-	mux.HandleFunc("POST /api/v1/topups", s.auth(payment.ScopeWallet, wallet(s.createTopup)))
-	mux.HandleFunc("GET /api/v1/topups/{ref}", s.auth(payment.ScopeRead, s.getTopup))
-	mux.HandleFunc("GET /api/v1/transactions", s.auth(payment.ScopeRead, s.listTransactions))
-	mux.HandleFunc("GET /api/v1/channels", s.auth(payment.ScopeRead, s.listChannels))
-	mux.HandleFunc("GET /api/v1/wallets/{account}", s.auth(payment.ScopeWallet, wallet(s.getWallet)))
-	mux.HandleFunc("POST /api/v1/wallets/{account}/debits", s.auth(payment.ScopeWallet, wallet(s.debitWallet)))
-	mux.HandleFunc("POST /api/v1/wallets/{account}/refunds", s.auth(payment.ScopeWallet, wallet(s.refundDebit)))
-	mux.HandleFunc("POST /api/v1/cards", s.auth(payment.ScopeCharge, s.setupCard))
-	mux.HandleFunc("GET /api/v1/cards", s.auth(payment.ScopeCharge, s.listCards))
-	mux.HandleFunc("GET /api/v1/cards/{id}", s.auth(payment.ScopeCharge, s.getCard))
-	mux.HandleFunc("DELETE /api/v1/cards/{id}", s.auth(payment.ScopeCharge, s.removeCard))
-	mux.HandleFunc("POST /api/v1/autopays", s.auth(payment.ScopeCharge, s.createAutopay))
-	mux.HandleFunc("GET /api/v1/autopays", s.auth(payment.ScopeCharge, s.listAutopays))
-	mux.HandleFunc("GET /api/v1/autopays/{id}", s.auth(payment.ScopeCharge, s.getAutopay))
-	mux.HandleFunc("POST /api/v1/autopays/{id}/{action}", s.auth(payment.ScopeCharge, s.setAutopay))
 	mux.HandleFunc("GET /return/card/{id}", s.public(s.cardReturned))
 	mux.HandleFunc("GET /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("POST /webhooks/{uid}", s.webhook)
 	mux.HandleFunc("GET /return/{ref}", s.public(s.returned))
+}
+
+type apiRoute struct {
+	pattern, scope string // scope rỗng: hàm xử lý tự kiểm tra
+	fn             apiFunc
+}
+
+// api là mọi đường dẫn API. Kiểm thử quét hết danh sách này bằng key của merchant khác.
+func (s *server) api() []apiRoute {
+	return []apiRoute{
+		{"POST /api/v1/payments", "", s.createPayment},
+		{"GET /api/v1/payments", payment.ScopeRead, s.listPayments},
+		{"GET /api/v1/payments/{id}", payment.ScopeRead, s.getPayment},
+		{"POST /api/v1/payments/{id}/credit_ack", payment.ScopeCheckout, s.ackCredit},
+		{"POST /api/v1/credit_quotes", payment.ScopeCheckout, s.quoteCredit},
+		{"GET /api/v1/credit_rules", payment.ScopeCheckout, s.creditRules},
+		{"POST /api/v1/topups", payment.ScopeWallet, wallet(s.createTopup)},
+		{"GET /api/v1/topups/{ref}", payment.ScopeRead, s.getTopup},
+		{"GET /api/v1/transactions", payment.ScopeRead, s.listTransactions},
+		{"GET /api/v1/channels", payment.ScopeRead, s.listChannels},
+		{"GET /api/v1/wallets/{account}", payment.ScopeWallet, wallet(s.getWallet)},
+		{"POST /api/v1/wallets/{account}/debits", payment.ScopeWallet, wallet(s.debitWallet)},
+		{"POST /api/v1/wallets/{account}/refunds", payment.ScopeWallet, wallet(s.refundDebit)},
+		{"POST /api/v1/cards", payment.ScopeCharge, s.setupCard},
+		{"GET /api/v1/cards", payment.ScopeCharge, s.listCards},
+		{"GET /api/v1/cards/{id}", payment.ScopeCharge, s.getCard},
+		{"DELETE /api/v1/cards/{id}", payment.ScopeCharge, s.removeCard},
+		{"POST /api/v1/autopays", payment.ScopeCharge, s.createAutopay},
+		{"GET /api/v1/autopays", payment.ScopeCharge, s.listAutopays},
+		{"GET /api/v1/autopays/{id}", payment.ScopeCharge, s.getAutopay},
+		{"POST /api/v1/autopays/{id}/{action}", payment.ScopeCharge, s.setAutopay},
+	}
 }
 
 type apiFunc func(w http.ResponseWriter, r *http.Request, c payment.Caller) error
@@ -155,7 +170,7 @@ func (s *server) auth(scope string, next apiFunc) http.HandlerFunc {
 					return err
 				}
 			}
-			return next(w, r, c)
+			return next(w, r.WithContext(store.Merchant(r.Context(), c.MerchantID)), c)
 		}()
 		if err == nil {
 			return

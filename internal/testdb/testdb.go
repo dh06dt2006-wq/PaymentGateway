@@ -28,7 +28,11 @@ func New(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("pgw_test_%d_%d", os.Getpid(), time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+	// Chạy bằng tài khoản thường như khi triển khai: superuser bỏ qua lớp ngăn cách merchant trong database.
+	if _, err := admin.Exec(ctx, `DO $$ BEGIN CREATE ROLE pgw_test LOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" OWNER pgw_test"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -39,7 +43,7 @@ func New(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.Path = "/" + name
+	u.Path, u.User = "/"+name, url.User("pgw_test")
 	db, err := store.Open(ctx, u.String())
 	if err != nil {
 		t.Fatal(err)

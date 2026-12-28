@@ -21,6 +21,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/payos"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
@@ -81,7 +82,7 @@ func (f *fakePayOS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestPayOSFlow(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	fake := &fakePayOS{}
 	api := httptest.NewServer(fake)
 	defer api.Close()

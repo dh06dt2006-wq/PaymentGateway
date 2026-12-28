@@ -18,12 +18,13 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
 func (m *merchant) newKey(k payment.NewAPIKey) string {
 	m.Helper()
 	k.Name = "k"
-	key, err := m.svc.CreateAPIKey(context.Background(), audit.CLI, m.id, k)
+	key, err := m.svc.CreateAPIKey(store.System(context.Background()), audit.CLI, m.id, k)
 	if err != nil {
 		m.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestSignedRequests(t *testing.T) {
 	}
 	// Đổi khoá mã hoá chính: key đã cấp vẫn dùng được.
 	rot := newService(t, m.db, m.mock, m.url, masterKeys("k2", "k1"))
-	if _, err := rot.RotateKeys(context.Background(), audit.CLI, nil); err != nil {
+	if _, err := rot.RotateKeys(store.System(context.Background()), audit.CLI, nil); err != nil {
 		t.Fatal(err)
 	}
 	after := httptest.NewServer(Handler(newService(t, m.db, m.mock, m.url, masterKeys("k2")), slog.New(slog.DiscardHandler), options(nil)))
@@ -207,7 +208,7 @@ func TestKeyDailyLimit(t *testing.T) {
 	}
 	for _, k := range []payment.NewAPIKey{{}, {Name: "x"}, {Name: "x", Scopes: []string{"la"}}, {Name: "x", Scopes: []string{payment.ScopeCharge}},
 		{Name: "x", Scopes: payment.PluginScopes, AllowedIPs: []string{"x"}}, {Name: " ", Scopes: payment.PluginScopes}} {
-		if _, err := m.svc.CreateAPIKey(context.Background(), audit.CLI, m.id, k); err == nil {
+		if _, err := m.svc.CreateAPIKey(store.System(context.Background()), audit.CLI, m.id, k); err == nil {
 			t.Errorf("phải từ chối %+v", k)
 		}
 	}

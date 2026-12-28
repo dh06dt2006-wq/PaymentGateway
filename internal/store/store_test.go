@@ -11,7 +11,7 @@ import (
 
 func TestRefusesNewerDatabase(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := store.System(context.Background())
 	db := testdb.New(t)
 	url := db.Config().ConnString()
 	if p, u, err := store.Status(ctx, db); err != nil || len(p)+len(u) != 0 {
