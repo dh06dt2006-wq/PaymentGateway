@@ -61,11 +61,7 @@ func signed(t *testing.T, data string) string {
 	if err := d.Decode(&m); err != nil {
 		t.Fatal(err)
 	}
-	s, err := canonical(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return `{"code":"00","desc":"success","data":` + data + `,"signature":"` + mac("ck", s) + `"}`
+	return `{"code":"00","desc":"success","data":` + data + `,"signature":"` + mac("ck", canonical(m)) + `"}`
 }
 
 func serve(t *testing.T, status int, body string, seen *[]byte) *Provider {
@@ -144,7 +140,7 @@ func TestCanonical(t *testing.T) {
 	d := json.NewDecoder(strings.NewReader(`{"z":null,"b":[{"y":"A&B <C>","x":null}],"a":10,"c":"null","d":""}`))
 	d.UseNumber()
 	d.Decode(&m)
-	if s, err := canonical(m); err != nil || s != `a=10&b=[{"x":null,"y":"A&B <C>"}]&c=&d=&z=` {
-		t.Error(s, err)
+	if s := canonical(m); s != `a=10&b=[{"x":null,"y":"A&B <C>"}]&c=&d=&z=` {
+		t.Error(s)
 	}
 }

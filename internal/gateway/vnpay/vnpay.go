@@ -42,11 +42,11 @@ type Provider struct {
 }
 
 // New: production cấm địa chỉ sandbox, vì tiền thử sẽ được cộng như tiền thật.
-func New(production bool) *Provider {
-	return &Provider{production: production, client: &http.Client{
-		Timeout:       20 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+func New(production bool) *Provider { return NewWith(production, nil) }
+
+// NewWith dùng đường truyền khác, cho test.
+func NewWith(production bool, rt http.RoundTripper) *Provider {
+	return &Provider{production: production, client: gateway.Client(20*time.Second, rt)}
 }
 
 func (p *Provider) Info() gateway.Info {
@@ -262,10 +262,7 @@ func (p *Provider) lookup(ctx context.Context, cfg gateway.Config, ref string, c
 
 // call gửi một yêu cầu tới API truy vấn và hoàn tiền. Người gọi tự kiểm tra chữ ký của phản hồi.
 func (p *Provider) call(ctx context.Context, cfg gateway.Config, b map[string]string) (map[string]string, error) {
-	body, err := json.Marshal(b)
-	if err != nil {
-		return nil, err
-	}
+	body, _ := json.Marshal(b) // toàn chuỗi, không thể lỗi
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Get("api_url"), bytes.NewReader(body))
 	if err != nil {
 		return nil, err

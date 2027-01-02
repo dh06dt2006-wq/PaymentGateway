@@ -37,6 +37,8 @@ type env struct {
 	svc  *payment.Service
 	mock *mock.Provider
 	url  string
+	// faulty: mỗi yêu cầu đi qua testdb.Faulty.
+	faulty bool
 }
 
 type merchant struct {
@@ -66,6 +68,11 @@ func newService(t *testing.T, db *pgxpool.Pool, m *mock.Provider, base, keys str
 
 func setup(t *testing.T) *env {
 	t.Helper()
+	return setupWith(t, options, func(_ *pgxpool.Pool, h http.Handler) http.Handler { return h })
+}
+
+func setupWith(t *testing.T, o func(http.Handler) Options, wrap func(*pgxpool.Pool, http.Handler) http.Handler) *env {
+	t.Helper()
 	t.Parallel()
 	db := testdb.New(t)
 	var h http.Handler
@@ -73,8 +80,8 @@ func setup(t *testing.T) *env {
 	t.Cleanup(srv.Close)
 	m := mock.New(srv.URL)
 	svc := newService(t, db, m, srv.URL, masterKeys("k1"))
-	h = Handler(svc, slog.New(slog.DiscardHandler), options(m))
-	return &env{t, db, svc, m, srv.URL}
+	h = wrap(db, Handler(svc, slog.New(slog.DiscardHandler), o(m)))
+	return &env{T: t, db: db, svc: svc, mock: m, url: srv.URL}
 }
 
 func (e *env) merchant(code string) *merchant {
@@ -108,6 +115,9 @@ func (m *merchant) call(method, path, body string) (int, map[string]any) {
 	var out map[string]any
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		m.Fatal(err)
+	}
+	if m.faulty && method == "POST" && res.StatusCode == 200 { // lần bị hỏng trước đó đã kịp tạo, lần này nhận lại đúng thứ ấy
+		return 201, out
 	}
 	return res.StatusCode, out
 }

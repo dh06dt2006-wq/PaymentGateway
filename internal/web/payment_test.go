@@ -24,7 +24,12 @@ import (
 // bridge là merchant có hai kênh main và alt, đã khai tên miền quay về và webhook.
 func bridge(t *testing.T) *merchant {
 	t.Helper()
-	m := setup(t).merchant("a")
+	return bridgeOn(setup(t))
+}
+
+func bridgeOn(t *env) *merchant {
+	t.Helper()
+	m := t.merchant("a")
 	ctx := store.System(context.Background())
 	for _, err := range []error{
 		m.svc.SetReturnOrigins(ctx, audit.CLI, m.id, []string{"https://shop.example"}),
@@ -448,6 +453,7 @@ func TestTrustProxies(t *testing.T) {
 		{"10.0.0.1:1", "1.1.1.1, 203.0.113.7, 10.0.0.2", "203.0.113.7"},
 		{"10.0.0.1:1", "", "10.0.0.1"},
 		{"10.0.0.1:1", "203.0.113.7, rác", "10.0.0.1"},
+		{"@", "1.1.1.1", ""}, {"may-noi-bo:1", "1.1.1.1", "may-noi-bo"}, // không phải IP thì không tin header
 		{"[::ffff:10.0.0.1]:1", "2001:db8::1", "2001:db8::1"},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)

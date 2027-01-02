@@ -25,6 +25,9 @@ type fake func(*http.Request) (int, string)
 
 func (f fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	code, body := f(r)
+	if code == 0 {
+		return nil, errors.New("mất kết nối")
+	}
 	return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 

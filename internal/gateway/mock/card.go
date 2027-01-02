@@ -33,6 +33,9 @@ var cardLast4 = map[string]string{CardOK: "4242", CardDecline: "0341", CardExpir
 func (p *Provider) SetupCard(_ context.Context, cfg gateway.Config, r gateway.CardSetup) (gateway.CardSession, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.down[cfg.Get("secret")]; err != nil {
+		return gateway.CardSession{}, err
+	}
 	p.cards[r.Ref] = &card{setup: r, secret: cfg.Get("secret"), status: gateway.StatusPending}
 	return gateway.CardSession{ID: "MOCK-" + r.Ref, URL: p.payBase + r.Ref}, nil
 }

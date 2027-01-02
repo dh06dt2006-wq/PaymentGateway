@@ -18,6 +18,13 @@ var (
 	ErrIgnored = errors.New("sự kiện không cần xử lý")
 )
 
+// Client là đường gọi tới cổng. Không đi theo chuyển hướng: khoá trong header sẽ sang một địa chỉ không ai kiểm.
+// rt nil là đường truyền thường.
+func Client(timeout time.Duration, rt http.RoundTripper) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: rt,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // Rejection là lỗi do chính cổng trả về. Nội dung được hiện cho người quản trị
 // nên không được chứa bí mật.
 type Rejection struct{ Code, Message string }

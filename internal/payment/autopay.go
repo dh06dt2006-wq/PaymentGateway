@@ -174,7 +174,7 @@ func (s *Service) SetAutopay(ctx context.Context, by audit.Actor, merchantID int
 		if err != nil {
 			return err
 		}
-		if a.Status == "cancelled" {
+		if a.Status == "cancelled" && action != "cancel" { // huỷ lại lần nữa là bên gọi chưa nhận được câu trả lời trước
 			return errf(CodeInvalid, "lịch trừ thẻ này đã huỷ")
 		}
 		status, reason, next := "", "", a.NextRunAt

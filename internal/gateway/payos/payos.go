@@ -41,11 +41,7 @@ func New() *Provider { return NewAt(baseURL) }
 
 // NewAt dùng địa chỉ API khác, cho test.
 func NewAt(base string) *Provider {
-	return &Provider{base: base, client: &http.Client{
-		Timeout: 20 * time.Second,
-		// Không chuyển key sang nơi khác theo redirect.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &Provider{base: base, client: gateway.Client(20*time.Second, nil)}
 }
 
 func (*Provider) Info() gateway.Info {
@@ -195,17 +191,14 @@ func verify(key string, e envelope, check func(map[string]any) error) (map[strin
 	if err := check(data); err != nil {
 		return nil, err
 	}
-	s, err := canonical(data)
-	if err != nil {
-		return nil, err
-	}
-	if key == "" || !hmac.Equal([]byte(mac(key, s)), []byte(e.Signature)) {
+	if key == "" || !hmac.Equal([]byte(mac(key, canonical(data))), []byte(e.Signature)) {
 		return nil, gateway.ErrInvalidSignature
 	}
 	return data, nil
 }
 
-func canonical(data map[string]any) (string, error) {
+// canonical dựng chuỗi ký từ data đã đọc từ JSON, nên ghi ngược lại không thể lỗi.
+func canonical(data map[string]any) string {
 	var parts []string
 	for _, k := range slices.Sorted(maps.Keys(data)) {
 		var s string
@@ -221,14 +214,12 @@ func canonical(data map[string]any) (string, error) {
 			var b strings.Builder
 			enc := json.NewEncoder(&b)
 			enc.SetEscapeHTML(false)
-			if err := enc.Encode(v); err != nil {
-				return "", err
-			}
+			enc.Encode(v)
 			s = strings.TrimSuffix(b.String(), "\n")
 		}
 		parts = append(parts, k+"="+s)
 	}
-	return strings.Join(parts, "&"), nil
+	return strings.Join(parts, "&")
 }
 
 var (

@@ -3,8 +3,11 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfigNeverPrints(t *testing.T) {
@@ -26,5 +29,31 @@ func TestSplitConfig(t *testing.T) {
 		if _, _, err := i.SplitConfig(in, nil); err == nil {
 			t.Errorf("chấp nhận %v", in)
 		}
+	}
+}
+
+type named struct{ Provider }
+
+func (named) Info() Info { return Info{Code: "x"} }
+
+func TestRegistryRefusesDuplicates(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("hai cổng trùng mã thì một cổng sẽ nhận nhầm tiền của cổng kia")
+		}
+	}()
+	NewRegistry(named{}, named{})
+}
+
+func TestClientDoesNotFollowRedirects(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		http.Redirect(w, r, "/khac", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	res, err := Client(time.Second, nil).Get(srv.URL)
+	if err != nil || res.StatusCode != 307 || n != 1 {
+		t.Error(res, err, n)
 	}
 }

@@ -93,6 +93,17 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		b, _ := json.Marshal(req)
 		p, err := a.call("POST", "/api/v1/payments", b)
+		if a.bug == "tạo hai thanh toán" {
+			a.call("POST", "/api/v1/payments", bytes.Replace(b, []byte("don-"), []byte("x-"), 1))
+		}
+		if a.bug == "đổi checkout_url" {
+			p.CheckoutURL += "?utm=1"
+		}
+		if a.bug == "giao khi core lỗi" && err != nil {
+			a.mu.Lock()
+			rec.times++
+			a.mu.Unlock()
+		}
 		if err != nil {
 			w.WriteHeader(502)
 			return
@@ -102,7 +113,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		o := a.orders[strings.TrimPrefix(r.URL.Path, "/orders/")]
-		if o == nil {
+		if o == nil || a.bug == "không xem được đơn" {
 			w.WriteHeader(404)
 			return
 		}
@@ -177,17 +188,22 @@ func (a *app) hook(sig string, body []byte) int {
 	return 404
 }
 
-func runKit(t *testing.T, bug string) (failed []string) {
+func newKit(t *testing.T, bug string) *Kit {
 	t.Helper()
 	a := &app{bug: bug, orders: map[string]*appOrder{}}
 	appSrv := httptest.NewServer(a)
-	defer appSrv.Close()
+	t.Cleanup(appSrv.Close)
 	var k *Kit
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { k.ServeHTTP(w, r) }))
-	defer core.Close()
+	t.Cleanup(core.Close)
 	a.core = core.URL
 	k = New(core.URL, Config{App: appSrv.URL, Webhook: appSrv.URL + "/hook", Quiet: 5 * time.Millisecond, Settle: 200 * time.Millisecond})
-	n := k.Run(context.Background(), func(r Result) {
+	return k
+}
+
+func runKit(t *testing.T, bug string) (failed []string) {
+	t.Helper()
+	n := newKit(t, bug).Run(context.Background(), func(r Result) {
 		if r.Err != nil {
 			failed = append(failed, r.Name)
 			t.Logf("%s: %s: %v", bug, r.Name, r.Err)
@@ -222,6 +238,10 @@ func TestBuggyAppsFail(t *testing.T) {
 		"tin hết hạn huỷ đơn đã trả": "Hết hạn rồi tiền mới về",
 		"request_id mới mỗi lần":     "Mất câu trả lời khi tạo thanh toán",
 		"báo lỗi với loại lạ":        "Loại sự kiện lạ",
+		"tạo hai thanh toán":         "Trả tiền bình thường",
+		"đổi checkout_url":           "Trả tiền bình thường",
+		"không xem được đơn":         "Trả tiền bình thường",
+		"giao khi core lỗi":          "Core lỗi khi tạo thanh toán",
 	} {
 		t.Run(bug, func(t *testing.T) {
 			t.Parallel()

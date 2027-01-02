@@ -66,6 +66,7 @@ func (s *server) openLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Err = "Chưa mở được trang thanh toán. Hãy thử lại."
+	status := http.StatusBadRequest
 	if pe, ok := errors.AsType[*payment.Error](err); ok {
 		switch pe.Code {
 		case payment.CodeInvalid, payment.CodeOutOfRange:
@@ -74,7 +75,8 @@ func (s *server) openLink(w http.ResponseWriter, r *http.Request) {
 			v.Err = "Cửa hàng hiện chưa nhận thêm được khoản này. Hãy liên hệ cửa hàng."
 		}
 	} else {
+		status = http.StatusInternalServerError
 		s.log.Error("mở link thanh toán lỗi", "link", id, "err", err)
 	}
-	s.showLink(w, r, http.StatusBadRequest, v)
+	s.showLink(w, r, status, v)
 }

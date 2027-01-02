@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
@@ -73,7 +74,7 @@ func New(base string, cfg Config) *Kit {
 	cfg.App = strings.TrimSuffix(cfg.App, "/")
 	cfg.Quiet, cfg.Settle = cmp.Or(cfg.Quiet, time.Second), cmp.Or(cfg.Settle, 10*time.Second)
 	return &Kit{cfg: cfg, base: strings.TrimSuffix(base, "/"), nonces: map[string]bool{},
-		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: gateway.Client(15*time.Second, nil)}
 }
 
 // ---- Core giả ----
@@ -176,11 +177,7 @@ func (k *Kit) create(w http.ResponseWriter, r *http.Request, body []byte) {
 	k.payments = append(k.payments, e)
 	switch f {
 	case lostResponse:
-		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
-			c.Close()
-			return
-		}
-		panic(http.ErrAbortHandler)
+		panic(http.ErrAbortHandler) // đóng kết nối, không trả lời
 	case earlyWebhook:
 		pay(e, e.Amount)
 		m := newEvent("payment.paid", e.PaymentView)

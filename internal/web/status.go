@@ -61,17 +61,11 @@ func (s *status) page(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	var b bytes.Buffer
-	if err := statusPage.Execute(&b, struct {
+	w.WriteHeader(code)
+	statusPage.Execute(w, struct {
 		ops.Status
 		At time.Time
-	}{st, at}); err != nil {
-		s.log.Error("dựng trang trạng thái lỗi", "err", err)
-		http.Error(w, "lỗi", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(code)
-	w.Write(b.Bytes())
+	}{st, at}) // header đã gửi, lỗi ghi chỉ có thể là mất kết nối
 }
 
 var statusPage = template.Must(template.New("status.html").Funcs(template.FuncMap{"time": func(t time.Time) string {

@@ -43,11 +43,7 @@ func New(production bool) *Provider { return NewWith(production, nil) }
 
 // NewWith dùng đường truyền khác, cho test.
 func NewWith(production bool, rt http.RoundTripper) *Provider {
-	return &Provider{production: production, client: &http.Client{
-		Transport:     rt,
-		Timeout:       20 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &Provider{production: production, client: gateway.Client(20*time.Second, rt)}
 }
 
 func (p *Provider) Info() gateway.Info {

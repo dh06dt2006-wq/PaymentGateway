@@ -1,12 +1,8 @@
 package main
 
 import (
-	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"os"
-	"runtime/debug"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,47 +15,24 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
-// version được đặt lúc build bản phát hành: -ldflags "-X main.version=v1.2.3".
-var version string
-
-func currentVersion() string {
-	if version != "" {
-		return version
-	}
-	if b, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range b.Settings {
-			if s.Key == "vcs.revision" && len(s.Value) >= 12 {
-				return "dev-" + s.Value[:12]
-			}
-		}
-	}
-	return "dev"
-}
-
 // Các lệnh cho kịch bản cài đặt, sao lưu và nâng cấp ở deploy/private.
-var opsCommands = map[string]func(ctx context.Context, cfg config.Config, args []string) error{
-	"check":         runCheck,
-	"public-key":    publicKey,
-	"setup-link":    setupLink,
-	"backup-seal":   backupSeal,
-	"backup-open":   backupOpen,
-	"mark-backup":   markBackup,
-	"verify-data":   verifyData,
-	"after-restore": afterRestore,
-}
 
-func runCheck(ctx context.Context, cfg config.Config, _ []string) error {
-	db, err := store.Pool(ctx, cfg.DatabaseURL) // không nâng cấp database
+func runCheck(c *cli) error {
+	if err := c.load(); err != nil {
+		return err
+	}
+	ctx := store.System(c.ctx)
+	db, err := store.Pool(ctx, c.cfg.DatabaseURL) // không nâng cấp database
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	bad := 0
-	for _, r := range newChecker(db, cfg).Run(ctx) {
+	for _, r := range newChecker(db, c.cfg).Run(ctx) {
 		if r.Level == ops.Bad {
 			bad++
 		}
-		fmt.Printf("%-6s %s: %s\n", r.Mark(), r.Name, r.Detail)
+		fmt.Fprintf(c.out, "%-6s %s: %s\n", r.Mark(), r.Name, r.Detail)
 	}
 	if bad > 0 {
 		return fmt.Errorf("%d mục hỏng", bad)
@@ -71,129 +44,130 @@ func newChecker(db *pgxpool.Pool, cfg config.Config) ops.Checker {
 	return ops.Checker{DB: db, Cfg: cfg, Svc: payment.New(db, nil, cfg.Box, cfg.PublicURL, nil)}
 }
 
-func setupLink(ctx context.Context, cfg config.Config, _ []string) error {
-	db, err := store.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
+func setupLink(c *cli) error {
+	return c.withDB(func(db *pgxpool.Pool) error {
+		token, err := account.New(db, c.cfg.UserKeys).NewSetupToken(c.ctx)
+		if err == nil {
+			fmt.Fprintln(c.out, c.cfg.AdminURL+"/admin/setup?token="+token)
+			fmt.Fprintf(c.errOut, "Link dùng được một lần, trong %d phút. Đừng gửi cho người khác.\n", int(account.SetupTTL.Minutes()))
+		}
 		return err
-	}
-	defer db.Close()
-	token, err := account.New(db, cfg.UserKeys).NewSetupToken(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Println(cfg.AdminURL + "/admin/setup?token=" + token)
-	fmt.Fprintf(os.Stderr, "Link dùng được một lần, trong %d phút. Đừng gửi cho người khác.\n", int(account.SetupTTL.Minutes()))
-	return nil
+	})
 }
 
-// Bản sao lưu dùng khoá suy ra từ MASTER_KEYS. Bản trung tâm dùng KMS thì sao lưu bằng công cụ của database.
-var errNoMaster = errors.New("lệnh này cần MASTER_KEYS")
+// masterKeys: bản sao lưu dùng khoá suy ra từ MASTER_KEYS. Bản trung tâm dùng KMS thì sao lưu bằng công cụ của database.
+func (c *cli) masterKeys() (*secret.Keyring, error) {
+	err := c.load()
+	if err == nil && c.cfg.Keys == nil {
+		err = errors.New("lệnh này cần MASTER_KEYS")
+	}
+	return c.cfg.Keys, err
+}
 
 // publicKey in giá trị MASTER_PUBLIC_KEY cho tiến trình ROLE=admin.
-func publicKey(_ context.Context, cfg config.Config, _ []string) error {
-	if cfg.Keys == nil {
-		return errNoMaster
+func publicKey(c *cli) error {
+	k, err := c.masterKeys()
+	if err == nil {
+		fmt.Fprintln(c.out, k.PublicKey())
 	}
-	fmt.Println(cfg.Keys.PublicKey())
-	return nil
+	return err
 }
 
-func backupSeal(_ context.Context, cfg config.Config, _ []string) error {
-	if cfg.Keys == nil {
-		return errNoMaster
+func backupSeal(c *cli) error {
+	k, err := c.masterKeys()
+	if err != nil {
+		return err
 	}
-	return cfg.Keys.SealBackup(os.Stdout, os.Stdin, currentVersion(), time.Now())
+	return k.SealBackup(c.out, c.in, currentVersion(), time.Now())
 }
 
 // backupOpen giải mã ra stdout. -info chỉ in lúc tạo, phiên bản và khoá chính đã dùng.
-func backupOpen(_ context.Context, cfg config.Config, args []string) error {
-	fs := flag.NewFlagSet("backup-open", flag.ExitOnError)
-	info := fs.Bool("info", false, "chỉ in thông tin của bản sao lưu")
-	fs.Parse(args)
-	if !*info {
-		if cfg.Keys == nil {
-			return errNoMaster
+func backupOpen(c *cli) error {
+	info := c.flags.Bool("info", false, "chỉ in thông tin của bản sao lưu")
+	k, err := c.masterKeys()
+	if *info { // không cần khoá
+		b, err := secret.ReadBackupInfo(c.in)
+		if err == nil {
+			fmt.Fprintln(c.out, b.CreatedAt.Format(time.RFC3339), b.Version, b.KeyID)
 		}
-		_, err := cfg.Keys.OpenBackup(os.Stdout, os.Stdin)
 		return err
 	}
-	b, err := secret.ReadBackupInfo(os.Stdin)
-	if err == nil {
-		fmt.Println(b.CreatedAt.Format(time.RFC3339), b.Version, b.KeyID)
+	if err != nil {
+		return err
 	}
+	_, err = k.OpenBackup(c.out, c.in)
 	return err
 }
 
-func timeFlag(fs *flag.FlagSet) *string {
-	return fs.String("at", "", "thời điểm của bản sao lưu, dạng 2026-01-02T15:04:05Z")
+func (c *cli) at() *time.Time {
+	t := new(time.Time)
+	c.flags.Func("at", "thời điểm của bản sao lưu, dạng 2026-01-02T15:04:05Z", func(s string) (err error) {
+		*t, err = time.Parse(time.RFC3339, s)
+		return err
+	})
+	return t
 }
 
-func markBackup(ctx context.Context, cfg config.Config, args []string) error {
-	fs := flag.NewFlagSet("mark-backup", flag.ExitOnError)
-	at := timeFlag(fs)
-	verified := fs.Bool("verified", false, "đã khôi phục thử thành công")
-	fs.Parse(args)
-	t, err := time.Parse(time.RFC3339, *at)
+var errNoTime = errors.New("thiếu -at, thời điểm của bản sao lưu")
+
+func markBackup(c *cli) error {
+	at := c.at()
+	verified := c.flags.Bool("verified", false, "đã khôi phục thử thành công")
+	return c.withDB(func(db *pgxpool.Pool) error {
+		if at.IsZero() {
+			return errNoTime
+		}
+		return ops.MarkBackup(c.ctx, db, *at, *verified)
+	})
+}
+
+// withNamedDB làm trên một database khác cùng máy chủ, như bản vừa khôi phục.
+func (c *cli) withNamedDB(do func(db *pgxpool.Pool) error) error {
+	name := c.flags.String("db", "", "tên database cần xử lý")
+	if err := c.load(); err != nil {
+		return err
+	}
+	if *name == "" {
+		return errors.New("thiếu -db, tên database cần xử lý")
+	}
+	u, err := config.WithDatabase(c.cfg.DatabaseURL, *name)
 	if err != nil {
 		return err
 	}
-	db, err := store.Open(ctx, cfg.DatabaseURL)
+	c.ctx = store.System(c.ctx)
+	db, err := store.Open(c.ctx, u)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	return ops.MarkBackup(ctx, db, t, *verified)
+	return do(db)
 }
 
-func openNamed(ctx context.Context, cfg config.Config, name string) (*pgxpool.Pool, error) {
-	if name == "" {
-		return nil, errors.New("thiếu -db, tên database cần xử lý")
-	}
-	u, err := config.WithDatabase(cfg.DatabaseURL, name)
-	if err != nil {
-		return nil, err
-	}
-	return store.Open(ctx, u)
+func verifyData(c *cli) error {
+	return c.withNamedDB(func(db *pgxpool.Pool) error {
+		s, err := ops.VerifyData(c.ctx, db, payment.New(db, nil, c.cfg.Box, c.cfg.PublicURL, nil), c.cfg.UserKeys)
+		if err != nil {
+			return err
+		}
+		latest := "chưa có giao dịch nào"
+		if s.Latest != nil {
+			latest = "giao dịch mới nhất lúc " + s.Latest.In(time.FixedZone("ICT", 7*3600)).Format("02/01/2006 15:04")
+		}
+		fmt.Fprintf(c.out, "%d merchant, %d kênh, %d thanh toán, %d giao dịch, %s\n", s.Merchants, s.Channels, s.Payments, s.Transactions, latest)
+		return nil
+	})
 }
 
-func verifyData(ctx context.Context, cfg config.Config, args []string) error {
-	fs := flag.NewFlagSet("verify-data", flag.ExitOnError)
-	name := fs.String("db", "", "tên database cần kiểm tra")
-	fs.Parse(args)
-	db, err := openNamed(ctx, cfg, *name)
-	if err != nil {
+func afterRestore(c *cli) error {
+	at := c.at()
+	return c.withNamedDB(func(db *pgxpool.Pool) error {
+		if at.IsZero() {
+			return errNoTime
+		}
+		paused, err := ops.AfterRestore(c.ctx, db, *at)
+		if err == nil {
+			fmt.Fprintf(c.out, "đã tạm dừng %d lịch trừ thẻ và huỷ mọi phiên đăng nhập\n", paused)
+		}
 		return err
-	}
-	defer db.Close()
-	s, err := ops.VerifyData(ctx, db, payment.New(db, nil, cfg.Box, cfg.PublicURL, nil), cfg.UserKeys)
-	if err != nil {
-		return err
-	}
-	latest := "chưa có giao dịch nào"
-	if s.Latest != nil {
-		latest = "giao dịch mới nhất lúc " + s.Latest.In(time.FixedZone("ICT", 7*3600)).Format("02/01/2006 15:04")
-	}
-	fmt.Printf("%d merchant, %d kênh, %d thanh toán, %d giao dịch, %s\n", s.Merchants, s.Channels, s.Payments, s.Transactions, latest)
-	return nil
-}
-
-func afterRestore(ctx context.Context, cfg config.Config, args []string) error {
-	fs := flag.NewFlagSet("after-restore", flag.ExitOnError)
-	at := timeFlag(fs)
-	name := fs.String("db", "", "tên database vừa khôi phục")
-	fs.Parse(args)
-	t, err := time.Parse(time.RFC3339, *at)
-	if err != nil {
-		return err
-	}
-	db, err := openNamed(ctx, cfg, *name)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	paused, err := ops.AfterRestore(ctx, db, t)
-	if err == nil {
-		fmt.Printf("đã tạm dừng %d lịch trừ thẻ và huỷ mọi phiên đăng nhập\n", paused)
-	}
-	return err
+	})
 }
