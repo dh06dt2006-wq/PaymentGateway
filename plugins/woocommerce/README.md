@@ -68,6 +68,6 @@ define('PAYMENTGATEWAY_WEBHOOK_SECRET', 'whsec_…');
 Mỗi thay đổi được chạy trên WordPress thật với bộ kiểm thử chung và một lượt mua hàng trọn vẹn:
 
 ```sh
-scripts/package-php.sh 0.1.0 dist
+scripts/package-sdk.sh 0.1.0 dist
 plugins/woocommerce/tests/run.sh dist/paymentgateway-woocommerce-0.1.0.zip <image core> wordpress:php8.4-apache woocommerce.zip
 ```

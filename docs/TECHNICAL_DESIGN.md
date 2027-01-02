@@ -380,6 +380,8 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 
 **Link.** `payment_links` chỉ là khuôn; mỗi lần mở sinh một `payments` với `request_id` bắt đầu bằng `link:`, tiền tố mà API không cho dùng. Link một lần đánh số thứ tự trong `request_id`, nên nhiều người mở cùng lúc vẫn chung một thanh toán. Mở link là ghi database từ người lạ, nên giới hạn theo IP chặt hơn 10 lần so với xem trang.
 
+**Cửa sổ bật lên.** `checkout.js` chạy trong trang của merchant nên được giữ nhỏ: mở `<dialog>` chứa iframe `?embed=popup`, không gửi tin, không nghe `postMessage`, không biết kết quả. Trang của cổng mở ở tab khác với `rel=noopener`. Khung tự hỏi lại kết quả bằng header `Refresh`, và được tải lại khi khách quay về tab cũ. Tab của cổng mang cookie `pgw_popup` (chỉ để hiển thị) để biết nên mời khách đóng tab.
+
 **Iframe.** `frame-ancestors` lấy đúng danh sách tên miền quay về, và chỉ khi merchant bật và URL có `embed=1`. Tên miền được kiểm tra ký tự để không chèn được chỉ thị CSP khác. Form dùng `target="_top"`.
 
 ## 13. Bản private

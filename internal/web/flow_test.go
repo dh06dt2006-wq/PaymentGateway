@@ -275,6 +275,9 @@ func TestEmbed(t *testing.T) {
 	if _, body, _ := m.page("/pay/" + id + "?embed=1"); !strings.Contains(body, `target="_top"`) {
 		t.Error("trang của cổng phải mở ở cả cửa sổ")
 	}
+	if got := csp("?embed=popup"); got != "https://shop.example" {
+		t.Error(got)
+	}
 	// Tên miền đi thẳng vào header, nên không được chứa ký tự tách chỉ thị CSP.
 	for _, o := range []string{"https://a.example;script-src *", "https://*", "https://a.example,b", "https://a b.example"} {
 		if err := m.svc.SetReturnOrigins(ctx, audit.CLI, m.id, []string{o}); err == nil {

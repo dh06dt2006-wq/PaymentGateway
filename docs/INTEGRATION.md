@@ -2,11 +2,11 @@
 
 Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ nào cũng được.
 
-**Đã có sẵn:** cửa hàng WooCommerce thì cài [plugin](../plugins/woocommerce/README.md), không cần viết code. Ứng dụng PHP khác dùng [SDK PHP](../sdk/php/README.md).
+**Đã có sẵn:** cửa hàng WooCommerce thì cài [plugin](../plugins/woocommerce/README.md), không cần viết code. Ứng dụng tự viết thì dùng [SDK PHP](../sdk/php/README.md), [SDK Node](../sdk/node/README.md) hoặc [SDK Python](../sdk/python/README.md).
 
 - Toàn bộ API và webhook: [api/openapi.json](api/openapi.json) (OpenAPI 3.1)
 - Mẫu chữ ký để thử hàm của bạn: [api/vectors.json](api/vectors.json)
-- Ứng dụng mẫu chỉ dùng HTTP: [examples/python](../examples/python). Dùng SDK PHP: [examples/php](../examples/php)
+- Ứng dụng mẫu: [PHP](../examples/php), [Node](../examples/node), [Python](../examples/python). Ngôn ngữ khác thì đọc SDK Python, một file và chỉ dùng thư viện chuẩn
 
 ## 1. Chuẩn bị trong trang quản trị
 
@@ -56,6 +56,7 @@ Mọi cách dưới đây dùng chung key cổng, webhook và trang quản trị
 | **Trang của core** (mặc định) | Trang chọn cổng của core, rồi trang của cổng | Chuyển khách tới `checkout_url` | Website, plugin |
 | **Giao diện của bạn** (`flow: direct`) | Giao diện của bạn, rồi trang của cổng hoặc mã QR | Tự vẽ danh sách kênh, tự mở link hoặc vẽ QR | Ứng dụng điện thoại, máy bán hàng, trang đặt hàng riêng |
 | **Nhúng iframe** | Khung trong trang của bạn, rồi trang của cổng | Đặt một thẻ `<iframe>` | Muốn khách chọn cổng mà chưa rời trang |
+| **Cửa sổ bật lên** | Cửa sổ trong trang của bạn, trang của cổng ở tab khác | Thêm một đoạn script và một thuộc tính | Muốn khách không rời giỏ hàng |
 | **Link thanh toán** | Link hoặc mã QR bạn gửi cho khách | Không viết code, tạo ở tab **Link** | Bán qua tin nhắn, thu học phí, đặt cọc |
 | **Trừ thẻ đã lưu** | Khách không cần thao tác | `card_id`, hoặc đặt lịch bằng `/autopays` | Trả định kỳ, sắp hết credit |
 
@@ -88,6 +89,29 @@ Khai tên miền và bấm **Cho nhúng** ở tab **Tích hợp**, rồi thêm `
 ```
 
 Chỉ tên miền đã khai mới nhúng được. Khi khách chọn cổng, cả trang chuyển sang cổng vì các cổng không cho nhúng, rồi khách quay về `return_url`.
+
+### Cửa sổ bật lên
+
+Bật **Cho nhúng** như trên, rồi thêm vào trang của bạn:
+
+```html
+<script src="https://pay.example.com/pay/checkout.js" defer></script>
+<a href="{checkout_url}" data-paymentgateway>Thanh toán</a>
+```
+
+Bấm nút thì trang chọn cổng hiện ngay trên trang của bạn. Khách chọn cổng, trang của cổng mở ở tab mới; trả xong, khách đóng tab và thấy kết quả trong cửa sổ. Script không tải được thì nút vẫn là liên kết bình thường.
+
+Biết khi nào khách đóng cửa sổ để hỏi lại **máy chủ của bạn**:
+
+```js
+document.addEventListener('paymentgateway:close', () => hỏiMáyChủĐơnĐãTrảChưa());
+// hoặc mở bằng hàm
+PaymentGateway.open(checkoutUrl, { onClose: () => hỏiMáyChủĐơnĐãTrảChưa() });
+```
+
+- Script không có khoá nào, không gửi tin gì ra ngoài và **không biết khách đã trả hay chưa**. Đừng coi việc đóng cửa sổ là đã trả tiền.
+- Script chạy trong trang của bạn, với mọi quyền của trang. Muốn chắc nó không tự đổi thì chép về máy chủ của bạn, hoặc đặt `integrity` và cập nhật lại sau mỗi lần nâng cấp core.
+- Trang có CSP thì thêm địa chỉ core vào `script-src` và `frame-src`.
 
 ### Link thanh toán
 

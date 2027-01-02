@@ -1,0 +1,17 @@
+{
+  "name": "@paymentgateway/sdk",
+  "version": "0.0.0",
+  "description": "SDK máy chủ cho PaymentGateway: tạo và xem thanh toán, hoàn tiền, kiểm tra webhook",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "engines": { "node": ">=18" },
+  "private": true,
+  "scripts": {
+    "test": "node --test --experimental-test-coverage --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 --test-coverage-include=index.js test/*.test.js && tsc -p test"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3"
+  }
+}

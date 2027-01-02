@@ -164,6 +164,9 @@ func (s *Service) ListChannels(ctx context.Context, merchantID int64, all bool) 
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Channel, error) { return scanChannel(r) })
 }
 
+// HTTPS báo core được mở qua https, để đặt cookie Secure.
+func (s *Service) HTTPS() bool { return strings.HasPrefix(s.publicURL, "https://") }
+
 func (s *Service) WebhookURL(c Channel) string { return s.publicURL + "/webhooks/" + c.UID }
 
 // open trả adapter và cấu hình đã giải mã của kênh.

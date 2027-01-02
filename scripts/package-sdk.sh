@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Đóng gói plugin WooCommerce và SDK PHP: scripts/package-php.sh <phiên bản> <thư mục ra>
+# Đóng gói plugin WooCommerce và các SDK: scripts/package-sdk.sh <phiên bản> <thư mục ra>
 # Cùng mã nguồn và cùng tham số thì luôn ra cùng một file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +11,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 plugin=$stage/paymentgateway-woocommerce
-mkdir -p "$plugin/sdk" "$stage/paymentgateway-php"
+node=$stage/node/package python=$stage/paymentgateway-python-$version
+mkdir -p "$plugin/sdk" "$stage/paymentgateway-php" "$node" "$python"
 cp -R plugins/woocommerce/{paymentgateway-woocommerce.php,uninstall.php,README.md,includes,assets} "$plugin/"
 sed -i "s/^ \* Version: .*/ * Version: $version/" "$plugin/paymentgateway-woocommerce.php"
 grep -q "^ \* Version: $version$" "$plugin/paymentgateway-woocommerce.php"
@@ -21,6 +22,14 @@ for f in sdk/php/src/*.php; do
 	grep -q '^namespace PaymentGatewayWoo\\Sdk;$' "$plugin/sdk/$(basename "$f")"
 done
 cp -R sdk/php/{composer.json,README.md,src} "$stage/paymentgateway-php/"
+cp sdk/node/{package.json,README.md,index.js,index.d.ts} "$node/"
+sed -i "s/^  \"version\": .*/  \"version\": \"$version\",/" "$node/package.json"
+grep -q "^  \"version\": \"$version\",$" "$node/package.json"
+mkdir "$python/paymentgateway"
+cp sdk/python/{pyproject.toml,README.md} "$python/"
+cp sdk/python/paymentgateway/{__init__.py,py.typed} "$python/paymentgateway/"
+sed -i "s/^version = .*/version = \"$version\"/" "$python/pyproject.toml"
+grep -q "^version = \"$version\"$" "$python/pyproject.toml"
 
 find "$stage" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
 TZ=UTC find "$stage" -exec touch -d "@${SOURCE_DATE_EPOCH:-315532800}" {} + # zip không ghi được trước năm 1980
@@ -29,3 +38,6 @@ for name in paymentgateway-woocommerce paymentgateway-php; do
 	(cd "$stage" && find "$name" -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$out/$name-$version.zip" -@)
 	echo "$out/$name-$version.zip"
 done
+pack() { tar -C "$1" --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --owner=0 --group=0 --numeric-owner -cf - "$2" | gzip -n -9 >"$3" && echo "$3"; }
+pack "$stage/node" package "$out/paymentgateway-node-$version.tgz"
+pack "$stage" "paymentgateway-python-$version" "$out/paymentgateway-python-$version.tar.gz"

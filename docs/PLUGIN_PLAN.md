@@ -174,7 +174,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 
 **Làm thêm sau P1:** chạy nhiều bản và tách vai trò; bốn cách để khách trả tiền (trang của core, giao diện của ứng dụng, iframe, link thanh toán). Cách dùng: [INTEGRATION.md](INTEGRATION.md#2-chọn-cách-tích-hợp).
 
-**Tình trạng P3:** SDK PHP (`sdk/php`), plugin WooCommerce (`plugins/woocommerce`), ứng dụng mẫu chỉ dùng HTTP (`examples/python`) và ứng dụng mẫu dùng SDK (`examples/php`). Cả ba đều qua đủ bộ kiểm thử chung. CI dựng WordPress thật, đặt một đơn, trả tiền qua cổng giả lập rồi kiểm tra đơn. Còn lại:
+**Tình trạng P3:** SDK PHP (`sdk/php`), plugin WooCommerce (`plugins/woocommerce`), ứng dụng mẫu Python (`examples/python`) và ứng dụng mẫu dùng SDK (`examples/php`). Cả ba đều qua đủ bộ kiểm thử chung. CI dựng WordPress thật, đặt một đơn, trả tiền qua cổng giả lập rồi kiểm tra đơn. Còn lại:
 
 - Chọn giấy phép. Plugin đưa lên WordPress.org phải có giấy phép tương thích GPL.
 
@@ -232,9 +232,9 @@ Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc s
 
 | # | Tính năng | Vì sao | Cỡ |
 |---|---|---|---|
-| 6.1 | SDK JavaScript/TypeScript cho máy chủ (Node), kèm ứng dụng mẫu | Nhóm ứng dụng tự viết chưa có SDK. Dùng chung mẫu chữ ký và bộ kiểm thử sẵn có | Vừa |
-| 6.2 | SDK Python | Đã có ứng dụng mẫu chạy được, chỉ cần tách thành thư viện | Nhỏ |
-| 6.3 | Cửa sổ thanh toán bật lên | Khách trả tiền mà không rời trang. Dựa trên iframe đã có; đoạn script chỉ mở cửa sổ, không cầm khoá và không quyết định đơn đã trả | Vừa |
+| 6.1 **Đã làm** | SDK JavaScript/TypeScript cho máy chủ (Node), kèm ứng dụng mẫu | Nhóm ứng dụng tự viết chưa có SDK. Dùng chung mẫu chữ ký và bộ kiểm thử sẵn có | Vừa |
+| 6.2 **Đã làm** | SDK Python | Đã có ứng dụng mẫu chạy được, chỉ cần tách thành thư viện | Nhỏ |
+| 6.3 **Đã làm** | Cửa sổ thanh toán bật lên | Khách trả tiền mà không rời trang. Dựa trên iframe đã có; đoạn script chỉ mở cửa sổ, không cầm khoá và không quyết định đơn đã trả | Vừa |
 | 6.4 | Plugin thứ hai | Theo khách đầu tiên của bạn. Nếu chưa có ai: WHMCS, vì bán hosting và dịch vụ số hợp với credit và trừ thẻ định kỳ | Lớn |
 
 **Xong khi:** mỗi SDK và plugin qua đủ bộ kiểm thử chung trong CI, như PHP và WooCommerce.

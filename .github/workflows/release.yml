@@ -40,14 +40,14 @@ jobs:
             --output "type=image,name=$image:$VERSION,push=true,rewrite-timestamp=true" .
           ref=$image:$VERSION@$(jq -er '."containerimage.digest"' meta.json)
           scripts/package.sh "$VERSION" "$ref" dist
-          scripts/package-php.sh "$VERSION" dist
+          scripts/package-sdk.sh "$VERSION" dist
           docker buildx imagetools inspect "$ref" --format '{{json .SBOM}}' >"dist/sbom-$VERSION.json"
           echo "REF=$ref" >>"$GITHUB_ENV"
       - name: Ký
         run: |
           cosign="$RUNNER_TEMP/bin/cosign"
           "$cosign" sign --yes --recursive "$REF"
-          for file in "dist/paymentgateway-private-$VERSION.tar.gz" dist/*.zip; do
+          for file in "dist/paymentgateway-private-$VERSION.tar.gz" dist/*.zip "dist/paymentgateway-node-"*.tgz "dist/paymentgateway-python-"*.tar.gz; do
             "$cosign" sign-blob --yes --bundle "$file.sigstore.json" "$file"
             "$cosign" verify-blob "$file" --bundle "$file.sigstore.json" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \

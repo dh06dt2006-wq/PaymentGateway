@@ -1,4 +1,4 @@
-"""Cửa hàng mẫu nối với PaymentGateway. Chỉ dùng thư viện chuẩn, không phải code chạy thật.
+"""Cửa hàng mẫu dùng SDK Python. Không phải code chạy thật.
 
     CORE_URL=http://127.0.0.1:18099 API_KEY=pgs_… WEBHOOK_SECRET=whsec_… python3 app.py
 
@@ -6,14 +6,16 @@ Hai đường dẫn /orders không có đăng nhập, chỉ để bộ kiểm th
 """
 import json
 import os
+import pathlib
 import sqlite3
+import sys
 import threading
-import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from paymentgateway import PaymentGateway
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "sdk/python"))  # cài bằng pip thì bỏ dòng này
+from paymentgateway import Client, Error, SignatureError, is_paid, parse_webhook  # noqa: E402
 
-pay = PaymentGateway(os.environ["CORE_URL"], os.environ["API_KEY"], os.environ["WEBHOOK_SECRET"])
+pay = Client(os.environ["CORE_URL"], os.environ["API_KEY"])
 db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
 db.execute("CREATE TABLE orders (id TEXT PRIMARY KEY, amount INT, currency TEXT, paid INT DEFAULT 0, times_paid INT DEFAULT 0)")
 lock = threading.Lock()
@@ -28,22 +30,19 @@ def query(sql, *args):
 def checkout(order_id, amount, currency):
     query("INSERT OR IGNORE INTO orders (id, amount, currency) VALUES (?,?,?)", order_id, amount, currency)
     # request_id theo mã đơn: mất mạng rồi gọi lại vẫn là một thanh toán.
-    p = pay.call("POST", "/api/v1/payments", {
-        "request_id": "order-" + order_id, "amount": amount, "currency": currency, "description": "Đơn hàng " + order_id,
-        **({"return_url": os.environ["RETURN_URL"]} if "RETURN_URL" in os.environ else {}),
-    })
-    return p["checkout_url"]
+    more = {"return_url": os.environ["RETURN_URL"]} if "RETURN_URL" in os.environ else {}
+    return pay.create_payment("order-" + order_id, amount, currency, description="Đơn hàng " + order_id, **more)["checkout_url"]
 
 
 def on_webhook(event):
     if event["type"] != "payment.paid":
         return
-    p = pay.call("GET", "/api/v1/payments/" + event["data"]["id"])  # không tin nội dung tin, hỏi lại core
+    p = pay.get_payment(event["data"]["id"])  # không tin nội dung tin, hỏi lại core
     order_id = p["request_id"].removeprefix("order-")
-    # So trạng thái, số tiền, tiền tệ và chỉ giao một lần, trong cùng một câu lệnh.
-    if p["status"] == "paid":
-        query("UPDATE orders SET paid=1, times_paid=times_paid+1 WHERE id=? AND amount=? AND currency=? AND amount=? AND paid=0",
-              order_id, p["paid_amount"], p["currency"], p["amount"])
+    rows, _ = query("SELECT amount, currency FROM orders WHERE id=?", order_id)
+    if rows and is_paid(p, "order-" + order_id, *rows[0]):
+        # Hai tin tới cùng lúc thì chỉ một tin thắng; đặt việc giao hàng trong cùng transaction với câu lệnh này.
+        query("UPDATE orders SET paid=1, times_paid=times_paid+1 WHERE id=? AND paid=0", order_id)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,14 +58,14 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         try:
             if self.path == "/webhook":
-                if not pay.verify(self.headers.get("X-Signature"), body):
-                    return self.reply(401)
-                on_webhook(json.loads(body))
+                on_webhook(parse_webhook(self.headers.get("X-Signature"), body, os.environ["WEBHOOK_SECRET"]))
                 return self.reply(200)
             if self.path == "/orders":
                 o = json.loads(body)
                 return self.reply(200, {"checkout_url": checkout(o["order_id"], o["amount"], o["currency"])})
-        except (OSError, urllib.error.URLError, json.JSONDecodeError) as e:
+        except SignatureError:
+            return self.reply(401)
+        except Error as e:
             self.log_message("lỗi: %s", e)
             return self.reply(502)  # với webhook: core sẽ gửi lại
         self.reply(404)

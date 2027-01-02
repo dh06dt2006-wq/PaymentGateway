@@ -74,6 +74,9 @@ func Handler(svc *payment.Service, log *slog.Logger, o Options) http.Handler {
 	if o.Status != nil || o.Public {
 		mux.HandleFunc("GET /pay/style.css", checkoutCSS)
 	}
+	if o.Public {
+		mux.HandleFunc("GET /pay/checkout.js", checkoutJS)
+	}
 	var seen traffic
 	if o.MetricsToken != "" {
 		mux.HandleFunc("GET /metrics", metrics(o.MetricsToken, &seen, o.Metrics, log))
@@ -358,9 +361,12 @@ func (s *server) returned(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.PaymentUID != "" {
 		to := "/pay/" + t.PaymentUID
-		if t.Status == "pending" {
+		c, _ := r.Cookie(popupCookie)
+		if r.URL.Query().Get("embed") == "popup" { // chính khung trong cửa sổ đang hỏi lại kết quả
+			to += "?embed=popup"
+		} else if t.Status == "pending" {
 			to += "?wait=1"
-		} else if t.Status == "paid" {
+		} else if t.Status == "paid" && (c == nil || c.Value != t.PaymentUID) {
 			if u, ok := returnTo(t.PaymentReturnURL, "payment_id", t.PaymentUID, "paid"); ok {
 				to = u
 			}

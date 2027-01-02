@@ -150,14 +150,23 @@ func (s *server) creditRules(w http.ResponseWriter, r *http.Request, c payment.C
 
 // ---- Trang khách chọn cách thanh toán ----
 
-//go:embed checkout.html checkout.css link.html status.html
+//go:embed checkout.html checkout.css checkout.js link.html status.html
 var checkoutFiles embed.FS
 
 var checkoutPage = template.Must(template.New("checkout.html").Funcs(template.FuncMap{"money": payment.FormatMoney}).ParseFS(checkoutFiles, "checkout.html", "link.html"))
 
-func checkoutCSS(w http.ResponseWriter, r *http.Request) {
+func checkoutCSS(w http.ResponseWriter, r *http.Request) { checkoutFile(w, r, "checkout.css") }
+
+// checkoutJS là đoạn mở cửa sổ thanh toán trong trang của merchant; chính trang của core không chạy script nào.
+func checkoutJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*") // để merchant dùng được thuộc tính integrity
+	checkoutFile(w, r, "checkout.js")
+}
+
+func checkoutFile(w http.ResponseWriter, r *http.Request, name string) {
 	w.Header().Set("Cache-Control", "max-age=300")
-	http.ServeFileFS(w, r, checkoutFiles, "checkout.css")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFileFS(w, r, checkoutFiles, name)
 }
 
 type checkoutView struct {
@@ -168,9 +177,27 @@ type checkoutView struct {
 	// Embed: trang đang nằm trong iframe của merchant. Mọi bước tiếp theo mở ở cả cửa sổ, vì
 	// trang của cổng không cho nhúng.
 	Embed bool
+	// Popup: iframe nằm trong cửa sổ do checkout.js mở. Trang của cổng mở ở tab khác, còn khung này đứng chờ kết quả.
+	Popup bool
 }
 
+// Query giữ nguyên kiểu nhúng cho lần tải sau của khung.
+func (v checkoutView) Query() string {
+	if v.Popup {
+		return "?embed=popup"
+	}
+	return ""
+}
+
+// Target là nơi mở trang của cổng.
 func (v checkoutView) Target() string {
+	if v.Popup {
+		return "_blank"
+	}
+	return v.BackTarget()
+}
+
+func (v checkoutView) BackTarget() string {
 	if v.Embed {
 		return "_top"
 	}
@@ -200,15 +227,17 @@ func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int
 		return
 	}
 	v := checkoutView{Checkout: c, Err: msg, Wait: c.Waiting != "" && r.URL.Query().Get("wait") == "1"}
-	if len(c.EmbedOn) > 0 && r.URL.Query().Get("embed") == "1" {
+	if embed := r.URL.Query().Get("embed"); len(c.EmbedOn) > 0 && (embed == "1" || embed == "popup") {
 		v.Embed = true
+		v.Popup = embed == "popup"
+		v.Wait = v.Wait || v.Popup && c.Waiting != ""
 		h.Set("Content-Security-Policy", csp+strings.Join(c.EmbedOn, " "))
 	}
 	if u, ok := returnTo(c.ReturnURL, "payment_id", c.UID, c.Status); ok {
 		v.Back = template.URL(u)
 	}
 	if v.Wait {
-		h.Set("Refresh", "6; url=/return/"+c.Waiting) // hỏi lại cổng, không chỉ tải lại trang
+		h.Set("Refresh", "6; url=/return/"+c.Waiting+v.Query()) // hỏi lại cổng, không chỉ tải lại trang
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -216,6 +245,8 @@ func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int
 		s.log.Error("render trang thanh toán lỗi", "err", err)
 	}
 }
+
+const popupCookie = "pgw_popup"
 
 func (s *server) startPayment(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -233,6 +264,11 @@ func (s *server) startPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	if to == "" {
 		to = "/pay/" + id
+	}
+	if r.URL.Query().Get("embed") == "popup" {
+		// Tab này do cửa sổ thanh toán mở ra. Nhớ lại để trả xong thì mời khách đóng tab, thay vì mở trang của
+		// merchant thêm một lần nữa. Mất cookie cũng không sao.
+		http.SetCookie(w, &http.Cookie{Name: popupCookie, Value: id, Path: "/return/", MaxAge: 3600, HttpOnly: true, Secure: s.svc.HTTPS(), SameSite: http.SameSiteLaxMode})
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

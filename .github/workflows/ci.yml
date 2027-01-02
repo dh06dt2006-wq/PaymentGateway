@@ -61,17 +61,52 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false }
       - name: SDK và ứng dụng mẫu
-        run: scripts/test-php.sh
+        run: |
+          php sdk/php/tests/run.php
+          scripts/test-sdk.sh php
       - name: PHP cũ nhất được hỗ trợ
         run: |
           docker run --rm -v "$PWD:/w:ro" -w /w php:7.4-cli-alpine@sha256:0d67d81f60f4a400f1b68e3a41e910c98c5e08f49e515f6855561a0f24d37852 sh -euc '
             php sdk/php/tests/run.php
             find sdk plugins examples/php -name "*.php" | while read -r f; do php -l "$f" >/dev/null; done'
-      - name: Đóng gói lặp lại được
+
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - name: Node
+        run: docker run --rm -v "$PWD:/w" -w /w/sdk/node node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 sh -c 'npm ci --ignore-scripts && npm test'
+      - name: Node cũ nhất được hỗ trợ
+        run: docker run --rm -v "$PWD:/w:ro" -w /w node:18-alpine@sha256:8d6421d663b4c28fd3ebc498332f249011d118945588d0a35cb9bc4b8ca09d9e node --test sdk/node/test/sdk.test.js
+      - name: Python
         run: |
-          scripts/package-php.sh 0.0.1 "$RUNNER_TEMP/a"
-          scripts/package-php.sh 0.0.1 "$RUNNER_TEMP/b"
+          pipx install coverage==7.6.10
+          cd sdk/python
+          coverage run -m unittest discover -s tests
+          coverage report
+      - name: Python cũ nhất được hỗ trợ
+        run: docker run --rm -v "$PWD:/w:ro" -w /w python:3.9-alpine@sha256:c99b6eb43b3ac4d750db3d6e8b22268d5ea9a99deead7218ce3deda7f2ca029c python -B -m unittest discover -s sdk/python/tests
+      - name: Ứng dụng mẫu qua bộ kiểm thử chung
+        run: scripts/test-sdk.sh node python
+      - name: Cửa sổ thanh toán trong trình duyệt
+        run: |
+          docker run -d --rm --name pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          timeout 60 sh -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
+          PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright-core" BROWSER_CHANNEL=chrome \
+          TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/test-popup.sh
+      - name: Đóng gói lặp lại được và cài được
+        run: |
+          scripts/package-sdk.sh 0.0.1 "$RUNNER_TEMP/a"
+          scripts/package-sdk.sh 0.0.1 "$RUNNER_TEMP/b"
           diff -r "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          npm init -y >/dev/null && npm install --ignore-scripts ../a/paymentgateway-node-0.0.1.tgz
+          node --input-type=module -e "import { Client } from '@paymentgateway/sdk'; new Client('https://a.example', 'pgs_A_b')"
+          python3 -m venv v && v/bin/pip install -q ../a/paymentgateway-python-0.0.1.tar.gz
+          v/bin/python -c "import paymentgateway as p; p.Client('https://a.example', 'pgs_A_b')"
 
   woocommerce: # cũ nhất được hỗ trợ và mới nhất đã thử
     runs-on: ubuntu-24.04
@@ -98,5 +133,5 @@ jobs:
           curl -fsSL -o woo.zip "https://downloads.wordpress.org/plugin/woocommerce.$WOO.zip"
           echo "$WOO_SHA256  woo.zip" | sha256sum -c
           docker buildx build --load -t pgw:ci .
-          scripts/package-php.sh 0.0.1 dist
+          scripts/package-sdk.sh 0.0.1 dist
           plugins/woocommerce/tests/run.sh dist/paymentgateway-woocommerce-0.0.1.zip pgw:ci "$WORDPRESS" woo.zip
