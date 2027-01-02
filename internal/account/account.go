@@ -68,7 +68,6 @@ type Merchant struct {
 	Code, Name  string
 	Enabled     bool
 	Role        Role       // quyền của người đang xem
-	Wallet      bool       // chế độ giữ số dư
 	SupportEnds *time.Time // khác nil: vào bằng quyền hỗ trợ tạm thời
 }
 
@@ -327,7 +326,7 @@ func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bo
 }
 
 func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
-	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), m.wallet_enabled, CASE WHEN mu.role IS NULL THEN g.expires_at END
+	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END
 		FROM merchants m LEFT JOIN merchant_users mu ON mu.merchant_id = m.id AND mu.user_id = $1
 		LEFT JOIN support_grants g ON $2 AND g.merchant_id = m.id AND g.revoked_at IS NULL AND g.expires_at > now()
 		WHERE (mu.role IS NOT NULL OR g.role IS NOT NULL) AND ($3 = '' OR m.code = $3) ORDER BY m.name, m.id`, u.ID, u.IsPlatformAdmin, code)
@@ -343,7 +342,7 @@ func (s *Service) AllMerchants(ctx context.Context, u User) ([]Merchant, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := s.db.Query(store.System(ctx), `SELECT id, code, name, enabled, '', wallet_enabled, NULL::timestamptz FROM merchants ORDER BY name, id`)
+	rows, _ := s.db.Query(store.System(ctx), `SELECT id, code, name, enabled, '', NULL::timestamptz FROM merchants ORDER BY name, id`)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Merchant])
 	for i := range all {
 		for _, m := range mine {

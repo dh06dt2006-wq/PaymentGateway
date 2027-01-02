@@ -57,9 +57,6 @@ func TestZaloPayFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		t.Fatal(err)
-	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "zalopay", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"app_id": "7", "key1": "K1", "key2": "K2", "endpoint": "https://sb-openapi.zalopay.vn"}})
@@ -86,7 +83,7 @@ func TestZaloPayFlow(t *testing.T) {
 		}
 		return out.ReturnCode
 	}
-	r1, r2, r3, r4 := m.topup("r1", 100_000), m.topup("r2", 50_000), m.topup("r3", 7000), m.topup("r4", 8000)
+	r1, r2, r3, r4 := m.buy("r1", 100_000), m.buy("r2", 50_000), m.buy("r3", 7000), m.buy("r4", 8000)
 	for i, c := range []struct {
 		ref    string
 		amount int

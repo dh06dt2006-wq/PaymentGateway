@@ -2259,8 +2259,8 @@
           "request_id",
           "account_ref",
           "card_id",
-          "type",
-          "amount"
+          "amount",
+          "every"
         ],
         "properties": {
           "request_id": {
@@ -2276,11 +2276,10 @@
           },
           "type": {
             "type": "string",
-            "description": "schedule: trừ theo lịch. threshold chỉ dùng khi merchant bật chế độ giữ số dư.",
             "enum": [
-              "schedule",
-              "threshold"
-            ]
+              "schedule"
+            ],
+            "description": "Không bắt buộc. Hiện chỉ có trừ theo lịch."
           },
           "amount": {
             "type": "integer",
@@ -2304,18 +2303,6 @@
           "credit": {
             "type": "boolean",
             "description": "Mỗi kỳ đổi ra credit theo quy tắc lúc đó."
-          },
-          "threshold": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Chỉ cho loại threshold."
-          },
-          "max_per_day": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Chỉ cho loại threshold.",
-            "minimum": 1,
-            "maximum": 24
           }
         }
       },
@@ -2329,6 +2316,7 @@
           "type",
           "amount",
           "currency",
+          "every",
           "start_at",
           "status",
           "failures",
@@ -2363,10 +2351,6 @@
               "USD"
             ]
           },
-          "threshold": {
-            "type": "integer",
-            "format": "int64"
-          },
           "every": {
             "type": "string"
           },
@@ -2374,10 +2358,6 @@
             "type": "string",
             "format": "date-time",
             "description": "Mốc của lịch."
-          },
-          "max_per_day": {
-            "type": "integer",
-            "format": "int64"
           },
           "status": {
             "type": "string"

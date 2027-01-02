@@ -58,9 +58,6 @@ func TestMoMoFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		t.Fatal(err)
-	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "momo", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"partner_code": "P", "access_key": "A", "secret_key": "S", "endpoint": "https://test-payment.momo.vn"}})
@@ -81,7 +78,7 @@ func TestMoMoFlow(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	r1, r2, r3, r4 := m.topup("r1", 100_000), m.topup("r2", 50_000), m.topup("r3", 8000), m.topup("r4", 7000)
+	r1, r2, r3, r4 := m.buy("r1", 100_000), m.buy("r2", 50_000), m.buy("r3", 8000), m.buy("r4", 7000)
 	for i, c := range []struct {
 		ref          string
 		amount, code int

@@ -26,8 +26,8 @@ type Transaction struct {
 	Currency, Description, ReturnURL, Status      string
 	FailureReason, ProviderOrderID, ProviderTxnID string
 	PayURL, QRData                                string
-	CardUID, AutopayUID                           string // rỗng nếu khách tự thanh toán
-	PaymentUID, PaymentReturnURL, PaymentFlow     string // rỗng: nạp số dư
+	CardUID, AutopayUID                           string // rỗng nếu khách tự thanh toán; AutopayUID chỉ có ở dữ liệu cũ
+	PaymentUID, PaymentReturnURL, PaymentFlow     string // rỗng: khoản nạp số dư có từ trước khi bỏ ví
 	paymentID                                     int64
 	card                                          gateway.Card
 	ExpiresAt, CreatedAt                          time.Time
@@ -51,21 +51,16 @@ func scanTx(row pgx.Row) (t Transaction, err error) {
 	return t, err
 }
 
-type TopupRequest struct {
-	RequestID   string `json:"request_id"`
-	AccountRef  string `json:"account_ref"`
-	Channel     string `json:"channel"`
-	Amount      int64  `json:"amount"`
-	Description string `json:"description"`
-	ReturnURL   string `json:"return_url"`
-	ClientIP    string `json:"client_ip"`
-	CardID      string `json:"card_id"` // trừ ngay thẻ đã lưu, không cần khách thao tác
-
-	autopayID int64
-	paymentID int64 // lần thử của một thanh toán: không cộng vào ví
+// attempt là một lần thử của một thanh toán, qua một kênh.
+type attempt struct {
+	RequestID, AccountRef, Channel string
+	Amount                         int64
+	Description, ClientIP          string
+	CardID                         string // trừ ngay thẻ đã lưu, không cần khách thao tác
+	paymentID                      int64
 }
 
-// autopayPrefix dành riêng cho request_id của các lượt tự nạp.
+// autopayPrefix dành riêng cho request_id của các kỳ trừ thẻ theo lịch.
 const autopayPrefix = "autopay:"
 
 func checkText(name, v string, max int, required bool) error {
@@ -89,9 +84,9 @@ func checkReturnURL(raw string) error {
 	return nil
 }
 
-func (r *TopupRequest) validate() error {
-	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, r.paymentID == 0),
-		checkText("channel", r.Channel, 50, true), checkText("description", r.Description, 200, false), checkReturnURL(r.ReturnURL)); err != nil {
+func (r *attempt) validate() error {
+	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, false),
+		checkText("channel", r.Channel, 50, true), checkText("description", r.Description, 200, false)); err != nil {
 		return errf(CodeInvalid, "%s", err.Error())
 	}
 	if r.ClientIP == "" {
@@ -112,23 +107,12 @@ func newRef(now time.Time) string {
 	return now.In(vnTime).Format("060102") + fmt.Sprintf("%09d", n)
 }
 
-// CreateTopup tạo giao dịch và lấy link thanh toán. created=false nghĩa là
-// request_id đã có và giao dịch cũ được trả lại.
-func (s *Service) CreateTopup(ctx context.Context, caller Caller, r TopupRequest) (t Transaction, created bool, err error) {
-	if r.autopayID == 0 && (strings.HasPrefix(r.RequestID, autopayPrefix) || strings.HasPrefix(r.RequestID, attemptPrefix)) {
-		return t, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q hoặc %q", autopayPrefix, attemptPrefix)
-	}
-	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL, false); err != nil {
-		return t, false, err
-	}
-	return s.createTx(ctx, caller, r)
-}
-
-// createTx dùng chung cho nạp số dư và cho từng lần thử của một thanh toán.
-func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (t Transaction, created bool, err error) {
+// createTx tạo giao dịch rồi trừ thẻ hoặc lấy link của cổng. created=false nghĩa là request_id đã có và
+// giao dịch cũ được trả lại.
+func (s *Service) createTx(ctx context.Context, merchantID int64, r attempt) (t Transaction, created bool, err error) {
 	var card Card
 	if r.CardID != "" {
-		if card, err = s.GetCard(ctx, caller.MerchantID, r.CardID); err != nil {
+		if card, err = s.GetCard(ctx, merchantID, r.CardID); err != nil {
 			return t, false, err
 		}
 		if card.AccountRef != r.AccountRef {
@@ -145,10 +129,10 @@ func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (
 		return t, false, err
 	}
 	// Tra trước: gửi lại vẫn phải nhận giao dịch cũ dù kênh vừa bị tắt.
-	if t, err := s.existing(ctx, caller.MerchantID, r); err == nil || !IsCode(err, CodeNotFound) {
+	if t, err := s.existing(ctx, merchantID, r); err == nil || !IsCode(err, CodeNotFound) {
 		return t, false, err
 	}
-	ch, err := s.channel(ctx, `merchant_id=$1 AND code=$2`, caller.MerchantID, r.Channel)
+	ch, err := s.channel(ctx, `merchant_id=$1 AND code=$2`, merchantID, r.Channel)
 	if err != nil {
 		return t, false, err
 	}
@@ -176,26 +160,19 @@ func (s *Service) createTx(ctx context.Context, caller Caller, r TopupRequest) (
 	var id int64
 	for attempt := 0; ; attempt++ {
 		req.Ref = newRef(now)
-		err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-			if r.CardID != "" && r.paymentID == 0 { // thanh toán đã tính hạn mức lúc tạo
-				if err := chargeLimit(ctx, tx, caller, ch.Currency, r.Amount); err != nil {
-					return err
-				}
-			}
-			return tx.QueryRow(ctx, `INSERT INTO transactions (merchant_id, api_key_id, channel_id, ref, request_id,
-			account_ref, amount, currency, description, return_url, expires_at, created_at, card_id, autopay_id, payment_id)
-			VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13::bigint,0),nullif($14::bigint,0),nullif($15::bigint,0))
+		err = s.db.QueryRow(ctx, `INSERT INTO transactions (merchant_id, channel_id, ref, request_id,
+			account_ref, amount, currency, description, expires_at, created_at, card_id, payment_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11::bigint,0),$12)
 			ON CONFLICT ON CONSTRAINT transactions_request_key DO NOTHING RETURNING id`,
-				caller.MerchantID, caller.APIKeyID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
-				r.Description, r.ReturnURL, req.ExpiresAt, now, card.ID, r.autopayID, r.paymentID).Scan(&id)
-		})
+			merchantID, ch.ID, req.Ref, r.RequestID, r.AccountRef, r.Amount, ch.Currency,
+			r.Description, req.ExpiresAt, now, card.ID, r.paymentID).Scan(&id)
 		if uniqueViolation(err, "transactions_ref_key") && attempt < 5 {
 			continue
 		}
 		break
 	}
 	if errors.Is(err, pgx.ErrNoRows) { // request khác cùng request_id vừa thắng
-		t, err = s.existing(ctx, caller.MerchantID, r)
+		t, err = s.existing(ctx, merchantID, r)
 		return t, false, err
 	}
 	if err != nil {
@@ -276,13 +253,13 @@ func (s *Service) markCreateFailed(ctx context.Context, id int64, cause error) e
 	})
 }
 
-func (s *Service) existing(ctx context.Context, merchantID int64, r TopupRequest) (Transaction, error) {
+func (s *Service) existing(ctx context.Context, merchantID int64, r attempt) (Transaction, error) {
 	t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.merchant_id=$1 AND t.request_id=$2`, merchantID, r.RequestID))
 	if err != nil {
 		return t, err
 	}
 	if t.ChannelCode != r.Channel || t.AccountRef != r.AccountRef || t.Amount != r.Amount ||
-		t.Description != r.Description || t.ReturnURL != r.ReturnURL || t.CardUID != r.CardID {
+		t.Description != r.Description || t.CardUID != r.CardID {
 		return Transaction{}, errf(CodeConflict, "request_id đã dùng cho một yêu cầu khác")
 	}
 	return t, nil
@@ -318,19 +295,6 @@ func (s *Service) ListTransactions(ctx context.Context, merchantID int64, f Filt
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
-}
-
-type Balance struct {
-	Currency string `json:"currency"`
-	Balance  int64  `json:"balance"`
-}
-
-func (s *Service) Balances(ctx context.Context, merchantID int64, account string) ([]Balance, error) {
-	rows, err := s.db.Query(ctx, `SELECT currency, balance FROM wallets WHERE merchant_id=$1 AND account_ref=$2 ORDER BY currency`, merchantID, account)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Balance])
 }
 
 // IsCode cho biết err có phải lỗi nghiệp vụ mang mã code hay không.

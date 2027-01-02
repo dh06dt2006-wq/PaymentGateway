@@ -54,9 +54,9 @@ func (s *Service) ResolveReview(ctx context.Context, by audit.Actor, merchantID 
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		t := Transaction{Ref: ref}
-		err := tx.QueryRow(ctx, `SELECT id, status, account_ref, currency, paid_amount, paid_currency, coalesce(payment_id,0) FROM transactions
+		err := tx.QueryRow(ctx, `SELECT id, status, currency, paid_amount, paid_currency FROM transactions
 			WHERE merchant_id=$1 AND ref=$2 FOR UPDATE`, merchantID, ref).
-			Scan(&t.ID, &t.Status, &t.AccountRef, &t.Currency, &t.PaidAmount, &t.PaidCurrency, &t.paymentID)
+			Scan(&t.ID, &t.Status, &t.Currency, &t.PaidAmount, &t.PaidCurrency)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errf(CodeNotFound, "không có giao dịch này")
 		}
@@ -82,11 +82,6 @@ func (s *Service) ResolveReview(ctx context.Context, by audit.Actor, merchantID 
 		if _, err := tx.Exec(ctx, `UPDATE transactions SET status='paid', failure_reason='', paid_at=now(), updated_at=now() WHERE id=$1`, t.ID); err != nil {
 			return err
 		}
-		if t.paymentID == 0 {
-			if err := credit(ctx, tx, merchantID, t.ID, t.AccountRef, t.Currency, *t.PaidAmount); err != nil {
-				return err
-			}
-		}
 		if err := s.addEvent(ctx, tx, t.ID, "review", "paid", source, note); err != nil {
 			return err
 		}
@@ -104,14 +99,9 @@ type (
 		Payload string
 		At      time.Time
 	}
-	Ledger struct {
-		Amount, BalanceAfter int64
-		At                   time.Time
-	}
 	Detail struct {
 		Events   []Event
 		Webhooks []WebhookLog
-		Ledger   []Ledger
 	}
 )
 
@@ -123,17 +113,19 @@ func (s *Service) TransactionDetail(ctx context.Context, t Transaction) (d Detai
 	}
 	// Lọc cả theo kênh: webhook của kênh khác có thể mang cùng ref.
 	rows, _ = s.db.Query(ctx, `SELECT outcome, payload, created_at FROM webhook_events WHERE channel_id=$1 AND ref=$2 AND ref <> '' ORDER BY id DESC LIMIT 50`, t.ChannelID, t.Ref)
-	if d.Webhooks, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WebhookLog]); err != nil {
-		return d, err
-	}
-	rows, _ = s.db.Query(ctx, `SELECT amount, balance_after, created_at FROM ledger_entries WHERE transaction_id=$1`, t.ID)
-	d.Ledger, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Ledger])
+	d.Webhooks, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WebhookLog])
 	return d, err
+}
+
+// Total là tổng tiền của một loại tiền tệ.
+type Total struct {
+	Currency string
+	Amount   int64
 }
 
 type Summary struct {
 	Review, Pending, PaidToday int64
-	Amounts                    []Balance // tổng đã thu hôm nay theo tiền tệ
+	Amounts                    []Total // tổng đã thu hôm nay theo tiền tệ
 }
 
 // Today tóm tắt tình hình từ 0 giờ theo giờ Việt Nam.
@@ -146,9 +138,9 @@ func (s *Service) Today(ctx context.Context, merchantID int64) (sum Summary, err
 	}
 	rows, _ := s.db.Query(ctx, `SELECT paid_currency, sum(paid_amount)::bigint, count(*) FROM transactions
 		WHERE merchant_id=$1 AND status='paid' AND paid_at >= $2 GROUP BY paid_currency ORDER BY paid_currency`, merchantID, from)
-	var b Balance
+	var b Total
 	var n int64
-	_, err = pgx.ForEachRow(rows, []any{&b.Currency, &b.Balance, &n}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&b.Currency, &b.Amount, &n}, func() error {
 		sum.Amounts, sum.PaidToday = append(sum.Amounts, b), sum.PaidToday+n
 		return nil
 	})

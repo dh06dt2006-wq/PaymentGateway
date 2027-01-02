@@ -10,8 +10,8 @@ import (
 )
 
 type autopayForm struct {
-	RequestID, CardID, Amount, When, Threshold, MaxPerDay, Start string
-	Credit                                                       bool
+	RequestID, CardID, Amount, Every, Start string
+	Credit                                  bool
 }
 
 type autopayData struct {
@@ -23,7 +23,7 @@ type autopayData struct {
 }
 
 func (u *ui) autopay(w http.ResponseWriter, r *http.Request, p page) {
-	u.showAutopay(w, r, p, autopayForm{MaxPerDay: "3"})
+	u.showAutopay(w, r, p, autopayForm{})
 }
 
 func (u *ui) showAutopay(w http.ResponseWriter, r *http.Request, p page, f autopayForm) {
@@ -49,30 +49,23 @@ func (u *ui) showAutopay(w http.ResponseWriter, r *http.Request, p page, f autop
 }
 
 func (u *ui) createAutopay(w http.ResponseWriter, r *http.Request, p page) {
-	f := autopayForm{r.PostFormValue("request_id"), r.PostFormValue("card"), r.PostFormValue("amount"), r.PostFormValue("when"),
-		r.PostFormValue("threshold"), r.PostFormValue("max_per_day"), r.PostFormValue("start"), r.PostFormValue("credit") == "1"}
+	f := autopayForm{r.PostFormValue("request_id"), r.PostFormValue("card"), r.PostFormValue("amount"), r.PostFormValue("every"),
+		r.PostFormValue("start"), r.PostFormValue("credit") == "1"}
 	k, err := u.svc.GetCard(r.Context(), p.Merchant.ID, f.CardID)
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
-	q := payment.AutopayRequest{RequestID: f.RequestID, AccountRef: k.AccountRef, CardID: k.UID, Credit: f.Credit}
+	q := payment.AutopayRequest{RequestID: f.RequestID, AccountRef: k.AccountRef, CardID: k.UID, Every: f.Every, Credit: f.Credit}
 	q.Amount, _ = strconv.ParseInt(f.Amount, 10, 64) // sai thì bằng 0 và bị từ chối bên dưới
-	if f.When == payment.TypeThreshold {
-		q.Type = payment.TypeThreshold
-		q.Threshold, _ = strconv.ParseInt(f.Threshold, 10, 64)
-		q.MaxPerDay, _ = strconv.Atoi(f.MaxPerDay)
-	} else {
-		q.Type, q.Every = payment.TypeSchedule, f.When
-		if f.Start != "" {
-			t, err := time.ParseInLocation("2006-01-02T15:04", f.Start, vnTime)
-			if err != nil {
-				p.Err = "Thời điểm lần đầu không hợp lệ."
-				u.showAutopay(w, r, p, f)
-				return
-			}
-			q.StartAt = &t
+	if f.Start != "" {
+		t, err := time.ParseInLocation("2006-01-02T15:04", f.Start, vnTime)
+		if err != nil {
+			p.Err = "Thời điểm lần đầu không hợp lệ."
+			u.showAutopay(w, r, p, f)
+			return
 		}
+		q.StartAt = &t
 	}
 	if _, _, err := u.svc.CreateAutopay(r.Context(), p.User.Actor(), payment.Caller{MerchantID: p.Merchant.ID}, q); err != nil {
 		var ok bool

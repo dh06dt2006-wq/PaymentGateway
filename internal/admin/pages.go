@@ -512,7 +512,7 @@ func (u *ui) editChannel(w http.ResponseWriter, r *http.Request, p page) {
 
 type keyForm struct {
 	Name, IPs, LimitVND, LimitUSD, Days string
-	Bearer, Charge, Wallet, Refund      bool
+	Bearer, Charge, Refund              bool
 	RefundVND, RefundUSD                string
 }
 
@@ -529,9 +529,6 @@ func (f keyForm) request() (n payment.NewAPIKey, err error) {
 		if n.RefundLimits, err = dailyLimits(f.RefundVND, f.RefundUSD); err != nil {
 			return n, err
 		}
-	}
-	if f.Wallet {
-		n.Scopes = append(n.Scopes, payment.ScopeWallet)
 	}
 	days, err := strconv.Atoi(f.Days)
 	if err != nil || days < 0 || days > 3650 {
@@ -564,7 +561,7 @@ func (u *ui) keys(w http.ResponseWriter, r *http.Request, p page) {
 	var err error
 	if r.Method == http.MethodPost {
 		v := r.PostFormValue
-		d.Form = keyForm{v("name"), v("ips"), v("limit_vnd"), v("limit_usd"), v("days"), v("bearer") == "1", v("charge") == "1", v("wallet") == "1" && p.Merchant.Wallet, v("refund") == "1", v("refund_vnd"), v("refund_usd")}
+		d.Form = keyForm{v("name"), v("ips"), v("limit_vnd"), v("limit_usd"), v("days"), v("bearer") == "1", v("charge") == "1", v("refund") == "1", v("refund_vnd"), v("refund_usd")}
 		n, err := d.Form.request()
 		if err == nil {
 			d.NewKey, err = u.svc.CreateAPIKey(r.Context(), p.User.Actor(), p.Merchant.ID, n)

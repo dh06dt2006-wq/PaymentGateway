@@ -60,9 +60,6 @@ func TestStripeFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		t.Fatal(err)
-	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "stripe", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"secret_key": "sk_test_a", "webhook_secret": "whsec_a"}})
@@ -85,7 +82,7 @@ func TestStripeFlow(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	r1, r2, r3, r4 := m.topup("r1", 100_000), m.topup("r2", 50_000), m.topup("r3", 7000), m.topup("r4", 8000)
+	r1, r2, r3, r4 := m.buy("r1", 100_000), m.buy("r2", 50_000), m.buy("r3", 7000), m.buy("r4", 8000)
 	for i, c := range []struct {
 		typ, object, secret string
 		code                int

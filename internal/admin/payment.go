@@ -236,12 +236,6 @@ func (u *ui) setIntegration(w http.ResponseWriter, r *http.Request, p page) {
 		err = u.svc.RemoveCreditRule(ctx, by, id, r.PostFormValue("currency"))
 	case "embed":
 		err = u.svc.SetEmbed(ctx, by, id, r.PostFormValue("on") == "1")
-	case "wallet":
-		if !p.User.IsPlatformAdmin {
-			u.notFound(w, r, p)
-			return
-		}
-		err = u.svc.SetWallet(ctx, by, id, r.PostFormValue("on") == "1")
 	default:
 		u.notFound(w, r, p)
 		return

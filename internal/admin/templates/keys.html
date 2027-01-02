@@ -32,7 +32,6 @@
     <div class="pair"><label>Tối đa mỗi ngày, VND <input name="limit_vnd" value="{{$f.LimitVND}}" inputmode="numeric" pattern="[0-9]*"></label>
     <label>Tối đa mỗi ngày, cent USD <input name="limit_usd" value="{{$f.LimitUSD}}" inputmode="numeric" pattern="[0-9]*"></label></div>
   </fieldset>
-  {{if .Merchant.Wallet}}<label class="check"><input type="checkbox" name="wallet" value="1" {{if $f.Wallet}}checked{{end}}> Cho key này nạp, trừ và hoàn số dư</label>{{end}}
   <label class="check"><input type="checkbox" name="bearer" value="1" {{if $f.Bearer}}checked{{end}}> Gửi thẳng key thay vì ký từng yêu cầu</label>
   <small>Kém an toàn hơn: ai đọc được một yêu cầu là dùng được key. Chỉ chọn khi hệ thống của bạn không ký được.</small>
   <div><button>Tạo API key</button></div>

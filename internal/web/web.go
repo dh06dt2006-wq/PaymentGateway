@@ -140,13 +140,8 @@ func (s *server) api() []apiRoute {
 		{"DELETE /api/v1/connection", payment.ScopeRead, s.disconnect},
 		{"POST /api/v1/credit_quotes", payment.ScopeCheckout, s.quoteCredit},
 		{"GET /api/v1/credit_rules", payment.ScopeCheckout, s.creditRules},
-		{"POST /api/v1/topups", payment.ScopeWallet, wallet(s.createTopup)},
-		{"GET /api/v1/topups/{ref}", payment.ScopeRead, whole(s.getTopup)},
 		{"GET /api/v1/transactions", payment.ScopeRead, whole(s.listTransactions)},
 		{"GET /api/v1/channels", payment.ScopeRead, s.listChannels},
-		{"GET /api/v1/wallets/{account}", payment.ScopeWallet, wallet(s.getWallet)},
-		{"POST /api/v1/wallets/{account}/debits", payment.ScopeWallet, wallet(s.debitWallet)},
-		{"POST /api/v1/wallets/{account}/refunds", payment.ScopeWallet, wallet(s.refundDebit)},
 		{"POST /api/v1/cards", payment.ScopeCharge, s.setupCard},
 		{"GET /api/v1/cards", payment.ScopeCharge, s.listCards},
 		{"GET /api/v1/cards/{id}", payment.ScopeCharge, s.getCard},
@@ -178,16 +173,6 @@ func whole(next apiFunc) apiFunc {
 }
 
 type apiFunc func(w http.ResponseWriter, r *http.Request, c payment.Caller) error
-
-// wallet chặn các API giữ số dư khi merchant chưa được bật chế độ này.
-func wallet(next apiFunc) apiFunc {
-	return func(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-		if !c.Wallet {
-			return &payment.Error{Code: payment.CodeFeatureOff, Message: "dịch vụ không giữ số dư; hãy dùng /api/v1/payments"}
-		}
-		return next(w, r, c)
-	}
-}
 
 // auth xác thực, kiểm tra quyền scope (rỗng: hàm xử lý tự kiểm tra) và giới hạn tốc độ rồi mới gọi next.
 func (s *server) auth(scope string, next apiFunc) http.HandlerFunc {
@@ -237,14 +222,14 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, err error) {
 	switch pe.Code {
 	case payment.CodeNotFound:
 		status = http.StatusNotFound
-	case payment.CodeConflict, payment.CodeBalance, payment.CodeRefundExceeds, payment.CodeRefundOverPaid, payment.CodeNotRefundable:
+	case payment.CodeConflict, payment.CodeRefundOverPaid, payment.CodeNotRefundable:
 		status = http.StatusConflict
 	case payment.CodeUnauthorized:
 		status = http.StatusUnauthorized
 	case payment.CodeRate:
 		w.Header().Set("Retry-After", "1")
 		status = http.StatusTooManyRequests
-	case payment.CodeFeatureOff, payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
+	case payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
 		status = http.StatusForbidden
 	case payment.CodeProvider:
 		status = http.StatusBadGateway
@@ -279,31 +264,6 @@ func createdStatus(created bool) int {
 		return http.StatusCreated
 	}
 	return http.StatusOK
-}
-
-func (s *server) createTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	var req payment.TopupRequest
-	if err := decode(w, r, &req); err != nil {
-		return err
-	}
-	if req.CardID != "" {
-		if err := c.Require(payment.ScopeCharge); err != nil {
-			return err
-		}
-	}
-	t, created, err := s.svc.CreateTopup(r.Context(), c, req)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, createdStatus(created), t.View())
-}
-
-func (s *server) getTopup(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	t, err := s.svc.GetTransaction(r.Context(), c.MerchantID, r.PathValue("ref"))
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, t.View())
 }
 
 func (s *server) listTransactions(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
@@ -357,18 +317,6 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, c payment.
 	return writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
-func (s *server) getWallet(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	acc := r.PathValue("account")
-	b, err := s.svc.Balances(r.Context(), c.MerchantID, acc)
-	if err != nil {
-		return err
-	}
-	if b == nil {
-		b = []payment.Balance{}
-	}
-	return writeJSON(w, http.StatusOK, map[string]any{"account_ref": acc, "balances": b})
-}
-
 func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
 	if err != nil {
@@ -388,9 +336,6 @@ var returnPage = template.Must(template.New("").Parse(`<!doctype html><html lang
 <meta name="viewport" content="width=device-width"><title>Kết quả thanh toán</title>
 <body style="font-family:system-ui;max-width:26rem;margin:3rem auto;padding:0 1rem">
 <h1>{{.Label}}</h1><p>Mã {{.ID}}</p>`))
-
-var statusLabels = map[string]string{"paid": "Nạp tiền thành công", "pending": "Đang chờ xác nhận",
-	"failed": "Thanh toán không thành công", "expired": "Giao dịch đã hết hạn", "review": "Giao dịch đang được kiểm tra"}
 
 var paymentLabels = map[string]string{"paid": "Đã thanh toán", "pending": "Đang chờ xác nhận",
 	"failed": "Thanh toán không thành công", "expired": "Đã hết hạn thanh toán", "review": "Khoản tiền đang được kiểm tra"}
@@ -423,7 +368,7 @@ func (s *server) returned(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
-	back(w, r, t.ReturnURL, "ref", t.Ref, t.Status, statusLabels[t.Status])
+	back(w, r, t.ReturnURL, "ref", t.Ref, t.Status, paymentLabels[t.Status])
 }
 
 // back đưa khách về trang của merchant, hoặc hiện kết quả nếu merchant không đặt URL.

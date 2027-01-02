@@ -77,7 +77,6 @@ func setup(t *testing.T) *env {
 	for _, code := range []string{"a", "b"} {
 		id, err := e.svc.CreateMerchant(e.ctx, audit.CLI, code, "Shop "+code, "")
 		e.must(err)
-		e.must(e.svc.SetWallet(e.ctx, audit.CLI, id, true))
 		_, err = e.svc.CreateChannel(e.ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "mock", Currency: "VND",
 			MinAmount: 1, MaxAmount: 1e9, Config: map[string]string{"secret": hookSecret}})
 		e.must(err)
@@ -158,11 +157,13 @@ func (b *browser) post(path string, kv ...string) (int, string) {
 	return b.read(b.c.PostForm(b.url+path, f))
 }
 
-func (e *env) topup(merchant, reqID string, amount int64) string {
+// buy tạo một thanh toán trả thẳng qua kênh main và trả mã giao dịch ở cổng.
+func (e *env) buy(merchant, reqID string, amount int64) (ref string) {
 	e.Helper()
-	t, _, err := e.svc.CreateTopup(e.ctx, e.keys[merchant], payment.TopupRequest{RequestID: reqID, AccountRef: "=cmd()", Channel: "main", Amount: amount})
+	p, _, err := e.svc.CreatePayment(e.ctx, e.keys[merchant], payment.PaymentRequest{RequestID: reqID, AccountRef: "=cmd()", Channel: "main", Flow: payment.FlowDirect, Amount: amount, Currency: "VND"})
 	e.must(err)
-	return t.Ref
+	e.must(e.db.QueryRow(e.ctx, `SELECT ref FROM transactions WHERE payment_id=(SELECT id FROM payments WHERE uid=$1)`, p.UID).Scan(&ref))
+	return ref
 }
 
 func (e *env) pay(merchant, ref string, amount int64, cur string) {
@@ -174,24 +175,21 @@ func (e *env) pay(merchant, ref string, amount int64, cur string) {
 	e.svc.HandleWebhook(context.Background(), uid, gateway.WebhookRequest{Header: h, Body: b})
 }
 
-func (e *env) check(merchant, ref, status string, balance int64) {
+// check so trạng thái giao dịch và tổng tiền merchant đã thu.
+func (e *env) check(merchant, ref, status string, collected int64) {
 	e.Helper()
 	t, err := e.svc.GetTransaction(e.ctx, e.ids[merchant], ref)
 	e.must(err)
-	bs, err := e.svc.Balances(e.ctx, e.ids[merchant], "=cmd()")
-	e.must(err)
 	var got int64
-	for _, b := range bs {
-		got += b.Balance
-	}
-	if t.Status != status || got != balance {
-		e.Errorf("trạng thái %s số dư %d, muốn %s %d", t.Status, got, status, balance)
+	e.must(e.db.QueryRow(e.ctx, `SELECT coalesce(sum(paid_amount),0)::bigint FROM transactions WHERE merchant_id=$1 AND status='paid'`, e.ids[merchant]).Scan(&got))
+	if t.Status != status || got != collected {
+		e.Errorf("trạng thái %s đã thu %d, muốn %s %d", t.Status, got, status, collected)
 	}
 }
 
 func TestRolesAndIsolation(t *testing.T) {
 	e := setup(t)
-	ra, rb := e.topup("a", "r1", 1000), e.topup("b", "r1", 1000)
+	ra, rb := e.buy("a", "r1", 1000), e.buy("b", "r1", 1000)
 	users := []*browser{e.login(account.Viewer), e.login(account.Operator), e.login(account.Admin)}
 	for _, c := range []struct {
 		method, path string
@@ -215,7 +213,7 @@ func TestRolesAndIsolation(t *testing.T) {
 		{"GET", "/admin/m/b/payments", [3]int{404, 404, 404}},
 		{"GET", "/admin/m/a/integration", [3]int{403, 403, 200}},
 		{"POST", "/admin/m/a/integration/origins", [3]int{403, 403, 200}},
-		{"POST", "/admin/m/a/integration/wallet", [3]int{403, 403, 404}}, // chỉ quản trị nền tảng
+		{"POST", "/admin/m/a/integration/khong-co", [3]int{403, 403, 404}},
 		{"POST", "/admin/m/a/integration/embed", [3]int{403, 403, 200}},
 		{"GET", "/admin/m/a/links", [3]int{200, 200, 200}},
 		{"POST", "/admin/m/a/links", [3]int{403, 400, 400}}, // thiếu nội dung
@@ -271,12 +269,12 @@ func TestChannelSecrets(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "Đã lưu.") || strings.Contains(body, hookSecret) || !strings.Contains(body, "Đã thiết lập") {
 		t.Fatal(code, body)
 	}
-	ref := e.topup("a", "r1", 500)
+	ref := e.buy("a", "r1", 500)
 	e.pay("a", ref, 500, "VND") // để trống: bí mật cũ còn nguyên
 	e.check("a", ref, "paid", 500)
 
 	b.post(p, "name", "Tên mới", "min", "5", "max", "900", "enabled", "1", "cfg_secret", "khoa-moi-toanh")
-	ref2 := e.topup("a", "r2", 500)
+	ref2 := e.buy("a", "r2", 500)
 	e.pay("a", ref2, 500, "VND")
 	e.check("a", ref2, "pending", 500) // chữ ký bằng khoá cũ bị từ chối
 
@@ -301,7 +299,7 @@ func TestReview(t *testing.T) {
 	b := e.login(account.Admin)
 	path := func(ref string) string { return "/admin/m/a/t/" + ref + "/review" }
 
-	r1 := e.topup("a", "r1", 1000)
+	r1 := e.buy("a", "r1", 1000)
 	e.pay("a", r1, 700, "VND")
 	if code, _ := b.post(path(r1), "action", "approve", "note", " "); code != 400 {
 		t.Error("duyệt không cần lý do", code)
@@ -317,13 +315,13 @@ func TestReview(t *testing.T) {
 	b.post(path(r1), "action", "approve", "note", "bấm lại")
 	e.check("a", r1, "paid", 700)
 
-	r2 := e.topup("a", "r2", 1000)
+	r2 := e.buy("a", "r2", 1000)
 	e.pay("a", r2, 700, "VND")
 	b.post(path(r2), "action", "reject", "note", "đã trả lại khách")
 	e.pay("a", r2, 1000, "VND") // đã có người từ chối: webhook không mở lại
 	e.check("a", r2, "failed", 700)
 
-	r3 := e.topup("a", "r3", 1000)
+	r3 := e.buy("a", "r3", 1000)
 	e.pay("a", r3, 1000, "USD")
 	if code, _ := b.post(path(r3), "action", "approve", "note", "x"); code != 400 {
 		t.Error("duyệt được giao dịch sai tiền tệ", code)
@@ -334,7 +332,7 @@ func TestReview(t *testing.T) {
 func TestSyncAndCSV(t *testing.T) {
 	e := setup(t)
 	b := e.login(account.Operator)
-	ref := e.topup("a", "r1", 1000)
+	ref := e.buy("a", "r1", 1000)
 	e.mock.SetStatus(ref, gateway.StatusPaid, 1000)
 	if _, body := b.post("/admin/m/a/t/" + ref + "/sync"); !strings.Contains(body, "Đã hỏi lại cổng") {
 		t.Error(body)

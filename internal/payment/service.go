@@ -1,4 +1,4 @@
-// Package payment chứa nghiệp vụ lõi: tạo topup, xử lý webhook và quyết toán.
+// Package payment chứa nghiệp vụ lõi: tạo thanh toán, xử lý webhook và quyết toán.
 package payment
 
 import (
@@ -32,14 +32,11 @@ const (
 	CodeOutOfRange     = "amount_out_of_range"
 	CodeDisabled       = "channel_disabled"
 	CodeProvider       = "provider_error"
-	CodeBalance        = "insufficient_balance"
 	CodeUnauthorized   = "unauthorized"
 	CodeScope          = "insufficient_scope"
 	CodeIP             = "ip_not_allowed"
 	CodeKeyLimit       = "key_limit_exceeded"
 	CodeRate           = "rate_limited"
-	CodeFeatureOff     = "feature_disabled"
-	CodeRefundExceeds  = "refund_exceeds_debit"
 	CodeRefundOverPaid = "refund_exceeds_payment"
 	CodeNotRefundable  = "not_refundable"
 )

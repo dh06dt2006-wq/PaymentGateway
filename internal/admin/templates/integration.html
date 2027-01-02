@@ -44,9 +44,4 @@
   <small>Số tiền theo đơn vị nhỏ nhất: đồng với VND, cent với USD. Mỗi tiền tệ có một quy tắc; lưu sẽ thay quy tắc cũ. Thanh toán đã tạo giữ nguyên số credit đã khoá.</small>
   <div><button>Lưu quy tắc</button></div>
 </form>
-
-{{if .User.IsPlatformAdmin}}<h2>Chế độ giữ số dư</h2>
-<p>{{if .Merchant.Wallet}}Đang bật: hệ thống này giữ số dư của khách và cộng tiền nạp vào đó.{{else}}Đang tắt: hệ thống này chỉ làm cầu nối thanh toán, không giữ số dư nào.{{end}}</p>
-<form method="post" action="{{$b}}/wallet"><button class="plain" name="on" value="{{if .Merchant.Wallet}}0{{else}}1{{end}}">{{if .Merchant.Wallet}}Tắt giữ số dư{{else}}Bật giữ số dư{{end}}</button></form>
-<p class="hint">{{if .Merchant.Wallet}}Tắt sẽ khoá API nạp, trừ và hoàn số dư. Dữ liệu cũ không bị xoá.{{else}}Giữ tiền của khách có thể cần giấy phép. Chỉ bật khi đã hỏi luật sư.{{end}}</p>{{end}}
 {{end}}

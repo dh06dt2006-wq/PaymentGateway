@@ -27,21 +27,21 @@ type event struct {
 	ID   string `json:"event_id"`
 	Type string `json:"type"`
 	Data struct {
-		Ref        string `json:"ref"`
+		Ref        string `json:"transaction_ref"`
 		Status     string `json:"status"`
 		PaidAmount *int64 `json:"paid_amount"`
-		PayURL     string `json:"pay_url"`
 	} `json:"data"`
 }
 
 // receiver giả lập hệ thống của merchant, kiểm tra chữ ký như tài liệu hướng dẫn.
 type receiver struct {
 	*httptest.Server
-	mu     sync.Mutex
-	key    string
-	status int
-	got    []event
-	badSig int
+	mu      sync.Mutex
+	key     string
+	status  int
+	got     []event
+	badSig  int
+	reviews int
 }
 
 func newReceiver(t *testing.T) *receiver {
@@ -59,7 +59,11 @@ func newReceiver(t *testing.T) *receiver {
 		if !slices.Contains(strings.Split(sig, ","), want) || time.Since(time.Unix(ts, 0)) > time.Minute || e.ID != q.Header.Get("X-Event-Id") {
 			r.badSig++
 		}
-		r.got = append(r.got, e)
+		if e.Type == "payment.review" { // chưa phải kết quả, đếm riêng
+			r.reviews++
+		} else {
+			r.got = append(r.got, e)
+		}
 		w.WriteHeader(r.status)
 	}))
 	t.Cleanup(r.Close)
@@ -89,7 +93,7 @@ func TestWebhookDelivery(t *testing.T) {
 	e := setup(t)
 	rcv := newReceiver(t)
 	admin := e.login(account.Admin)
-	before := e.topup("a", "r0", 1000)
+	before := e.buy("a", "r0", 1000)
 	e.pay("a", before, 1000, "VND") // trước khi đặt URL: không báo
 
 	_, body := admin.post("/admin/m/a/webhook/url", "url", rcv.URL+"/hook")
@@ -101,15 +105,15 @@ func TestWebhookDelivery(t *testing.T) {
 		t.Error("khoá ký bị hiện lại")
 	}
 
-	paid := e.topup("a", "r1", 1000)
+	paid := e.buy("a", "r1", 1000)
 	e.pay("a", paid, 1000, "VND")
 	e.pay("a", paid, 1000, "VND") // webhook lặp từ cổng: chỉ báo một lần
-	short := e.topup("a", "r2", 1000)
-	e.pay("a", short, 400, "VND") // vào "cần kiểm tra": chưa báo
-	e.pay("b", e.topup("b", "r1", 1000), 1000, "VND")
+	short := e.buy("a", "r2", 1000)
+	e.pay("a", short, 400, "VND") // vào "cần kiểm tra": chưa báo đã trả
+	e.pay("b", e.buy("b", "r1", 1000), 1000, "VND")
 	e.deliver()
-	if len(rcv.got) != 1 || rcv.got[0].Type != "topup.paid" || rcv.got[0].Data.Ref != paid || rcv.got[0].Data.Status != "paid" ||
-		*rcv.got[0].Data.PaidAmount != 1000 || rcv.got[0].Data.PayURL != "" {
+	if len(rcv.got) != 1 || rcv.reviews != 1 || rcv.got[0].Type != "payment.paid" || rcv.got[0].Data.Ref != paid || rcv.got[0].Data.Status != "paid" ||
+		*rcv.got[0].Data.PaidAmount != 1000 {
 		t.Fatalf("%+v", rcv.got)
 	}
 

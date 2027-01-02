@@ -21,13 +21,12 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
-// bridge là merchant ở chế độ mặc định: không giữ số dư. Có hai kênh main và alt.
+// bridge là merchant có hai kênh main và alt, đã khai tên miền quay về và webhook.
 func bridge(t *testing.T) *merchant {
 	t.Helper()
 	m := setup(t).merchant("a")
 	ctx := store.System(context.Background())
 	for _, err := range []error{
-		m.svc.SetWallet(ctx, audit.CLI, m.id, false),
 		m.svc.SetReturnOrigins(ctx, audit.CLI, m.id, []string{"https://shop.example"}),
 	} {
 		if err != nil {
@@ -132,16 +131,7 @@ func (m *merchant) wantEvents(want ...string) payment.PaymentView {
 	return last
 }
 
-func (m *merchant) noWallet() {
-	m.Helper()
-	var n int
-	m.scan(&n, `SELECT (SELECT count(*) FROM wallets) + (SELECT count(*) FROM ledger_entries)`)
-	if n != 0 {
-		m.Error("thanh toán đơn hàng không được tạo ví hay dòng sổ cái")
-	}
-}
-
-// P1: trả tiền một đơn không sinh ví nào, credit khoá đúng lúc tạo.
+// P1: credit khoá đúng lúc tạo.
 func TestPaymentWithCredit(t *testing.T) {
 	m := bridge(t)
 	m.rule(payment.CreditConfig{PerAmount: 1000, Credits: 10, Bonuses: []payment.CreditBonus{{MinAmount: 100_000, Percent: 10}}})
@@ -183,7 +173,6 @@ func TestPaymentWithCredit(t *testing.T) {
 	if ev.ID != id || ev.Credit == nil || ev.Credit.Amount != 1100 || *ev.PaidAmount != 100_000 || ev.TransactionRef != ref || ev.CheckoutURL != "" {
 		t.Errorf("%+v", ev)
 	}
-	m.noWallet()
 	if _, _, h := m.page("/return/" + ref); h.Get("Location") != "https://shop.example/xong?a=1&payment_id="+id+"&status=paid" {
 		t.Error(h.Get("Location"))
 	}
@@ -270,19 +259,6 @@ func TestPaymentIdempotencyAndValidation(t *testing.T) {
 	}
 }
 
-// Mặc định dịch vụ không giữ số dư: các API ví phải đóng.
-func TestWalletAPIsOffByDefault(t *testing.T) {
-	m := bridge(t)
-	for path, b := range map[string]string{"/api/v1/topups": body("r1", 5000), "/api/v1/wallets/u/debits": `{}`, "/api/v1/wallets/u/refunds": `{}`} {
-		if code, out := m.call("POST", path, b); code != 403 || !strings.Contains(fmt.Sprint(out), "feature_disabled") {
-			t.Error(path, code, out)
-		}
-	}
-	if code, _ := m.call("GET", "/api/v1/wallets/u", ""); code != 403 {
-		t.Error(code)
-	}
-}
-
 // Khách thử hai kênh rồi trả cả hai: chỉ báo thành công một lần, khoản thừa báo riêng để hoàn.
 func TestPaymentPaidTwice(t *testing.T) {
 	m := bridge(t)
@@ -319,7 +295,6 @@ func TestPaymentPaidTwice(t *testing.T) {
 	if at, _ := m.svc.PaymentAttention(ctx, m.id); at.Duplicate != 0 {
 		t.Error(at)
 	}
-	m.noWallet()
 }
 
 // Khách trả xong rồi bấm quay lại chọn kênh khác khi webhook chưa tới: không được mở lần trả thứ hai.
@@ -361,7 +336,6 @@ func TestPaymentFailRetryExpireLate(t *testing.T) {
 	m.wantEvents("payment.expired")
 	m.pay(b, gateway.StatusPaid, 5000) // cổng báo muộn: tiền đã về nên vẫn phải ghi nhận
 	m.wantEvents("payment.expired", "payment.paid")
-	m.noWallet()
 }
 
 func TestPaymentWrongAmount(t *testing.T) {
@@ -406,7 +380,6 @@ func TestPaymentWrongAmount(t *testing.T) {
 	if ev := m.wantEvents("payment.review", "payment.paid", "payment.review", "payment.paid", "payment.review", "payment.failed"); ev.Status != "failed" || ev.FailureReason != "rejected" {
 		t.Errorf("%+v", ev)
 	}
-	m.noWallet()
 }
 
 func TestPaymentWithSavedCard(t *testing.T) {
@@ -448,16 +421,12 @@ func TestPaymentWithSavedCard(t *testing.T) {
 		t.Error("số lần trừ thẻ", charged)
 	}
 	m.wantEvents("card.saved", "payment.paid", "card.saved", "payment.failed", "payment.paid")
-	m.noWallet()
 }
 
 func TestScheduledPayment(t *testing.T) {
 	m := bridge(t)
 	m.rule(payment.CreditConfig{PerAmount: 1000, Credits: 10})
 	card := m.saveCard("u1", mock.CardOK)
-	if code, out := m.call("POST", "/api/v1/autopays", fmt.Sprintf(`{"request_id":"x","account_ref":"u1","card_id":%q,"type":"threshold","amount":5000,"threshold":1}`, card)); code != 403 {
-		t.Error("không giữ số dư thì không có ngưỡng", code, out)
-	}
 	uid := m.autopay("a1", "u1", card, `"type":"schedule","every":"month","amount":5000,"credit":true`)
 	m.tick()
 	m.tick()
@@ -468,7 +437,6 @@ func TestScheduledPayment(t *testing.T) {
 	m.tick()
 	m.tick()
 	m.wantEvents("card.saved", "payment.paid", "payment.paid")
-	m.noWallet()
 }
 
 func TestTrustProxies(t *testing.T) {

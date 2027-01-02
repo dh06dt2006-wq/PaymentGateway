@@ -6,11 +6,11 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 
 ## Tiến độ
 
-- [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, sổ cái, bộ quét, API, cổng giả lập
+- [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, bộ quét, API, cổng giả lập
 - [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
-- [x] **M6 Tự động nạp**: lưu thẻ, nạp định kỳ, nạp khi số dư dưới ngưỡng, trừ số dư (hiện chỉ có Stripe, chưa thử với tài khoản thật)
+- [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (hiện chỉ có Stripe, chưa thử với tài khoản thật)
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
@@ -141,9 +141,9 @@ export ADMIN_KEYS="a1:$(openssl rand -base64 32)"        # khoá riêng cho xác
 | Vai trò | Được làm |
 |---|---|
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản, trang Hệ thống. **Không vào được merchant** nếu không phải thành viên, trừ khi được cho vào hỗ trợ |
-| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn lần trừ số dư, xem nhật ký |
+| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn tiền, xem nhật ký |
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
-| Người xem | Xem và xuất giao dịch, xem và xuất lịch sử số dư, xem kết quả đối soát |
+| Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
 
 Cần người vận hành giúp thì quản trị của merchant mở quyền hỗ trợ ở tab **Thành viên**: chỉ xem hoặc vận hành, tối đa 7 ngày, gỡ được bất cứ lúc nào, và mỗi trang họ mở đều vào nhật ký của merchant. Quyền này không chạm được tới key cổng, API key, webhook hay thành viên.
 
@@ -163,7 +163,6 @@ Merchant mất hết tài khoản quản trị: người có quyền trên máy 
 | `checkout:create`, `payment:read` | Mặc định, dùng cho plugin: tạo và xem thanh toán, tính credit |
 | `payment:refund` | Hoàn tiền cho khách qua cổng đã thu. Bắt buộc có hạn mức mỗi ngày (`-refund-limit VND=…`) |
 | `card:charge` | Lưu thẻ, trừ thẻ, đặt lịch. Bắt buộc có hạn mức mỗi ngày; một lịch chỉ tính vào hạn mức của ngày đặt lịch. Đừng đặt trong plugin |
-| `wallet` | Chỉ khi bật chế độ giữ số dư |
 
 Website kết nối bằng [nút Kết nối](docs/INTEGRATION.md#nút-kết-nối) có key riêng, chỉ thấy đơn của mình, và được quản lý ở tab **Tích hợp**.
 
@@ -174,7 +173,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 1. Trong trang quản trị payOS, tạo kênh thanh toán và lấy Client ID, API Key, Checksum Key.
 2. Trong app: **Kênh thanh toán** → chọn payOS → nhập ba giá trị trên.
 3. Mở lại kênh vừa tạo, chép **URL webhook** và dán vào kênh thanh toán ở trang payOS. payOS gọi thử ngay lúc lưu, nên `PUBLIC_URL` phải là địa chỉ HTTPS truy cập được từ Internet.
-4. payOS **không có môi trường thử riêng**, nên hãy nạp một khoản tiền thật nhỏ rồi kiểm tra số dư và tab **Đối soát**.
+4. payOS **không có môi trường thử riêng**, nên hãy trả một khoản tiền thật nhỏ rồi kiểm tra trang **Thanh toán** và tab **Đối soát**.
 
 - Nội dung chuyển khoản là 9 số cuối của mã giao dịch.
 - Khách chuyển thiếu thì giao dịch vào "Cần kiểm tra" với **tổng** đã nhận. Nếu khách chuyển bù, tổng được cập nhật; người duyệt nên bấm "Đồng bộ với cổng" trước khi duyệt. Với tài khoản liên kết VietQR Pro, theo payOS, ngân hàng sẽ từ chối hoặc **hoàn tiền** khi khách chuyển sai số, nên phải kiểm tra tiền còn trong tài khoản rồi mới duyệt.
@@ -185,7 +184,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 1. Đăng ký tài khoản thử ở `https://pay.vnpaytest.vn/dev-registration`. VNPAY cấp TmnCode và HashSecret.
 2. Trong app: **Kênh thanh toán** → chọn VNPAY → nhập hai giá trị trên và hai URL. URL của môi trường thử có ghi sẵn dưới ô nhập; URL của môi trường thật do VNPAY cấp khi nghiệm thu.
 3. Mở lại kênh, chép **URL webhook** và khai báo làm **IPN URL** với VNPAY. Địa chỉ này phải là HTTPS truy cập được từ Internet.
-4. Nạp thử bằng thẻ test của VNPAY rồi kiểm tra số dư.
+4. Trả thử bằng thẻ test của VNPAY rồi kiểm tra trang **Thanh toán**.
 
 - Địa chỉ sandbox chỉ dùng được khi **không** đặt `APP_ENV=production`, để tiền thử không bị cộng như tiền thật. Hãy thử trên một bản cài riêng.
 - Mã `07` (ngân hàng đã trừ tiền nhưng VNPAY nghi ngờ gian lận): app không cộng tiền và để giao dịch chờ. Xử lý trong trang quản trị của VNPAY, sau đó mở giao dịch và bấm "Đồng bộ với cổng".
@@ -196,7 +195,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 1. Lấy **Partner Code**, **Access Key** và **Secret Key** trong trang MoMo dành cho doanh nghiệp.
 2. Trong app: **Kênh thanh toán** → chọn MoMo → nhập ba giá trị trên và địa chỉ API (có ghi sẵn dưới ô nhập).
 3. Không cần khai báo webhook: app gửi URL nhận kết quả kèm mỗi giao dịch. `PUBLIC_URL` phải là HTTPS truy cập được từ Internet.
-4. Nạp thử một khoản rồi kiểm tra số dư.
+4. Trả thử một khoản rồi kiểm tra trang **Thanh toán**.
 
 - Địa chỉ thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - Đặt mức tối thiểu và tối đa của kênh theo hợp đồng với MoMo. Ngoài mức cho phép thì MoMo từ chối và lý do nằm trong chi tiết giao dịch.
@@ -207,7 +206,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 1. Lấy **App ID**, **Key 1** và **Key 2** trong trang ZaloPay dành cho merchant.
 2. Trong app: **Kênh thanh toán** → chọn ZaloPay → nhập ba giá trị trên và địa chỉ API (có ghi sẵn dưới ô nhập).
 3. Không cần khai báo callback: app gửi URL nhận kết quả kèm mỗi giao dịch. `PUBLIC_URL` phải là HTTPS truy cập được từ Internet.
-4. Nạp thử một khoản rồi kiểm tra số dư. Thẻ thử có ở `https://docs.zalopay.vn/docs/developer-tools/test-instructions/testing`.
+4. Trả thử một khoản rồi kiểm tra trang **Thanh toán**. Thẻ thử có ở `https://docs.zalopay.vn/docs/developer-tools/test-instructions/testing`.
 
 - Địa chỉ thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - ZaloPay chỉ báo khi thanh toán thành công. Khách bỏ dở thì giao dịch tự hết hạn.
@@ -218,8 +217,8 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions, thêm quyền ghi Refunds nếu muốn hoàn tiền từ app. Nếu dùng lưu thẻ và tự nạp thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
 2. Trong app: **Kênh thanh toán** → chọn Stripe, chọn tiền tệ (VND hoặc USD), nhập khoá, để trống **Webhook signing secret** rồi lưu. Kênh sẽ hiện **URL webhook**.
 3. Trong Stripe Workbench → **Webhooks**, thêm URL đó với bốn sự kiện: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`.
-4. Chép khoá `whsec_…` Stripe vừa cấp vào kênh. Trước bước này kênh từ chối mọi topup.
-5. Với khoá thử, trả bằng thẻ `4242 4242 4242 4242`, ngày hết hạn trong tương lai và CVC bất kỳ, rồi kiểm tra số dư.
+4. Chép khoá `whsec_…` Stripe vừa cấp vào kênh. Trước bước này kênh từ chối mọi thanh toán.
+5. Với khoá thử, trả bằng thẻ `4242 4242 4242 4242`, ngày hết hạn trong tương lai và CVC bất kỳ, rồi kiểm tra trang **Thanh toán**.
 
 - Khoá thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - Số tiền của kênh USD tính bằng cent: `1000` là 10 USD. Stripe đòi tối thiểu tương đương khoảng 0,50 USD.
@@ -240,7 +239,7 @@ curl $A/cards -H "$H" -d '{"account_ref":"user-42","channel":"stripe-main"}'
 # 2a. Trừ thẻ ngay, ví dụ khi khách sắp hết credit
 curl $A/payments -H "$H" -d '{"request_id":"nap-1","amount":200000,"currency":"VND","account_ref":"user-42","card_id":"card_…"}'
 # 2b. Hoặc trừ 100.000 mỗi tháng (every: day, week, month)
-curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","card_id":"card_…","type":"schedule","every":"month","amount":100000}'
+curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","card_id":"card_…","every":"month","amount":100000}'
 ```
 
 - Mỗi kỳ sinh một thanh toán và gửi `payment.paid` hoặc `payment.failed`.
@@ -279,15 +278,28 @@ Tiến trình nền tự xem hệ thống mỗi phút. Sự cố mới thì gử
 - **Phải có thêm một dịch vụ theo dõi từ bên ngoài** gọi `/status.json` mỗi phút và báo khi không thấy `"ok":true`. Tiến trình nền chết thì không tự gửi được email về chính nó.
 - **`/metrics`** cho Prometheus, mở khi có `METRICS_TOKEN`, đọc bằng `Authorization: Bearer …`. Số `pgw_http_*` là của riêng từng tiến trình, còn lại là của cả hệ thống nên chỉ lấy từ một tiến trình. Nên cảnh báo khi `pgw_database_up` bằng 0, `pgw_worker_seen_seconds` trên 300, hoặc tỉ lệ `5xx` tăng.
 
-## Chế độ giữ số dư (tắt mặc định)
+## Nâng cấp từ bản có ví
 
-Bản đầu của dịch vụ có ví: nạp số dư, trừ, hoàn, sổ cái và tự nạp theo ngưỡng (`/topups`, `/wallets`). Chế độ này tắt với merchant mới, và vẫn bật với merchant đã có giao dịch trước khi nâng cấp. Quản trị nền tảng bật tắt ở tab **Tích hợp**. Các API này không nằm trong OpenAPI và không nên dùng cho plugin mới.
+Bản đầu của dịch vụ giữ số dư cho khách. Phần đó đã bỏ: app chỉ là cầu nối, số dư do ứng dụng của bạn giữ. Khi nâng cấp:
+
+- `/api/v1/topups`, `/api/v1/wallets` và quyền `wallet` không còn. Hãy chuyển sang `/api/v1/payments` và tự cộng số dư khi nhận `payment.paid`.
+- Lịch tự nạp theo ngưỡng bị huỷ. Lịch trừ thẻ hằng tháng, tuần, ngày của merchant từng dùng ví được **tạm dừng**, để không thu tiền của khách mà không cộng vào đâu. Bật lại ở tab **Thẻ và định kỳ** sau khi ứng dụng của bạn đã tự cộng.
+- Khoản nạp còn dở lúc nâng cấp vẫn được theo dõi tới khi có kết quả và vẫn gửi webhook `topup.…` như cũ.
+- Dữ liệu cũ còn nguyên trong database, không ai ghi vào nữa. Xem số dư và lịch sử:
+
+```sql
+SELECT set_config('pgw.merchant', '*', false);
+SELECT m.code, w.account_ref, w.currency, w.balance FROM wallets w JOIN merchants m ON m.id = w.merchant_id ORDER BY 1, 2;
+SELECT w.account_ref, l.created_at, l.amount, l.balance_after, t.ref AS nap, d.request_id AS tru, r.request_id AS hoan
+  FROM ledger_entries l JOIN wallets w ON w.id = l.wallet_id LEFT JOIN transactions t ON t.id = l.transaction_id
+  LEFT JOIN wallet_debits d ON d.id = l.debit_id LEFT JOIN debit_refunds r ON r.id = l.refund_id ORDER BY l.id;
+```
 
 ## Đối soát
 
 - **Qua API**: hỏi cổng từng giao dịch trong kỳ. Lượt hằng ngày chạy cho **ngày hôm qua**; nếu máy chủ dừng nhiều ngày, các ngày cũ hơn phải chạy tay.
 - **Qua file**: tải CSV (UTF-8, tối đa 10 MB), kiểm tra cột được đoán sẵn và giá trị trạng thái nghĩa là thành công, rồi chạy. Kỳ được chọn phải đúng với kỳ của file.
-- Đối soát chỉ báo chênh lệch, không tự sửa số dư. File gốc được lưu cùng lượt đối soát.
+- Đối soát chỉ báo chênh lệch, không tự sửa giao dịch. File gốc được lưu cùng lượt đối soát.
 
 ## Kiểm thử
 

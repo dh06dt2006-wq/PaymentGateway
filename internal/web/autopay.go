@@ -9,30 +9,6 @@ import (
 
 var apiActor = audit.Actor{Name: "api"}
 
-func (s *server) debitWallet(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	var req payment.DebitRequest
-	if err := decode(w, r, &req); err != nil {
-		return err
-	}
-	d, created, err := s.svc.DebitWallet(r.Context(), c, r.PathValue("account"), req)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, createdStatus(created), d)
-}
-
-func (s *server) refundDebit(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
-	var req payment.RefundRequest
-	if err := decode(w, r, &req); err != nil {
-		return err
-	}
-	f, created, err := s.svc.RefundDebit(r.Context(), c, r.PathValue("account"), req)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, createdStatus(created), f)
-}
-
 func (s *server) setupCard(w http.ResponseWriter, r *http.Request, c payment.Caller) error {
 	var req payment.CardRequest
 	if err := decode(w, r, &req); err != nil {

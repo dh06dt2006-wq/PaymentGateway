@@ -64,7 +64,7 @@ func (p *Provider) Info() gateway.Info {
 				Help: "Bắt đầu bằng sk_ hoặc rk_. Khoá rk_ cần quyền ghi Checkout Sessions; để lưu thẻ và tự nạp, thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents; để hoàn tiền, thêm quyền ghi Refunds."},
 			// Stripe chỉ cấp khoá này sau khi đã có URL webhook, tức là sau khi kênh được tạo.
 			{Key: "webhook_secret", Label: "Webhook signing secret", Secret: true, Check: checkWebhookSecret,
-				Help: "Bắt đầu bằng whsec_. Tạo kênh trước, khai báo URL webhook với Stripe rồi quay lại nhập. Chưa có khoá này thì kênh chưa nhận topup."},
+				Help: "Bắt đầu bằng whsec_. Tạo kênh trước, khai báo URL webhook với Stripe rồi quay lại nhập. Chưa có khoá này thì kênh chưa nhận thanh toán."},
 		},
 	}
 }

@@ -2,7 +2,7 @@
 
 Trạng thái: **đã chốt, đang triển khai** · Cập nhật: 2026-12-25 · Yêu cầu: [SPEC.md](SPEC.md)
 
-> **Bổ sung 2026-12-27.** Dịch vụ chuyển sang cầu nối thanh toán, xem [mục 11](#11-thanh-toán-không-qua-ví). Các mục về số dư và sổ cái áp dụng cho chế độ giữ số dư, nay tắt mặc định.
+> **Bổ sung 2026-12-27.** Dịch vụ chuyển sang cầu nối thanh toán, xem [mục 11](#11-thanh-toán-không-qua-ví). Ngày 2027-01-02 phần giữ số dư bị bỏ hẳn; các bảng `wallets`, `ledger_entries`, `wallet_debits`, `debit_refunds` còn lại để tra, không ai ghi vào.
 
 ## 1. Tổng quan
 
@@ -11,7 +11,7 @@ flowchart LR
   SYS[Hệ thống của bạn] -->|API key| API
   ADM[Admin] -->|Trình duyệt| UI
   subgraph APP[PaymentGateway – một binary Go]
-    API[API /api/v1] --> SVC[Dịch vụ topup & quyết toán]
+    API[API /api/v1] --> SVC[Dịch vụ thanh toán & quyết toán]
     UI[Giao diện quản trị] --> SVC
     HOOK[Webhook /webhooks/kênh] --> SVC
     JOB[Tác vụ nền] --> SVC
@@ -26,10 +26,10 @@ flowchart LR
 
 | Thành phần | Lựa chọn | Lý do |
 |---|---|---|
-| Kiến trúc | Một khối (monolith), chia module | Cộng tiền cần giao dịch database; tách service chỉ thêm rủi ro |
+| Kiến trúc | Một khối (monolith), chia module | Quyết toán cần giao dịch database; tách service chỉ thêm rủi ro |
 | HTTP | `net/http` chuẩn | Router của Go đã đủ dùng |
 | Database | PostgreSQL 16, `pgx/v5`, SQL viết tay | Khoá dòng, ràng buộc unique, `SKIP LOCKED` |
-| Hàng đợi | Bảng trong PostgreSQL | Không cần thêm Redis/Kafka; ghi cùng giao dịch với số dư |
+| Hàng đợi | Bảng trong PostgreSQL | Không cần thêm Redis/Kafka; ghi cùng giao dịch với kết quả thanh toán |
 | Giao diện | `html/template` nhúng trong binary | Không cần build frontend riêng |
 | Migration | File SQL nhúng, chạy khi khởi động, có advisory lock | An toàn khi chạy nhiều bản |
 
@@ -40,7 +40,7 @@ internal/secret/       mã hoá, keyring
 internal/gateway/      interface, registry
 internal/gateway/{vnpay,momo,zalopay,payos,stripe,mock}/
 internal/store/        kết nối, migration (file SQL nhúng)
-internal/payment/      nghiệp vụ lõi và truy vấn: topup, webhook, quyết toán, sổ cái
+internal/payment/      nghiệp vụ lõi và truy vấn: thanh toán, webhook, quyết toán, hoàn tiền
 internal/recon/        so khớp API, đọc file CSV
 internal/jobs/         quét giao dịch, gửi webhook, đối soát hằng ngày
 internal/account/       tài khoản, phiên đăng nhập, vai trò theo merchant
@@ -147,17 +147,13 @@ Chuỗi ký chi tiết:
 erDiagram
   merchants ||--o{ channels : ""
   merchants ||--o{ api_keys : ""
-  merchants ||--o{ wallets : ""
   merchants ||--o{ merchant_users : ""
   admin_users ||--o{ merchant_users : ""
   channels ||--o{ transactions : ""
   channels ||--o{ recon_runs : ""
   channels ||--o{ webhook_events : ""
-  api_keys ||--o{ transactions : ""
-  transactions ||--o| ledger_entries : ""
   transactions ||--o{ transaction_events : ""
   transactions ||--o{ outbox : ""
-  wallets ||--o{ ledger_entries : ""
   recon_runs ||--o{ recon_items : ""
 ```
 
@@ -167,12 +163,8 @@ erDiagram
 | `channels` | uid, code, provider, name, currency, enabled, min/max_amount, settings (jsonb), secrets (jsonb bản mã) | `uid` ngẫu nhiên, unique, không đổi; unique `(merchant_id, code)` |
 | `transactions` | ref, api_key_id, request_id, channel_id, account_ref, amount, paid_amount, currency, status, provider_order_id, provider_txn_id, pay_url, qr_data, return_url, last_checked_at, expires_at, paid_at | unique `ref`; unique `(merchant_id, request_id)`; `amount > 0` |
 | `transaction_events` | transaction_id, từ/đến trạng thái, nguồn, người thực hiện, ghi chú | chỉ thêm |
-| `wallets` | account_ref, currency, balance | unique `(merchant_id, account_ref, currency)` |
-| `ledger_entries` | wallet_id, đúng một trong transaction_id, debit_id, refund_id, amount (âm khi trừ), balance_after | **unique `transaction_id`**, unique `debit_id`, unique `refund_id`; chỉ thêm |
-| `wallet_debits` | account_ref, currency, amount, refunded_amount, request_id | unique `(merchant_id, request_id)`; `refunded_amount <= amount` |
-| `debit_refunds` | debit_id, amount, request_id | unique `(merchant_id, request_id)` |
 | `cards` | account_ref, customer_id, method_id, brand, last4, hạn thẻ, trạng thái | không có số thẻ |
-| `autopays` | card_id, type, amount, threshold, every, next_run_at, seq, running, failures | unique `(merchant_id, request_id)`; mỗi ví một quy tắc ngưỡng |
+| `autopays` | card_id, amount, every, next_run_at, seq, running, failures | unique `(merchant_id, request_id)` |
 | `webhook_events` | channel_id, transaction_id, payload, hợp lệ, kết quả | payload của request sai chữ ký bị cắt ngắn |
 | `outbox` | merchant_id, transaction_id, event_id, type, payload, attempts, next_attempt_at, delivered_at | index theo `next_attempt_at` |
 | `recon_runs` | channel_id, nguồn, từ/đến, trạng thái, số khớp/lệch, tổng tiền | unique `(channel_id, từ, đến)` cho lần chạy tự động |
@@ -183,24 +175,24 @@ erDiagram
 | `admin_sessions` | token_hash (SHA-256), user_id, expires_at | bị xoá khi khoá tài khoản hoặc đổi mật khẩu |
 | `audit_logs` | hành động, đối tượng, trường đã đổi | chỉ thêm |
 
-**Cách ly merchant.** Mọi bảng nghiệp vụ có `merchant_id`. Khoá ngoại là khoá kép `(merchant_id, id)`, nên database từ chối giao dịch của merchant A trỏ tới kênh hay ví của merchant B kể cả khi code sai. Mọi hàm truy vấn cho API bắt buộc nhận `merchant_id`, lấy từ API key chứ không từ dữ liệu người gọi.
+**Cách ly merchant.** Mọi bảng nghiệp vụ có `merchant_id`. Khoá ngoại là khoá kép `(merchant_id, id)`, nên database từ chối giao dịch của merchant A trỏ tới kênh của merchant B kể cả khi code sai. Mọi hàm truy vấn cho API bắt buộc nhận `merchant_id`, lấy từ API key chứ không từ dữ liệu người gọi.
 
 `ref` là 15 chữ số: `yymmdd` theo giờ Việt Nam + 9 số ngẫu nhiên. Dạng này vừa với `orderCode` kiểu số của payOS, tiền tố ngày của ZaloPay, và không bị Excel làm tròn. Trùng mã thì sinh lại.
 
 ## 4. Luồng chính
 
-### 4.1 Nạp tiền
+### 4.1 Thanh toán
 
 ```mermaid
 sequenceDiagram
   participant S as Hệ thống của bạn
   participant P as PaymentGateway
   participant G as Cổng
-  S->>P: POST /api/v1/topups
+  S->>P: POST /api/v1/payments (flow direct)
   P->>P: Lưu giao dịch pending
   P->>G: CreatePayment
   G-->>P: pay_url / QR
-  P-->>S: ref, pay_url
+  P-->>S: id, next_action
   Note over S,G: Khách thanh toán trên trang của cổng
   G->>P: Webhook có chữ ký
   P->>P: Quyết toán (4.2)
@@ -208,9 +200,9 @@ sequenceDiagram
   P->>S: Webhook kết quả (outbox)
 ```
 
-Giao dịch được lưu **trước** khi gọi cổng, nên webhook đến sớm hay lỗi giữa chừng vẫn có bản ghi để khớp. Khi khách quay về `/return/{ref}`, dịch vụ hỏi lại cổng rồi chuyển hướng về `return_url`; tham số trên URL quay về không được dùng để cộng tiền.
+Giao dịch được lưu **trước** khi gọi cổng, nên webhook đến sớm hay lỗi giữa chừng vẫn có bản ghi để khớp. Khi khách quay về `/return/{ref}`, dịch vụ hỏi lại cổng rồi chuyển hướng về `return_url`; tham số trên URL quay về không được dùng để ghi đã trả.
 
-### 4.2 Quyết toán – đường duy nhất cộng tiền
+### 4.2 Quyết toán – đường duy nhất ghi đã trả
 
 Webhook, bộ quét, nút Đồng bộ đều gọi chung một hàm, chạy trong một giao dịch database:
 
@@ -218,10 +210,10 @@ Webhook, bộ quét, nút Đồng bộ đều gọi chung một hàm, chạy tro
 2. Đã `paid`: dừng, trả "trùng".
 3. Kết quả không phải `paid`: cập nhật trạng thái nếu hợp lệ, dừng.
 4. Sai số tiền hoặc tiền tệ: chuyển `review`, dừng.
-5. Cập nhật `paid`, tăng `wallets.balance`, thêm `ledger_entries`, `transaction_events`, `outbox`.
+5. Cập nhật `paid` cho giao dịch và thanh toán, thêm `transaction_events`, `outbox`.
 6. Commit rồi mới phản hồi cổng.
 
-Khoá dòng xử lý trường hợp đồng thời; unique `ledger_entries.transaction_id` là lớp chặn cuối nếu code có lỗi. Admin duyệt giao dịch `review` cũng đi qua bước 5, với số tiền thực nhận.
+Khoá dòng xử lý trường hợp đồng thời. Admin duyệt giao dịch `review` cũng đi qua bước 5, với số tiền thực nhận.
 
 ```mermaid
 stateDiagram-v2
@@ -246,23 +238,23 @@ stateDiagram-v2
 | Quét giao dịch `pending` | 30 giây | Lấy giao dịch tạo trên 2 phút, mỗi giao dịch hỏi lại tối đa 5 phút/lần |
 | Chuyển hết hạn | Cùng bộ quét | Chỉ khi quá hạn 15 phút **và** cổng trả lời là chưa thanh toán; nếu cổng luôn lỗi thì chờ 24 giờ |
 | Gửi webhook về hệ thống | 5 giây | Giãn cách tăng dần, tối đa 10 lần, sau đó báo đỏ trên giao diện |
-| Tự nạp | 5 giây | Nhận lượt tới hạn, trừ thẻ, theo dõi lượt đang chạy (4.4); gỡ ở phía cổng các thẻ đã xoá |
+| Trừ thẻ theo lịch | 5 giây | Nhận lượt tới hạn, trừ thẻ, theo dõi lượt đang chạy (4.4); gỡ ở phía cổng các thẻ đã xoá |
 | Đối soát API | 01:00 giờ Việt Nam | Mỗi kênh có giao dịch hôm trước, kể cả kênh đã tắt; lỗi thì thử lại, tối đa 3 lượt |
 
 Các tác vụ nhận việc bằng `FOR UPDATE SKIP LOCKED`, nên chạy nhiều bản không bị trùng.
 
-### 4.4 Tự động nạp
+### 4.4 Trừ thẻ theo lịch
 
 Cổng nào lưu được thẻ thì cài thêm interface `gateway.CardVault` (`SetupCard`, `CardResult`, `ChargeCard`, `RemoveCard`); hiện là Stripe và Mock.
 
 1. Nhận lượt: tăng `seq` và đặt `running` trong một câu lệnh, **trước** khi gọi cổng.
-2. Tạo topup với `request_id = autopay:<uid>:<seq>`. Unique `(merchant_id, request_id)` bảo đảm chạy lại hay chạy song song chỉ tạo một giao dịch. Tiền tố này bị cấm với API.
+2. Tạo thanh toán với `request_id = autopay:<uid>:<seq>`. Unique `(merchant_id, request_id)` bảo đảm chạy lại hay chạy song song chỉ tạo một thanh toán. Tiền tố này bị cấm với API.
 3. `ChargeCard` trả kết quả ngay và đi qua hàm quyết toán ở 4.2. Lỗi `Rejection` là chắc chắn chưa trừ. Lỗi khác (mất mạng, HTTP 5xx) là **chưa rõ**: giao dịch giữ `pending`, bộ quét tra lại, và quy tắc không bắt đầu lượt mới.
 4. Giao dịch có kết quả thì đóng lượt và đặt `next_run_at`.
 
 Với Stripe, lượt chưa rõ được tra bằng danh sách PaymentIntent của Customer rồi khớp `metadata.ref`, không gửi lại lệnh trừ tiền. Mỗi thẻ có một Customer riêng. Webhook của phiên `setup` chỉ báo có thay đổi; dữ liệu thẻ luôn lấy từ API.
 
-Nếu cổng không trả lời suốt 24 giờ thì giao dịch chuyển `expired` và lượt tính là lỗi. Trường hợp hiếm này có thể dẫn tới hai lần trừ, và cả hai đều được cộng vào số dư.
+Nếu cổng không trả lời suốt 24 giờ thì giao dịch chuyển `expired` và lượt tính là lỗi. Trường hợp hiếm này có thể dẫn tới hai lần trừ; cả hai đều được báo cho merchant.
 
 ## 5. API
 
@@ -270,16 +262,13 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 
 | Phương thức | Đường dẫn | Mục đích |
 |---|---|---|
-| POST | `/api/v1/topups` | Tạo topup |
-| GET | `/api/v1/topups/{ref}` | Xem một giao dịch |
+| POST | `/api/v1/payments` | Tạo thanh toán |
+| GET | `/api/v1/payments/{id}` | Xem một thanh toán |
 | GET | `/api/v1/transactions` | Danh sách, lọc, phân trang bằng cursor |
 | GET | `/api/v1/channels` | Các kênh đang bật (không có cấu hình) |
-| GET | `/api/v1/wallets/{account_ref}` | Số dư |
-| POST | `/api/v1/wallets/{account_ref}/debits` | Trừ số dư; `409 insufficient_balance` khi không đủ |
-| POST | `/api/v1/wallets/{account_ref}/refunds` | Hoàn lại một lần trừ; `409 refund_exceeds_debit` khi quá số còn hoàn được |
 | POST, GET | `/api/v1/cards` | Tạo trang lưu thẻ; danh sách thẻ của một tài khoản |
 | GET, DELETE | `/api/v1/cards/{id}` | Xem, gỡ thẻ |
-| POST, GET | `/api/v1/autopays` | Tạo, liệt kê lịch tự nạp |
+| POST, GET | `/api/v1/autopays` | Tạo, liệt kê lịch trừ thẻ |
 | GET | `/api/v1/autopays/{id}` | Xem một lịch |
 | POST | `/api/v1/autopays/{id}/{pause,resume,cancel}` | Dừng, chạy tiếp, huỷ |
 | GET, POST | `/webhooks/{channel_uid}` | Cổng gọi vào |
@@ -287,15 +276,7 @@ Xác thực: `Authorization: Bearer <api_key>`. Số tiền luôn là số nguy�
 | GET, POST | `/l/{id}` | Trang link thanh toán |
 | GET | `/healthz`, `/readyz` | Tiến trình còn sống; sẵn sàng nhận khách (có database) |
 
-```http
-POST /api/v1/topups
-{ "request_id": "order-1001", "account_ref": "user-42", "channel": "momo-main",
-  "amount": 100000, "client_ip": "203.0.113.7", "description": "Nap tien", "return_url": "https://shop.example/kq" }
-
-201 Created
-{ "ref": "261225483920174", "status": "pending", "amount": 100000, "currency": "VND",
-  "pay_url": "https://…", "qr_data": null, "expires_at": "2026-12-25T10:15:00Z" }
-```
+Nội dung từng yêu cầu và phản hồi nằm trong [openapi.json](api/openapi.json); cách dùng ở [INTEGRATION.md](INTEGRATION.md).
 
 Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400 sai dữ liệu, 401 sai key, 404 không có, 409 trùng `request_id` khác nội dung, 502 cổng lỗi.
 
@@ -353,7 +334,7 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 - **Đơn vị**: vector chữ ký từng cổng, ánh xạ mã trạng thái, mã hoá và đổi khoá, phân tích số tiền, đọc CSV.
 - **Tích hợp với PostgreSQL thật**: webhook đồng thời, trùng `request_id`, lệch tiền, sai kênh, hết hạn rồi trả muộn.
 - **Adapter**: server giả lập cổng qua HTTP.
-- **Đầu cuối**: cổng Mock, từ tạo topup đến số dư và đối soát.
+- **Đầu cuối**: cổng Mock, từ tạo thanh toán đến webhook và đối soát.
 - **Sandbox thật**: cần tài khoản merchant và mở mạng tới các cổng.
 
 ## 10. Kế hoạch triển khai

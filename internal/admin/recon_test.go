@@ -63,9 +63,9 @@ func TestReconFile(t *testing.T) {
 	b := e.login(account.Operator)
 	ref := map[string]string{}
 	for _, n := range []string{"khop", "lech-tien", "chua-cong", "thieu-cong", "trung", "that-bai", "theo-ma-cong"} {
-		ref[n] = e.topup("a", n, 10_000)
+		ref[n] = e.buy("a", n, 10_000)
 	}
-	other := e.topup("b", "x", 10_000)
+	other := e.buy("b", "x", 10_000)
 	for _, n := range []string{"khop", "lech-tien", "thieu-cong", "trung", "theo-ma-cong"} {
 		e.pay("a", ref[n], 10_000, "VND")
 	}
@@ -120,7 +120,7 @@ func TestReconAPIAndDaily(t *testing.T) {
 	e := setup(t)
 	b := e.login(account.Operator)
 	set := func(id string, s gateway.Status, amount int64) string {
-		r := e.topup("a", id, 1000)
+		r := e.buy("a", id, 1000)
 		e.mock.SetStatus(r, s, amount)
 		return r
 	}
@@ -174,7 +174,7 @@ func TestReconAPIAndDaily(t *testing.T) {
 
 func TestReconPermissions(t *testing.T) {
 	e := setup(t)
-	e.topup("a", "r", 1000)
+	e.buy("a", "r", 1000)
 	op, viewer := e.login(account.Operator), e.login(account.Viewer)
 	path, _ := op.upload("a", "ref,amount\n1,1000\n")
 	if p, _ := viewer.upload("a", "ref,amount\n1,1000\n"); strings.Contains(p, "/recon/1") || strings.Contains(p, "/recon/2") {

@@ -159,8 +159,6 @@ func TestPluginKeyCannotCharge(t *testing.T) {
 		{"POST", "/api/v1/cards", `{"account_ref":"u1","channel":"main"}`, 403},
 		{"GET", "/api/v1/cards?account_ref=u1", "", 403},
 		{"DELETE", "/api/v1/cards/" + card, "", 403},
-		{"POST", "/api/v1/topups", fmt.Sprintf(`{"request_id":"r1","amount":5000,"account_ref":"u1","card_id":%q}`, card), 403},
-		{"POST", "/api/v1/wallets/u1/debits", `{"request_id":"r1","amount":1,"currency":"VND"}`, 403},
 		{"GET", "/api/v1/payments/" + id, "", 200},
 		{"POST", "/api/v1/payments", `{"request_id":"r2","amount":5000,"currency":"VND"}`, 201},
 	} {

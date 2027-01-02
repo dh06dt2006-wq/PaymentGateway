@@ -252,7 +252,7 @@ func TestConnectionsApart(t *testing.T) {
 		if strings.Contains(path, "/payments/{id}") && code != 404 || method == "POST" && code < 400 {
 			t.Errorf("%s: key của b chạm được đơn của a: %d %s", route.pattern, code, out)
 		}
-		if strings.Contains(path, "card") || strings.Contains(path, "autopay") || strings.Contains(path, "wallet") || strings.Contains(path, "topup") || strings.Contains(path, "transactions") {
+		if strings.Contains(path, "card") || strings.Contains(path, "autopay") || strings.Contains(path, "transactions") {
 			if code != 403 {
 				t.Errorf("%s: website không được dùng: %d", route.pattern, code)
 			}

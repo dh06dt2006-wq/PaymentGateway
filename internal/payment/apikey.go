@@ -26,11 +26,10 @@ const (
 	ScopeRead     = "payment:read"
 	ScopeCharge   = "card:charge"    // lưu thẻ, trừ thẻ đã lưu, đặt lịch trừ thẻ
 	ScopeRefund   = "payment:refund" // trả tiền lại cho khách qua cổng đã thu
-	ScopeWallet   = "wallet"         // nạp, trừ, hoàn số dư khi merchant bật chế độ giữ số dư
 )
 
 var (
-	Scopes       = []string{ScopeCheckout, ScopeRead, ScopeCharge, ScopeRefund, ScopeWallet}
+	Scopes       = []string{ScopeCheckout, ScopeRead, ScopeCharge, ScopeRefund}
 	PluginScopes = []string{ScopeCheckout, ScopeRead}
 )
 
@@ -185,7 +184,6 @@ func (s *Service) RevokeAPIKey(ctx context.Context, by audit.Actor, merchantID, 
 type Caller struct {
 	MerchantID, APIKeyID int64
 	ConnectionID         int64 // khác 0: key của một website, chỉ thấy thanh toán của website đó
-	Wallet               bool  // merchant được bật chế độ giữ số dư
 	Scopes               []string
 }
 
@@ -232,10 +230,10 @@ func (s *Service) Authenticate(ctx context.Context, cr Credentials) (c Caller, e
 	var enc *string
 	var ips []string
 	var stale bool
-	err = s.db.QueryRow(store.System(ctx), `SELECT m.id, k.id, coalesce(k.connection_id,0), m.wallet_enabled, k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
+	err = s.db.QueryRow(store.System(ctx), `SELECT m.id, k.id, coalesce(k.connection_id,0), k.scopes, k.sign_secret, k.allowed_ips, coalesce(k.last_used_at < now() - interval '1 hour', true)
 		FROM api_keys k JOIN merchants m ON m.id = k.merchant_id
 		WHERE `+where+` AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND m.enabled`, arg).
-		Scan(&c.MerchantID, &c.APIKeyID, &c.ConnectionID, &c.Wallet, &c.Scopes, &enc, &ips, &stale)
+		Scan(&c.MerchantID, &c.APIKeyID, &c.ConnectionID, &c.Scopes, &enc, &ips, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, denied
 	}

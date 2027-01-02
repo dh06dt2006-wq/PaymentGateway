@@ -160,7 +160,7 @@ type CreditRequest struct {
 
 // checkReturnOrigin chỉ cho khách quay về trang merchant đã khai, để không ai mượn tên
 // miền thanh toán dẫn khách sang trang giả. strict=false bỏ qua khi merchant chưa khai gì.
-func (s *Service) checkReturnOrigin(ctx context.Context, merchantID int64, raw string, strict bool) error {
+func (s *Service) checkReturnOrigin(ctx context.Context, merchantID int64, raw string) error {
 	if raw == "" {
 		return nil
 	}
@@ -172,7 +172,7 @@ func (s *Service) checkReturnOrigin(ctx context.Context, merchantID int64, raw s
 		return err
 	}
 	u, _ := url.Parse(raw)
-	if u.User != nil || ((strict || len(allowed) > 0) && !slices.Contains(allowed, origin(u))) {
+	if u.User != nil || !slices.Contains(allowed, origin(u)) {
 		return errf(CodeInvalid, "return_url phải thuộc tên miền đã khai trong phần Tích hợp")
 	}
 	return nil
@@ -213,12 +213,12 @@ func (s *Service) SetReturnOrigins(ctx context.Context, by audit.Actor, merchant
 
 // Integration là cấu hình tích hợp của merchant.
 type Integration struct {
-	WalletEnabled, EmbedEnabled bool
-	ReturnOrigins               []string
+	EmbedEnabled  bool
+	ReturnOrigins []string
 }
 
 func (s *Service) Integration(ctx context.Context, merchantID int64) (i Integration, err error) {
-	err = s.db.QueryRow(ctx, `SELECT wallet_enabled, embed_enabled, return_origins FROM merchants WHERE id=$1`, merchantID).Scan(&i.WalletEnabled, &i.EmbedEnabled, &i.ReturnOrigins)
+	err = s.db.QueryRow(ctx, `SELECT embed_enabled, return_origins FROM merchants WHERE id=$1`, merchantID).Scan(&i.EmbedEnabled, &i.ReturnOrigins)
 	return i, err
 }
 
@@ -233,16 +233,6 @@ func (s *Service) SetEmbed(ctx context.Context, by audit.Actor, merchantID int64
 			return errf(CodeInvalid, "hãy khai tên miền được phép trước khi cho nhúng")
 		}
 		return audit.Write(ctx, tx, by, merchantID, "merchant.embed", fmt.Sprint(on), "")
-	})
-}
-
-// SetWallet bật chế độ giữ số dư. Mặc định tắt: dịch vụ chỉ làm cầu nối thanh toán.
-func (s *Service) SetWallet(ctx context.Context, by audit.Actor, merchantID int64, on bool) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE merchants SET wallet_enabled=$2 WHERE id=$1`, merchantID, on); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, by, merchantID, "merchant.wallet", fmt.Sprint(on), "")
 	})
 }
 
@@ -300,7 +290,7 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	if direct {
 		ttl = paymentTTL
 	}
-	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL, true); err != nil {
+	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL); err != nil {
 		return p, false, err
 	}
 	flow := cmp.Or(r.Flow, FlowHosted)
@@ -452,7 +442,7 @@ func (s *Service) payable(ctx context.Context, merchantID, amount int64, currenc
 // request_id của lần thử cố định nên gọi lại không sinh lần thử thứ hai.
 func (s *Service) runAttempt(ctx context.Context, p Payment, clientIP string) (Payment, error) {
 	ctx = context.WithoutCancel(ctx)
-	_, _, err := s.createTx(ctx, Caller{MerchantID: p.MerchantID}, TopupRequest{RequestID: attemptPrefix + p.UID + ":1", AccountRef: p.AccountRef,
+	_, _, err := s.createTx(ctx, p.MerchantID, attempt{RequestID: attemptPrefix + p.UID + ":1", AccountRef: p.AccountRef,
 		Amount: p.Amount, Description: p.Description, Channel: p.OnlyChannel, CardID: p.CardUID, ClientIP: clientIP, paymentID: p.ID})
 	if pe, ok := errors.AsType[*Error](err); ok { // không tạo được lần thử, ví dụ thẻ vừa bị gỡ
 		if err := s.failPayment(ctx, p.ID, pe.Code); err != nil {
@@ -654,7 +644,7 @@ func (s *Service) StartPayment(ctx context.Context, uid, channel, clientIP strin
 	if len(ts) >= maxAttempts {
 		return "", errf(CodeInvalid, "đã thử quá nhiều lần, hãy tạo đơn mới")
 	}
-	t, _, err := s.createTx(ctx, Caller{MerchantID: c.MerchantID}, TopupRequest{RequestID: fmt.Sprintf("%s%s:%d", attemptPrefix, c.UID, len(ts)+1),
+	t, _, err := s.createTx(ctx, c.MerchantID, attempt{RequestID: fmt.Sprintf("%s%s:%d", attemptPrefix, c.UID, len(ts)+1),
 		AccountRef: c.AccountRef, Channel: channel, Amount: c.Amount, Description: c.Description, ClientIP: clientIP, paymentID: c.ID})
 	if IsCode(err, CodeConflict) || (err == nil && t.PayURL == "") { // hai lần bấm cùng lúc
 		return "", errf(CodeProvider, "đang mở trang thanh toán, hãy thử lại sau vài giây")

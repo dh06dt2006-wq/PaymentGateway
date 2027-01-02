@@ -40,9 +40,6 @@ func TestVNPayFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		t.Fatal(err)
-	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	cfg := map[string]string{"tmn_code": "TMN", "hash_secret": "bimat", "pay_url": "https://evil.example/pay", "api_url": "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction"}
 	n := payment.NewChannel{Code: "main", Provider: "vnpay", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000, Config: cfg}
@@ -72,7 +69,7 @@ func TestVNPayFlow(t *testing.T) {
 		}
 		return strings.Split(string(b), `"`)[3]
 	}
-	r1, r2, r3 := m.topup("r1", 100_000), m.topup("r2", 50_000), m.topup("r3", 7000)
+	r1, r2, r3 := m.buy("r1", 100_000), m.buy("r2", 50_000), m.buy("r3", 7000)
 	for i, c := range []struct{ ref, amount, code, status, secret, want string }{
 		{r1, "10000000", "00", "00", "sai", "97"}, {r1, "10000000", "00", "00", "bimat", "00"}, {r1, "10000000", "00", "00", "bimat", "02"},
 		{"999", "10000000", "00", "00", "bimat", "01"}, {r2, "1000000", "00", "00", "bimat", "04"}, {r3, "700000", "24", "02", "bimat", "00"},

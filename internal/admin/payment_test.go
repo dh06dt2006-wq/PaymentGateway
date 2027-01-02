@@ -14,9 +14,6 @@ func TestIntegrationAndPaymentPages(t *testing.T) {
 	e := setup(t)
 	root, op := e.login(""), e.login(account.Operator)
 	const p = "/admin/m/a/integration"
-	if _, body := root.post(p+"/wallet", "on", "0"); !strings.Contains(body, "Đang tắt") || strings.Contains(body, "Lịch sử số dư") {
-		t.Error("tắt giữ số dư phải ẩn trang số dư")
-	}
 	if code, body := root.post(p+"/origins", "origins", "https://shop.example\r\nhttp://xau.example"); code != 400 || !strings.Contains(body, "http://xau.example</textarea>") {
 		t.Error("tên miền sai phải bị từ chối và giữ lại chữ đã nhập", code)
 	}

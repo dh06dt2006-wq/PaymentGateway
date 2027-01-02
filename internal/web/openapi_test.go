@@ -57,10 +57,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 	}
 	served := map[string]string{"GET /connect": "", "POST /connect/token": ""} // không dùng API key
 	for _, r := range (&server{}).api() {
-		// Chế độ giữ số dư tắt mặc định và không thuộc hợp đồng dành cho plugin.
-		if !strings.Contains(r.pattern, "/topups") && !strings.Contains(r.pattern, "/wallets") {
-			served[r.pattern] = cmp.Or(r.scope, "checkout:create, hoặc card:charge khi có card_id")
-		}
+		served[r.pattern] = cmp.Or(r.scope, "checkout:create, hoặc card:charge khi có card_id")
 	}
 	if len(served) < 10 || !maps.Equal(served, documented) {
 		t.Errorf("code: %v\ntài liệu: %v", served, documented)

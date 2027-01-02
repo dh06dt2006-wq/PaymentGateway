@@ -78,7 +78,7 @@ Bản đầu dùng chuyển trang. Cửa sổ bật lên hay iframe để sau: c
 |---|---|
 | 5 cổng, quyết toán, bộ quét, đối soát, webhook, phân quyền, mã hoá key | Giữ nguyên, là lõi của hướng mới |
 | Lưu thẻ, trừ thẻ đã lưu, thanh toán định kỳ | Giữ, chuyển từ "nạp số dư" sang "thanh toán" |
-| Ví, trừ và hoàn số dư, trang Lịch sử số dư | Đã tắt mặc định. Chưa xoá cho tới khi được đồng ý |
+| Ví, trừ và hoàn số dư, trang Lịch sử số dư | Đã xoá code (5.6). Dữ liệu cũ giữ nguyên để tra |
 | Tự nạp khi số dư dưới ngưỡng | App không còn biết số dư. Bên thứ ba tự phát hiện sắp hết credit rồi gọi API trừ thẻ đã lưu |
 
 **Hoàn tiền về cổng** đã có từ P4.
@@ -211,7 +211,7 @@ Giới hạn đã biết: người có quyền trên máy chủ chạy `worker` 
 
 ## 8. Kế hoạch tiếp theo
 
-Viết ngày 02/01/2027, **đang chờ duyệt**. Cỡ việc so với các phần đã làm: nhỏ cỡ trang trạng thái, vừa cỡ hoàn tiền, lớn cỡ plugin WooCommerce.
+Viết và duyệt ngày 02/01/2027, đang làm lần lượt. Cỡ việc so với các phần đã làm: nhỏ cỡ trang trạng thái, vừa cỡ hoàn tiền, lớn cỡ plugin WooCommerce.
 
 Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc sai sổ trước, rồi mới mở rộng. P0 (thử cổng thật) không phụ thuộc đợt nào và vẫn là điều kiện để giao cho người dùng thật.
 
@@ -224,7 +224,7 @@ Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc s
 | 5.3 | Báo cáo | Chỉ có danh sách và file CSV | Doanh thu, tỉ lệ thành công, số hoàn theo ngày, kênh và website | Vừa |
 | 5.4 | Dữ liệu cá nhân | Thanh toán được giữ mãi, chưa có cách xoá hay xuất | Thời hạn lưu theo merchant; ẩn danh thông tin khách nhưng giữ số liệu kế toán; xuất dữ liệu theo mã khách | Vừa |
 | 5.5 | Nhật ký mở khoá | Đã ghi vào database nhưng không hiện ở đâu | Cho merchant xem tiến trình nào đã mở khoá của họ, lúc nào | Nhỏ |
-| 5.6 | Xoá phần ví cũ | Tắt với merchant mới, code vẫn còn | Xoá code; giữ bảng để tra lịch sử. **Chỉ làm khi bạn đồng ý** | Vừa |
+| 5.6 | Xoá phần ví cũ | **Đã làm.** Cách nâng cấp và tra dữ liệu cũ: [README](../README.md#nâng-cấp-từ-bản-có-ví) | Xoá code, giữ bảng để tra lịch sử | Vừa |
 
 **Xong khi:** hoàn tiền hay khiếu nại ở phía cổng giả lập và Stripe giả đều hiện trong app và tới được website; không hoàn được quá số còn lại.
 

@@ -33,7 +33,7 @@ func (e *env) split() {
 // S8: trang quản trị nhập được key nhưng không mở được; việc cần gọi cổng do worker làm.
 func TestAdminWithoutKeys(t *testing.T) {
 	e := setup(t)
-	ref := e.topup("a", "r1", 1000)
+	ref := e.buy("a", "r1", 1000)
 	e.split()
 	b := e.login(account.Admin)
 
@@ -42,7 +42,7 @@ func TestAdminWithoutKeys(t *testing.T) {
 	}
 	if ch, err := e.svc.GetChannel(e.ctx, e.ids["a"], "k2"); err != nil {
 		t.Fatal(err)
-	} else if tx, _, err := e.svc.CreateTopup(e.ctx, e.keys["a"], payment.TopupRequest{RequestID: "k2", AccountRef: "u", Channel: ch.Code, Amount: 1000}); err != nil || tx.PayURL == "" {
+	} else if p, _, err := e.svc.CreatePayment(e.ctx, e.keys["a"], payment.PaymentRequest{RequestID: "k2", Channel: ch.Code, Flow: payment.FlowDirect, Amount: 1000, Currency: "VND"}); err != nil || p.Next == nil {
 		t.Fatal("tiến trình gọi cổng phải mở được key nhập từ trang quản trị", err)
 	}
 

@@ -23,12 +23,9 @@ const mark = "DAUVETCUAA" // có trong mọi thứ của merchant a; không bao 
 func (m *merchant) seed() map[string]string {
 	m.Helper()
 	m.rule(payment.CreditConfig{PerAmount: 1, Credits: 1})
-	ref := m.topup("r1", 5000)
+	ref := m.buy("r1", 5000)
 	m.pay(ref, gateway.StatusPaid, 5000)
 	m.exec(`UPDATE transactions SET description=$1, account_ref='user-42'`, mark)
-	if code, out := m.debit("d1", "user-42", 1000); code != 201 {
-		m.Fatal(out)
-	}
 	pay := m.order("p1", 5000, `,"description":"`+mark+`","account_ref":"user-42"`)["id"].(string)
 	m.pay(m.attempt(pay, "main"), gateway.StatusPaid, 5000)
 	if code, out := m.refund(pay, "f1", 1000, `,"reason":"`+mark+`"`); code != 201 {
@@ -37,7 +34,7 @@ func (m *merchant) seed() map[string]string {
 	card := m.saveCard("user-42", mock.CardOK)
 	auto := m.autopay("a1", "user-42", card, `"type":"schedule","every":"month","amount":5000`)
 	m.exec(`UPDATE credit_rules SET unit=$1`, mark)
-	return map[string]string{"payments": pay, "topups": ref, "cards": card, "autopays": auto, "wallets": "user-42"}
+	return map[string]string{"payments": pay, "cards": card, "autopays": auto}
 }
 
 // S9: gọi MỌI đường dẫn API bằng key đủ quyền của merchant khác, với số hiệu thật của merchant a.
@@ -46,16 +43,13 @@ func TestSweepAPI(t *testing.T) {
 	a, b := e.merchant("a"), e.merchant("b")
 	ids := a.seed()
 	bodies := map[string]string{ // thêm đường dẫn POST thì phải khai nội dung ở đây
-		"/api/v1/payments":                  `{"request_id":"x","amount":5000,"currency":"VND","account_ref":"user-42","card_id":"` + ids["cards"] + `"}`,
-		"/api/v1/payments/{id}/credit_ack":  `{}`,
-		"/api/v1/payments/{id}/refunds":     `{"request_id":"x","amount":1000}`,
-		"/api/v1/credit_quotes":             `{"amount":5000,"currency":"VND"}`,
-		"/api/v1/topups":                    `{"request_id":"x","amount":5000,"account_ref":"user-42","card_id":"` + ids["cards"] + `"}`,
-		"/api/v1/wallets/{account}/debits":  `{"request_id":"x","amount":1000,"currency":"VND"}`,
-		"/api/v1/wallets/{account}/refunds": `{"request_id":"x","debit_request_id":"d1"}`,
-		"/api/v1/cards":                     `{"account_ref":"user-42","channel":"khong-co"}`,
-		"/api/v1/autopays":                  `{"request_id":"x","amount":5000,"account_ref":"user-42","card_id":"` + ids["cards"] + `","type":"schedule","every":"day"}`,
-		"/api/v1/autopays/{id}/{action}":    ``,
+		"/api/v1/payments":                 `{"request_id":"x","amount":5000,"currency":"VND","account_ref":"user-42","card_id":"` + ids["cards"] + `"}`,
+		"/api/v1/payments/{id}/credit_ack": `{}`,
+		"/api/v1/payments/{id}/refunds":    `{"request_id":"x","amount":1000}`,
+		"/api/v1/credit_quotes":            `{"amount":5000,"currency":"VND"}`,
+		"/api/v1/cards":                    `{"account_ref":"user-42","channel":"khong-co"}`,
+		"/api/v1/autopays":                 `{"request_id":"x","amount":5000,"account_ref":"user-42","card_id":"` + ids["cards"] + `","type":"schedule","every":"day"}`,
+		"/api/v1/autopays/{id}/{action}":   ``,
 	}
 	before := testdb.Snapshot(t, e.db, a.id)
 	param := regexp.MustCompile(`\{\w+\}`)
@@ -82,18 +76,18 @@ func TestSweepAPI(t *testing.T) {
 		out, _ := io.ReadAll(res.Body)
 		res.Body.Close()
 		want := res.StatusCode >= 400 && res.StatusCode < 500
-		if method == "GET" && (!hasID || kind == "wallets") { // danh sách của b, hoặc mã khách do b tự đặt: trống
+		if method == "GET" && !hasID { // danh sách của b: trống
 			want = res.StatusCode == 200
 		}
 		if !want {
 			t.Errorf("%s: %d %s", route.pattern, res.StatusCode, out)
 		}
-		if strings.Contains(string(out), mark) || strings.Contains(string(out), `"balance":4000`) {
+		if strings.Contains(string(out), mark) {
 			t.Errorf("%s lộ dữ liệu của a: %s", route.pattern, out)
 		}
 		seen++
 	}
-	if seen < 24 {
+	if seen < 19 {
 		t.Error("quét được ít đường dẫn hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, a.id); !maps.Equal(before, after) {

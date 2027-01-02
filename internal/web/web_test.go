@@ -84,9 +84,6 @@ func (e *env) merchant(code string) *merchant {
 	if err != nil {
 		e.Fatal(err)
 	}
-	if err := e.svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		e.Fatal(err)
-	}
 	key, err := e.svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	if err != nil {
 		e.Fatal(err)
@@ -115,17 +112,25 @@ func (m *merchant) call(method, path, body string) (int, map[string]any) {
 	return res.StatusCode, out
 }
 
-func (m *merchant) topup(reqID string, amount int64) string {
+// buy tạo một thanh toán trả thẳng qua kênh main và trả mã giao dịch ở cổng.
+func (m *merchant) buy(reqID string, amount int64) string {
 	m.Helper()
-	code, out := m.call("POST", "/api/v1/topups", body(reqID, amount))
-	if code != 201 || out["pay_url"] == "" {
+	code, out := m.call("POST", "/api/v1/payments", body(reqID, amount))
+	if code != 201 || out["next_action"] == nil {
 		m.Fatal(code, out)
 	}
-	return out["ref"].(string)
+	return m.ref(out["id"])
+}
+
+// ref là mã giao dịch ở cổng của lần thử mới nhất.
+func (m *merchant) ref(id any) (ref string) {
+	m.Helper()
+	m.scan(&ref, `SELECT t.ref FROM transactions t JOIN payments p ON p.id=t.payment_id WHERE p.uid=$1 ORDER BY t.id DESC LIMIT 1`, id)
+	return ref
 }
 
 func body(reqID string, amount int64) string {
-	return fmt.Sprintf(`{"request_id":%q,"account_ref":"user-42","channel":"main","amount":%d}`, reqID, amount)
+	return fmt.Sprintf(`{"request_id":%q,"account_ref":"user-42","channel":"main","flow":"direct","amount":%d,"currency":"VND"}`, reqID, amount)
 }
 
 func (e *env) hook(uid, key, ref string, st gateway.Status, amount int64) (int, string) {
@@ -146,30 +151,34 @@ func (m *merchant) pay(ref string, st gateway.Status, amount int64) (int, string
 	return m.hook(m.channel.UID, hookSecret+m.code, ref, st, amount)
 }
 
-// expect kiểm tra trạng thái, số dư, và bất biến số dư = tổng sổ cái.
-func (m *merchant) expect(ref, status string, balance int64) {
+// expect kiểm tra trạng thái giao dịch và tổng tiền merchant đã thu.
+func (m *merchant) expect(ref, status string, collected int64) {
 	m.Helper()
-	if _, out := m.call("GET", "/api/v1/topups/"+ref, ""); out["status"] != status {
-		m.Errorf("trạng thái %v, muốn %s", out["status"], status)
+	var got string
+	if m.scan(&got, `SELECT status FROM transactions WHERE ref=$1`, ref); got != status {
+		m.Errorf("trạng thái %v, muốn %s", got, status)
 	}
-	_, out := m.call("GET", "/api/v1/wallets/user-42", "")
-	var got int64
-	for _, b := range out["balances"].([]any) {
-		got += int64(b.(map[string]any)["balance"].(float64))
-	}
-	var ledger int64
-	if err := m.db.QueryRow(store.System(context.Background()), `SELECT coalesce(sum(amount),0) FROM ledger_entries WHERE merchant_id=$1`, m.id).Scan(&ledger); err != nil {
-		m.Fatal(err)
-	}
-	if got != balance || ledger != balance {
-		m.Errorf("số dư %d, sổ cái %d, muốn %d", got, ledger, balance)
+	if got := m.collected("user-42"); got != collected {
+		m.Errorf("đã thu %d, muốn %d", got, collected)
 	}
 }
 
+// collected là tổng đã thu của một khách, tính từ phía thanh toán và phía giao dịch; hai bên phải bằng nhau.
+func (m *merchant) collected(account string) (n int64) {
+	m.Helper()
+	m.scan(&n, `SELECT coalesce(sum(paid_amount),0)::bigint FROM transactions WHERE merchant_id=$1 AND account_ref=$2 AND status='paid'`, m.id, account)
+	var p int64
+	m.scan(&p, `SELECT coalesce(sum(t.paid_amount),0)::bigint FROM payments p JOIN transactions t ON t.id=p.paid_transaction_id WHERE p.merchant_id=$1 AND p.account_ref=$2 AND p.status='paid'`, m.id, account)
+	if p != n {
+		m.Errorf("thanh toán ghi %d khác giao dịch %d", p, n)
+	}
+	return n
+}
+
 // Tiêu chí 1.
-func TestConcurrentWebhooksCreditOnce(t *testing.T) {
+func TestConcurrentWebhooksSettleOnce(t *testing.T) {
 	m := setup(t).merchant("a")
-	ref := m.topup("r1", 100_000)
+	ref := m.buy("r1", 100_000)
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
@@ -182,7 +191,7 @@ func TestConcurrentWebhooksCreditOnce(t *testing.T) {
 	m.expect(ref, "paid", 100_000)
 	m.pay(ref, gateway.StatusFailed, 100_000) // thành công là trạng thái cuối
 	m.expect(ref, "paid", 100_000)
-	ref2 := m.topup("r2", 5000)
+	ref2 := m.buy("r2", 5000)
 	m.pay(ref2, gateway.StatusPaid, 5000)
 	m.expect(ref2, "paid", 105_000)
 }
@@ -191,7 +200,7 @@ func TestConcurrentWebhooksCreditOnce(t *testing.T) {
 func TestForgedWebhooks(t *testing.T) {
 	e := setup(t)
 	a, b := e.merchant("a"), e.merchant("b")
-	ref := a.topup("r1", 100_000)
+	ref := a.buy("r1", 100_000)
 	if code, _ := e.hook(a.channel.UID, "sai-khoa", ref, gateway.StatusPaid, 100_000); code != 401 {
 		t.Error(code)
 	}
@@ -208,7 +217,7 @@ func TestForgedWebhooks(t *testing.T) {
 // Tiêu chí 3.
 func TestAmountMismatchGoesToReview(t *testing.T) {
 	m := setup(t).merchant("a")
-	ref := m.topup("r1", 100_000)
+	ref := m.buy("r1", 100_000)
 	m.pay(ref, gateway.StatusPaid, 10_000)
 	m.expect(ref, "review", 0)
 	m.pay(ref, gateway.StatusPaid, 100_000) // đã vào review thì chờ người duyệt
@@ -219,7 +228,7 @@ func TestAmountMismatchGoesToReview(t *testing.T) {
 func TestPollingRecoversLostWebhook(t *testing.T) {
 	m := setup(t).merchant("a")
 	ctx := store.System(context.Background())
-	ref := m.topup("r1", 100_000)
+	ref := m.buy("r1", 100_000)
 	m.mock.SetStatus(ref, gateway.StatusPaid, 100_000)
 	if n, err := m.svc.PollPending(context.Background(), payment.DefaultPollPolicy); n != 0 || err != nil {
 		t.Fatal("giao dịch còn quá mới", n, err)
@@ -230,7 +239,7 @@ func TestPollingRecoversLostWebhook(t *testing.T) {
 	}
 	m.expect(ref, "paid", 100_000)
 
-	late := m.topup("r2", 7000)
+	late := m.buy("r2", 7000)
 	m.svc.PollPending(context.Background(), now)
 	m.expect(late, "pending", 100_000) // chưa tới hạn
 	if _, err := m.db.Exec(ctx, `UPDATE transactions SET expires_at=now()-interval '1 minute' WHERE ref=$1`, late); err != nil {
@@ -263,7 +272,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	if _, err := m.db.Exec(ctx, `UPDATE channels SET secrets=jsonb_build_object('secret', $1::text)`, old.Encrypt(hookSecret+"a", "channel:"+m.channel.UID+":secret")); err != nil {
 		t.Fatal(err)
 	}
-	was := m.topup("r0", 5000)
+	was := m.buy("r0", 5000)
 	b, h := mock.Sign(hookSecret+"a", was, gateway.StatusPaid, 5000, "VND")
 	if rep := newService(t, m.db, m.mock, m.url, masterKeys("k1")).HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
@@ -277,7 +286,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 		t.Fatal(raw())
 	}
 	only := newService(t, m.db, m.mock, m.url, masterKeys("k2"))
-	ref := m.topup2(only, "r1", 5000)
+	ref := m.buyWith(only, "r1", 5000)
 	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
 	if rep := only.HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
@@ -294,7 +303,7 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	if keys != 1 || raw() == before {
 		t.Error("số khoá", keys)
 	}
-	ref = m.topup2(newService(t, m.db, m.mock, m.url, masterKeys("k2")), "r2", 5000)
+	ref = m.buyWith(newService(t, m.db, m.mock, m.url, masterKeys("k2")), "r2", 5000)
 	b, h = mock.Sign(hookSecret+"a", ref, gateway.StatusPaid, 5000, "VND")
 	if rep := only.HandleWebhook(context.Background(), m.channel.UID, gateway.WebhookRequest{Header: h, Body: b}); rep.Status != 200 {
 		t.Fatal(rep)
@@ -302,30 +311,27 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 	m.expect(ref, "paid", 15_000)
 }
 
-func (m *merchant) topup2(svc *payment.Service, reqID string, amount int64) string {
+func (m *merchant) buyWith(svc *payment.Service, reqID string, amount int64) string {
 	m.Helper()
 	c, err := svc.Authenticate(store.System(context.Background()), payment.Credentials{Bearer: m.key})
 	if err != nil {
 		m.Fatal(err)
 	}
-	tx, _, err := svc.CreateTopup(store.System(context.Background()), c, payment.TopupRequest{RequestID: reqID, AccountRef: "user-42", Channel: "main", Amount: amount})
+	p, _, err := svc.CreatePayment(store.System(context.Background()), c, payment.PaymentRequest{RequestID: reqID, AccountRef: "user-42", Channel: "main", Flow: payment.FlowDirect, Amount: amount, Currency: "VND"})
 	if err != nil {
 		m.Fatal(err)
 	}
-	return tx.Ref
+	return m.ref(p.UID)
 }
 
 // Tiêu chí 7: hai merchant trùng mọi mã do họ tự đặt.
 func TestMerchantIsolation(t *testing.T) {
 	e := setup(t)
 	a, b := e.merchant("a"), e.merchant("b")
-	ra, rb := a.topup("same", 100_000), b.topup("same", 30_000)
+	ra, rb := a.buy("same", 100_000), b.buy("same", 30_000)
 	a.pay(ra, gateway.StatusPaid, 100_000)
 	a.expect(ra, "paid", 100_000)
 	b.expect(rb, "pending", 0)
-	if code, _ := b.call("GET", "/api/v1/topups/"+ra, ""); code != 404 {
-		t.Error("đọc được giao dịch của merchant khác", code)
-	}
 	if code, _ := b.call("GET", "/api/v1/transactions?after="+ra, ""); code != 404 {
 		t.Error("dùng được cursor của merchant khác", code)
 	}
@@ -335,9 +341,6 @@ func TestMerchantIsolation(t *testing.T) {
 	// Database tự chặn trỏ chéo kể cả khi code sai.
 	if _, err := e.db.Exec(store.System(context.Background()), `UPDATE transactions SET channel_id=$1 WHERE ref=$2`, b.channel.ID, ra); err == nil {
 		t.Error("database cho phép giao dịch trỏ tới kênh của merchant khác")
-	}
-	if _, err := e.db.Exec(store.System(context.Background()), `UPDATE ledger_entries SET amount=1`); err == nil {
-		t.Error("sổ cái sửa được")
 	}
 	// Khoá merchant: API dừng, webhook vẫn được xử lý.
 	e.db.Exec(store.System(context.Background()), `UPDATE merchants SET enabled=false WHERE id=$1`, b.id)
@@ -356,10 +359,10 @@ func TestIdempotencyAndValidation(t *testing.T) {
 	refs, created := map[any]bool{}, 0
 	for range 20 {
 		wg.Go(func() {
-			code, out := m.call("POST", "/api/v1/topups", body("r1", 5000))
+			code, out := m.call("POST", "/api/v1/payments", body("r1", 5000))
 			mu.Lock()
 			defer mu.Unlock()
-			refs[out["ref"]] = true
+			refs[out["id"]] = true
 			if code == 201 {
 				created++
 			}
@@ -375,15 +378,15 @@ func TestIdempotencyAndValidation(t *testing.T) {
 	}{
 		{body("r1", 6000), 409}, {body("r2", 999), 400}, {body("r3", 1_000_001), 400}, {body("r4", -5000), 400},
 		{body("", 5000), 400}, {`{"amount":1.5}`, 400}, {`{"la":1}`, 400},
-		{strings.Replace(body("r5", 5000), "main", "khac", 1), 404},
+		{strings.Replace(body("r5", 5000), "main", "khac", 1), 400},
 		{strings.Replace(body("r6", 5000), "}", `,"return_url":"javascript:alert(1)"}`, 1), 400},
 	} {
-		if code, out := m.call("POST", "/api/v1/topups", c.body); code != c.code {
+		if code, out := m.call("POST", "/api/v1/payments", c.body); code != c.code {
 			t.Errorf("%s: %d %v, muốn %d", c.body, code, out, c.code)
 		}
 	}
 	for i := range 4 {
-		m.topup(fmt.Sprint("p", i), 5000)
+		m.buy(fmt.Sprint("p", i), 5000)
 	}
 	_, p1 := m.call("GET", "/api/v1/transactions?limit=3", "")
 	_, p2 := m.call("GET", fmt.Sprintf("/api/v1/transactions?limit=3&after=%v", p1["next_after"]), "")
@@ -395,10 +398,12 @@ func TestIdempotencyAndValidation(t *testing.T) {
 // Đầu cuối qua trang thanh toán giả lập, gồm cả lúc webhook không tới.
 func TestHostedPageFlow(t *testing.T) {
 	m := setup(t).merchant("a")
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	_, out := m.call("POST", "/api/v1/topups", strings.Replace(body("r1", 5000), "}", `,"return_url":"https://shop.example/kq?x=1"}`, 1))
-	ref := out["ref"].(string)
-	res, err := noFollow.PostForm(out["pay_url"].(string), url.Values{"action": {"silent"}})
+	if err := m.svc.SetReturnOrigins(store.System(context.Background()), audit.CLI, m.id, []string{"https://shop.example"}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := m.call("POST", "/api/v1/payments", strings.Replace(body("r1", 5000), "}", `,"return_url":"https://shop.example/kq?x=1"}`, 1))
+	ref := m.ref(out["id"])
+	res, err := noFollow.PostForm(out["next_action"].(map[string]any)["url"].(string), url.Values{"action": {"silent"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +412,7 @@ func TestHostedPageFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "https://shop.example/kq?ref=" + ref + "&status=paid&x=1"; res.Header.Get("Location") != want {
+	if want := "https://shop.example/kq?payment_id=" + out["id"].(string) + "&status=paid&x=1"; res.Header.Get("Location") != want {
 		t.Error(res.StatusCode, res.Header)
 	}
 	m.expect(ref, "paid", 5000)

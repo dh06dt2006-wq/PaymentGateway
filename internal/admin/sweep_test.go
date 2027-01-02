@@ -21,10 +21,8 @@ func TestSweepPages(t *testing.T) {
 	e := setup(t)
 	const mark = "DAUVETCUAB"
 	id := e.ids["b"]
-	ref := e.topup("b", "r1", 5000)
+	ref := e.buy("b", "r1", 5000)
 	e.pay("b", ref, 5000, "VND")
-	_, _, err := e.svc.DebitWallet(e.ctx, e.keys["b"], "=cmd()", payment.DebitRequest{RequestID: "d1", Amount: 1000, Currency: "VND"})
-	e.must(err)
 	p, _, err := e.svc.CreatePayment(e.ctx, e.keys["b"], payment.PaymentRequest{RequestID: "p1", Amount: 5000, Currency: "VND", Description: mark})
 	e.must(err)
 	paid, _, err := e.svc.CreatePayment(e.ctx, e.keys["b"], payment.PaymentRequest{RequestID: "p2", Amount: 5000, Currency: "VND", Channel: "main", Flow: "direct"})
@@ -63,14 +61,14 @@ func TestSweepPages(t *testing.T) {
 		e.must(e.db.QueryRow(e.ctx, sql).Scan(&n))
 		return fmt.Sprint(n)
 	}
-	ids := map[string]string{"t": paidRef, "refunds": refund.ID, "payments": p.UID, "links": l.UID, "debits": num(`SELECT max(id) FROM wallet_debits WHERE merchant_id=2`), "recon": num(`SELECT max(id) FROM recon_runs WHERE merchant_id=2`),
+	ids := map[string]string{"t": paidRef, "refunds": refund.ID, "payments": p.UID, "links": l.UID, "recon": num(`SELECT max(id) FROM recon_runs WHERE merchant_id=2`),
 		"items": num(`SELECT max(id) FROM recon_items WHERE merchant_id=2`), "autopay": auto.UID, "cards": k.UID, "webhook": num(`SELECT max(id) FROM outbox WHERE merchant_id=2`),
 		"connections": num(`SELECT max(id) FROM connections`), "channels": "main", "keys": num(`SELECT max(id) FROM api_keys WHERE merchant_id=2`), "members": num(`SELECT max(user_id) FROM merchant_users WHERE merchant_id=2`)}
 
 	b := e.login(account.Admin)
 	before := testdb.Snapshot(t, e.db, id)
 	param := regexp.MustCompile(`([\w-]+)/\{(\w+)\}`)
-	form := []string{"on", "1", "action", "approve", "note", "x", "amount", "1000", "role", "admin", "email", "axx@example.com", "enabled", "1", "name", "x", "min", "1", "max", "10", "cfg_secret", "x", "when", "month", "card", k.UID,
+	form := []string{"on", "1", "action", "approve", "note", "x", "amount", "1000", "role", "admin", "email", "axx@example.com", "enabled", "1", "name", "x", "min", "1", "max", "10", "cfg_secret", "x", "every", "month", "card", k.UID,
 		"request_id", "z", "channel", "main", "from", today(), "to", today(), "title", "x", "currency", "VND", "origins", "", "url", ""}
 	seen := 0
 	for _, route := range (&ui{}).merchantRoutes() {
@@ -112,7 +110,7 @@ func TestSweepPages(t *testing.T) {
 		}
 		seen++
 	}
-	if seen < 49 {
+	if seen < 45 {
 		t.Error("quét được ít trang hơn dự kiến", seen)
 	}
 	if after := testdb.Snapshot(t, e.db, id); !maps.Equal(before, after) {

@@ -8,7 +8,7 @@
 {{if $d.Attention.Refunds}}<p class="note warn"><a href="{{$b}}?issue=refund">{{$d.Attention.Refunds}} lần hoàn tiền chưa có kết quả sau một ngày</a>. Xem trên trang của cổng rồi kết luận ở trang giao dịch.</p>{{end}}
 {{if $d.Attention.Unacked}}<p class="note warn"><a href="{{$b}}?issue=credit">{{$d.Attention.Unacked}} khoản đã trả tiền nhưng hệ thống của bạn chưa báo đã cộng credit</a> sau 15 phút.</p>{{end}}
 {{if $d.DeadHooks}}<p class="note bad"><a href="{{$m}}/webhook?dead=1">{{$d.DeadHooks}} webhook không gửi được</a> về hệ thống của bạn sau nhiều lần thử.</p>{{end}}
-<p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Balance .Currency}}</strong>{{end}}.</p>
+<p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Amount .Currency}}</strong>{{end}}.</p>
 <form method="get" action="{{$b}}" class="row filter">
   <label>Tìm mã hoặc khách <input name="q" value="{{$d.Q}}"></label>
   <label>Trạng thái <select name="status"><option value="">Tất cả</option>

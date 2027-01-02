@@ -29,9 +29,7 @@ func (s *Service) addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, s
 	if t.paymentID != 0 {
 		return s.attemptChanged(ctx, tx, t, to)
 	}
-	if to == "review" { // chưa có kết quả, chờ người duyệt
-		return nil
-	}
+	// Khoản nạp số dư còn dang dở lúc nâng cấp lên bản không có ví: tiền vẫn có thể về, nên vẫn phải báo.
 	v := t.View()
 	v.PayURL, v.QRData = "", ""
 	return notify.Enqueue(ctx, tx, t.MerchantID, 0, id, "topup."+to, v)
@@ -39,29 +37,14 @@ func (s *Service) addEvent(ctx context.Context, tx pgx.Tx, id int64, from, to, s
 
 const reasonRejected = "rejected"
 
-// credit là nơi DUY NHẤT cộng tiền nạp. Trừ và hoàn lần trừ nằm ở debit.go. Người gọi phải đang giữ khoá dòng giao dịch;
-// unique ledger_entries.transaction_id chặn cộng lần hai.
-func credit(ctx context.Context, tx pgx.Tx, merchantID, txID int64, account, currency string, amount int64) error {
-	var walletID, balance int64
-	if err := tx.QueryRow(ctx, `INSERT INTO wallets (merchant_id, account_ref, currency, balance) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (merchant_id, account_ref, currency)
-		DO UPDATE SET balance = wallets.balance + EXCLUDED.balance, updated_at = now()
-		RETURNING id, balance`, merchantID, account, currency, amount).Scan(&walletID, &balance); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO ledger_entries (merchant_id, wallet_id, transaction_id, amount, balance_after)
-		VALUES ($1,$2,$3,$4,$5)`, merchantID, walletID, txID, amount, balance)
-	return err
-}
-
 // settle áp kết quả từ cổng vào giao dịch. Webhook, bộ quét và nút Đồng bộ đều gọi hàm này.
 // Tìm theo cả channelID nên key của kênh này không xác nhận được giao dịch kênh khác.
 func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result, source string) (out gateway.Outcome, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var id, merchantID, amount, paid, paymentID int64
-		var status, reason, account, currency, paidCurrency string
-		err := tx.QueryRow(ctx, `SELECT id, merchant_id, status, failure_reason, account_ref, amount, currency,
-			coalesce(paid_amount,0), paid_currency, coalesce(payment_id,0) FROM transactions WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &merchantID, &status, &reason, &account, &amount, &currency, &paid, &paidCurrency, &paymentID)
+		var id, amount, paid int64
+		var status, reason, currency, paidCurrency string
+		err := tx.QueryRow(ctx, `SELECT id, status, failure_reason, amount, currency,
+			coalesce(paid_amount,0), paid_currency FROM transactions WHERE channel_id=$1 AND ref=$2 FOR UPDATE`, channelID, r.Ref).Scan(&id, &status, &reason, &amount, &currency, &paid, &paidCurrency)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out = gateway.OutcomeNotFound
 			return nil
@@ -106,11 +89,6 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 		if _, err := tx.Exec(ctx, `UPDATE transactions SET status='paid', failure_reason='', paid_amount=$2,
 			paid_currency=$4, provider_txn_id=$3, paid_at=now(), updated_at=now() WHERE id=$1`, id, r.Amount, r.ProviderTxnID, r.Currency); err != nil {
 			return err
-		}
-		if paymentID == 0 {
-			if err := credit(ctx, tx, merchantID, id, account, currency, r.Amount); err != nil {
-				return err
-			}
 		}
 		return s.addEvent(ctx, tx, id, status, "paid", source, "")
 	})

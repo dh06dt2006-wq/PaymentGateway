@@ -20,16 +20,16 @@ func TestAutopayPage(t *testing.T) {
 	e.must(err)
 
 	b := e.login(account.Admin)
-	form := []string{"request_id", "r1", "card", k.UID, "amount", "100000", "when", "threshold", "threshold", "50000", "max_per_day", "2"}
+	form := []string{"request_id", "r1", "card", k.UID, "amount", "100000", "every", "week"}
 	for range 2 { // bấm gửi hai lần
-		if code, body := b.post(p, form...); code != 200 || strings.Count(body, "Số dư dưới 50.000 VND") != 1 || !strings.Contains(body, "4242") {
+		if code, body := b.post(p, form...); code != 200 || strings.Count(body, "100.000 VND") != 1 || !strings.Contains(body, "4242") {
 			t.Fatal(code, body)
 		}
 	}
-	if code, body := b.post(p, "request_id", "r2", "card", k.UID, "amount", "abc", "when", "month"); code != 400 || !strings.Contains(body, `value="abc"`) {
+	if code, body := b.post(p, "request_id", "r2", "card", k.UID, "amount", "abc", "every", "month"); code != 400 || !strings.Contains(body, `value="abc"`) {
 		t.Error("số tiền sai phải báo lỗi và giữ nội dung đã nhập", code)
 	}
-	if code, body := b.post(p, "request_id", "r3", "card", k.UID, "amount", "5000", "when", "month", "start", "2027-01-31T09:00"); code != 200 || !strings.Contains(body, "31/01/2027 09:00:00") {
+	if code, body := b.post(p, "request_id", "r3", "card", k.UID, "amount", "5000", "every", "month", "start", "2027-01-31T09:00"); code != 200 || !strings.Contains(body, "31/01/2027 09:00:00") {
 		t.Error(code, body)
 	}
 	rules, err := e.svc.ListAutopays(e.ctx, e.ids["a"], "")

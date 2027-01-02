@@ -101,9 +101,6 @@ func TestPayOSFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWallet(ctx, audit.CLI, id, true); err != nil {
-		t.Fatal(err)
-	}
 	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
 	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "payos", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
 		Config: map[string]string{"client_id": "c", "api_key": "k", "checksum_key": payosKey}})
@@ -129,7 +126,7 @@ func TestPayOSFlow(t *testing.T) {
 		t.Error("gọi thử", c)
 	}
 	// Đủ tiền: cộng ngay cả khi API của payOS đang lỗi.
-	r1 := m.topup("r1", 100_000)
+	r1 := m.buy("r1", 100_000)
 	fake.set("PAID", 100_000, true)
 	if c := hook(r1, 100_000); c != 200 {
 		t.Error(c)
@@ -139,7 +136,7 @@ func TestPayOSFlow(t *testing.T) {
 
 	// Chuyển làm hai lần: số chờ duyệt phải là tổng, không phải lần cuối.
 	fake.set("PENDING", 0, false)
-	r2 := m.topup("r2", 50_000)
+	r2 := m.buy("r2", 50_000)
 	fake.set("UNDERPAID", 20_000, true)
 	if c := hook(r2, 20_000); c != 500 {
 		t.Error("không hỏi được tổng thì phải để payOS gửi lại", c)
@@ -158,7 +155,7 @@ func TestPayOSFlow(t *testing.T) {
 
 	// Khách bấm huỷ: quay về trang kết quả, hệ thống hỏi lại payOS.
 	fake.set("CANCELLED", 0, false)
-	r3 := m.topup("r3", 5000)
+	r3 := m.buy("r3", 5000)
 	res, err := http.Get(srv.URL + "/return/" + r3)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +164,7 @@ func TestPayOSFlow(t *testing.T) {
 	m.expect(r3, "failed", 150_000)
 
 	// Lý do cổng từ chối được ghi lại cho người quản trị.
-	if c, out := m.call("POST", "/api/v1/topups", body("r4", 6666)); c != 502 {
+	if c, out := m.call("POST", "/api/v1/payments", body("r4", 6666)); c != 201 || out["status"] != "failed" {
 		t.Error(c, out)
 	}
 	var note string

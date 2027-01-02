@@ -148,10 +148,6 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration)},
 		{"POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration)},
 		{"POST /admin/m/{m}/connections/{id}/remove", account.Admin, u.sensitive(u.disconnect)},
-		{"GET /admin/m/{m}/ledger", account.Viewer, u.ledger},
-		{"GET /admin/m/{m}/ledger.csv", account.Viewer, u.ledgerCSV},
-		{"GET /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refundForm)},
-		{"POST /admin/m/{m}/debits/{id}/refund", account.Admin, u.sensitive(u.refund)},
 		{"GET /admin/m/{m}/recon", account.Viewer, u.reconList},
 		{"POST /admin/m/{m}/recon/api", account.Operator, u.reconAPI},
 		{"POST " + uploadPattern, account.Operator, u.reconUpload},
@@ -398,7 +394,7 @@ func toString(v any) string {
 var statusNames = map[string]string{"pending": "Chờ thanh toán", "paid": "Thành công", "failed": "Thất bại",
 	"expired": "Hết hạn", "review": "Cần kiểm tra", "not_found": "Không có"}
 
-var scopeNames = map[string]string{payment.ScopeCheckout: "Tạo thanh toán", payment.ScopeRead: "Xem thanh toán", payment.ScopeCharge: "Trừ thẻ đã lưu", payment.ScopeRefund: "Hoàn tiền cho khách", payment.ScopeWallet: "Số dư"}
+var scopeNames = map[string]string{payment.ScopeCheckout: "Tạo thanh toán", payment.ScopeRead: "Xem thanh toán", payment.ScopeCharge: "Trừ thẻ đã lưu", payment.ScopeRefund: "Hoàn tiền cho khách", "wallet": "Số dư (đã bỏ)"}
 
 var funcs = template.FuncMap{
 	"money":        payment.FormatMoney,
@@ -414,9 +410,8 @@ var funcs = template.FuncMap{
 	"runstatus":    label(map[string]string{"draft": "Chờ chọn cột", "queued": "Chờ tới lượt", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
 		recon.KindMissingLocal: "Thiếu phía hệ thống", recon.KindDuplicate: "Trùng dòng", recon.KindBadRow: "Không đọc được dòng", recon.KindUnchecked: "Không kiểm tra được"}),
-	"entry": label(map[string]string{payment.EntryTopup: "Nạp tiền", payment.EntryDebit: "Trừ số dư", payment.EntryRefund: "Hoàn lại"}),
 	"every": label(map[string]string{"day": "Hằng ngày", "week": "Hằng tuần", "month": "Hằng tháng"}),
-	"pause": label(map[string]string{"manual": "do người dùng hoặc hệ thống của bạn", "restored": "dữ liệu vừa được khôi phục; kiểm tra ở cổng xem kỳ này đã trừ chưa rồi mới chạy tiếp", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
+	"pause": label(map[string]string{"wallet_removed": "hệ thống không còn giữ số dư; chỉ chạy tiếp khi ứng dụng của bạn tự cộng credit lúc nhận payment.paid", "manual": "do người dùng hoặc hệ thống của bạn", "restored": "dữ liệu vừa được khôi phục; kiểm tra ở cổng xem kỳ này đã trừ chưa rồi mới chạy tiếp", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
 		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
 		payment.CodeDisabled: "kênh đang tắt", payment.CodeInvalid: "yêu cầu không còn hợp lệ, xem thẻ và quy tắc credit", payment.CodeNotFound: "thẻ không còn dùng được", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
