@@ -87,19 +87,17 @@ type Service struct {
 }
 
 func New(db *pgxpool.Pool, keys *secret.Keyring) *Service {
-	h, err := bcrypt.GenerateFromPassword([]byte(rand.Text()), bcrypt.DefaultCost)
-	if err != nil {
-		panic(err)
-	}
-	return &Service{db: db, keys: keys, dummy: h}
+	return &Service{db: db, keys: keys, dummy: hashPassword(rand.Text())}
 }
 
 func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
 
-func newPassword() (string, []byte, error) {
-	p := rand.Text()
-	h, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
-	return p, h, err
+var hashCost = bcrypt.DefaultCost // bài thử hạ xuống cho nhanh
+
+// hashPassword chỉ nhận mật khẩu đã qua checkPassword hoặc do rand.Text sinh: bcrypt chỉ báo lỗi khi dài quá maxPassword.
+func hashPassword(p string) []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte(p), hashCost)
+	return h
 }
 
 func cleanEmail(email string) (string, error) {
@@ -135,10 +133,8 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, 
 	if err != nil {
 		return "", err
 	}
-	pw, hash, err := newPassword()
-	if err != nil {
-		return "", err
-	}
+	pw := rand.Text()
+	hash := hashPassword(pw)
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		id, err := insertUser(ctx, tx, by, email, hash, platform)
 		if err == nil && s.links(by) {
@@ -154,10 +150,7 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, 
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled, totp_enabled, (SELECT count(*) FROM passkeys WHERE user_id=u.id AND rp_id=$1), NULL::timestamptz FROM admin_users u ORDER BY email`, s.site.ID)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled, totp_enabled, (SELECT count(*) FROM passkeys WHERE user_id=u.id AND rp_id=$1), NULL::timestamptz FROM admin_users u ORDER BY email`, s.site.ID)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[User])
 }
 
@@ -189,11 +182,8 @@ func (s *Service) updateUser(ctx context.Context, by audit.Actor, id int64, acti
 
 // ResetPassword vô hiệu mật khẩu đang có. Trả mật khẩu mới, hoặc chuỗi rỗng khi đã gửi link cho chính chủ.
 func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id int64) (string, error) {
-	pw, hash, err := newPassword()
-	if err != nil {
-		return "", err
-	}
-	err = s.updateUser(ctx, by, id, "user.reset_password", "password_hash", hash, func(tx pgx.Tx, email string) error {
+	pw := rand.Text()
+	err := s.updateUser(ctx, by, id, "user.reset_password", "password_hash", hashPassword(pw), func(tx pgx.Tx, email string) error {
 		if _, err := s.guard(ctx, tx, by, id, email); err != nil || !s.links(by) {
 			return err
 		}
@@ -236,11 +226,7 @@ func (s *Service) ChangePassword(ctx context.Context, u User, old, new string) e
 	if err := s.clear(ctx, key); err != nil {
 		return err
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(new), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	return s.updateUser(ctx, u.Actor(), u.ID, "user.change_password", "password_hash", h, nil)
+	return s.updateUser(ctx, u.Actor(), u.ID, "user.change_password", "password_hash", hashPassword(new), nil)
 }
 
 // attempt ghi trước một lần thử rồi mới cho kiểm tra mật khẩu hay mã. Ghi trước và khoá theo
@@ -337,13 +323,10 @@ func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bo
 const merchantFlags = `m.approved_at IS NULL, m.approved_at IS NULL AND m.review_requested_at IS NOT NULL, m.approved_at IS NULL OR m.plan_id IS NOT NULL, m.closing_at, m.closed_at`
 
 func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
-	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END, `+merchantFlags+`
+	rows, _ := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END, `+merchantFlags+`
 		FROM merchants m LEFT JOIN merchant_users mu ON mu.merchant_id = m.id AND mu.user_id = $1
 		LEFT JOIN support_grants g ON $2 AND g.merchant_id = m.id AND g.revoked_at IS NULL AND g.expires_at > now()
 		WHERE (mu.role IS NOT NULL OR g.role IS NOT NULL) AND ($3 = '' OR m.code = $3) ORDER BY m.name, m.id`, u.ID, u.IsPlatformAdmin, code)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Merchant])
 }
 
@@ -372,11 +355,8 @@ type Member struct {
 }
 
 func (s *Service) Members(ctx context.Context, merchantID int64) ([]Member, error) {
-	rows, err := s.db.Query(ctx, `SELECT u.id, u.email, mu.role FROM merchant_users mu JOIN admin_users u ON u.id = mu.user_id
+	rows, _ := s.db.Query(ctx, `SELECT u.id, u.email, mu.role FROM merchant_users mu JOIN admin_users u ON u.id = mu.user_id
 		WHERE mu.merchant_id=$1 ORDER BY u.email`, merchantID)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Member])
 }
 

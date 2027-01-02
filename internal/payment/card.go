@@ -59,10 +59,7 @@ func (s *Service) GetCard(ctx context.Context, merchantID int64, uid string) (Ca
 
 // ListCards trả thẻ đang dùng được; account rỗng là mọi tài khoản.
 func (s *Service) ListCards(ctx context.Context, merchantID int64, account string) ([]Card, error) {
-	rows, err := s.db.Query(ctx, cardSelect+`WHERE k.merchant_id=$1 AND ($2 = '' OR k.account_ref=$2) AND k.status='active' ORDER BY k.id DESC LIMIT 200`, merchantID, account)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, cardSelect+`WHERE k.merchant_id=$1 AND ($2 = '' OR k.account_ref=$2) AND k.status='active' ORDER BY k.id DESC LIMIT 200`, merchantID, account)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Card, error) { return scanCard(r) })
 }
 

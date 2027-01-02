@@ -277,10 +277,7 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	if r.Amount <= 0 || r.Amount > maxAmount {
 		return p, false, errf(CodeInvalid, "amount phải là số nguyên dương")
 	}
-	raw, err := json.Marshal(r)
-	if err != nil {
-		return p, false, err
-	}
+	raw, _ := json.Marshal(r)
 	hash := sha256.Sum256(raw)
 	if p, err = s.samePayment(ctx, caller, r.RequestID, hash[:]); !IsCode(err, CodeNotFound) {
 		if err == nil && p.Status == "pending" && p.Flow != FlowHosted { // lần trước có thể dừng trước khi kịp gọi cổng
@@ -551,13 +548,10 @@ func (s *Service) attemptChanged(ctx context.Context, tx pgx.Tx, t Transaction, 
 func (s *Service) ExpirePayments(ctx context.Context) (n int, err error) {
 	ctx = store.System(ctx)
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE payments SET status='expired' WHERE id IN (
+		rows, _ := tx.Query(ctx, `UPDATE payments SET status='expired' WHERE id IN (
 			SELECT p.id FROM payments p WHERE p.status='pending' AND p.expires_at <= now() - interval '1 minute'
 			AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.payment_id = p.id AND t.status IN ('pending','review'))
 			ORDER BY p.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id`)
-		if err != nil {
-			return err
-		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 		for _, id := range ids {
 			if err := s.notifyPayment(ctx, tx, id, 0, "payment.expired"); err != nil {
@@ -572,10 +566,7 @@ func (s *Service) ExpirePayments(ctx context.Context) (n int, err error) {
 
 // Attempts trả các lần thử của một thanh toán, mới nhất trước.
 func (s *Service) Attempts(ctx context.Context, paymentID int64) ([]Transaction, error) {
-	rows, err := s.db.Query(ctx, txSelect+`WHERE t.payment_id=$1 ORDER BY t.id DESC`, paymentID)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, txSelect+`WHERE t.payment_id=$1 ORDER BY t.id DESC`, paymentID)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
 }
 
@@ -717,14 +708,11 @@ func (s *Service) ListPayments(ctx context.Context, merchantID int64, f PaymentF
 		}
 		before = &p.ID
 	}
-	rows, err := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref, l.uid))
+	rows, _ := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref, l.uid))
 		AND (NOT $4 OR (p.status='paid' AND p.credit_amount > 0 AND p.credit_acked_at IS NULL)) AND (NOT $5 OR (p.duplicate_amount > 0 AND p.duplicate_resolved_at IS NULL))
 		AND ($6::bigint IS NULL OR p.id < $6) AND (NOT $8 OR EXISTS (SELECT 1 FROM refunds f WHERE f.payment_id=p.id AND f.status='pending' AND f.created_at < now() - make_interval(secs => $9)))
 		AND ($10::bigint = 0 OR p.connection_id=$10) AND (NOT $11 OR EXISTS (SELECT 1 FROM disputes d WHERE d.payment_id=p.id AND d.status IN ('inquiry','open')))
 		ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit, f.Refunds, refundStale.Seconds(), f.Connection, f.Disputed)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Payment, error) { return s.scanPayment(r) })
 }
 

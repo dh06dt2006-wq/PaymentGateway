@@ -102,13 +102,8 @@ func (s *Service) Export(ctx context.Context, by audit.Actor, merchantID int64, 
 	}
 	return pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		z := zip.NewWriter(w)
-		f, err := z.Create("DOC-TRUOC.txt")
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(f, exportReadme, code, time.Now().In(vnTime).Format("02/01/2006 15:04")); err != nil {
-			return err
-		}
+		f, _ := z.Create("DOC-TRUOC.txt") // phần đầu còn nằm trong bộ đệm; ghi hỏng thì bảng kế tiếp báo
+		fmt.Fprintf(f, exportReadme, code, time.Now().In(vnTime).Format("02/01/2006 15:04"))
 		dump := func(name, query string) error {
 			f, err := z.Create(name + ".ndjson")
 			if err != nil {

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
@@ -143,10 +142,7 @@ func (s *Service) FinishSignup(ctx context.Context, p SignupPolicy, token, passw
 	if err := checkPassword(password); err != nil {
 		return "", err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
+	hash := hashPassword(password)
 	ctx = store.System(ctx) // cửa hàng chưa có nên chưa có phạm vi nào hẹp hơn
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := shopQuota(ctx, tx, p); err != nil {

@@ -51,7 +51,7 @@ func scanTx(row pgx.Row) (t Transaction, err error) {
 	return t, err
 }
 
-// attempt là một lần thử của một thanh toán, qua một kênh.
+// attempt là một lần thử của một thanh toán, qua một kênh. Nội dung đã được kiểm khi tạo thanh toán.
 type attempt struct {
 	RequestID, AccountRef, Channel string
 	Amount                         int64
@@ -84,49 +84,18 @@ func checkReturnURL(raw string) error {
 	return nil
 }
 
-func (r *attempt) validate() error {
-	if err := errors.Join(checkText("request_id", r.RequestID, 100, true), checkText("account_ref", r.AccountRef, 100, false),
-		checkText("channel", r.Channel, 50, true), checkText("description", r.Description, 200, false)); err != nil {
-		return errf(CodeInvalid, "%s", err.Error())
-	}
-	if r.ClientIP == "" {
-		r.ClientIP = "127.0.0.1"
-	} else if _, err := netip.ParseAddr(r.ClientIP); err != nil {
-		return errf(CodeInvalid, "client_ip không hợp lệ")
-	}
-	return nil
-}
-
 // newRef: yymmdd theo giờ Việt Nam + 9 chữ số ngẫu nhiên. Dạng số 15 chữ số vừa
 // với orderCode của payOS và tiền tố ngày của ZaloPay.
 func newRef(now time.Time) string {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000_000))
-	if err != nil {
-		panic(err)
-	}
+	n, _ := rand.Int(rand.Reader, big.NewInt(1_000_000_000)) // rand.Reader không bao giờ trả lỗi
 	return now.In(vnTime).Format("060102") + fmt.Sprintf("%09d", n)
 }
 
 // createTx tạo giao dịch rồi trừ thẻ hoặc lấy link của cổng. created=false nghĩa là request_id đã có và
 // giao dịch cũ được trả lại.
 func (s *Service) createTx(ctx context.Context, merchantID int64, r attempt) (t Transaction, created bool, err error) {
-	var card Card
-	if r.CardID != "" {
-		if card, err = s.GetCard(ctx, merchantID, r.CardID); err != nil {
-			return t, false, err
-		}
-		if card.AccountRef != r.AccountRef {
-			return t, false, errf(CodeNotFound, "tài khoản này không có thẻ %s", r.CardID)
-		}
-		if r.Channel == "" {
-			r.Channel = card.Channel
-		}
-		if r.Channel != card.Channel {
-			return t, false, errf(CodeInvalid, "thẻ này thuộc kênh %s", card.Channel)
-		}
-	}
-	if err := r.validate(); err != nil {
-		return t, false, err
+	if _, err := netip.ParseAddr(r.ClientIP); err != nil { // có cổng bắt buộc phải có IP
+		r.ClientIP = "127.0.0.1"
 	}
 	// Tra trước: gửi lại vẫn phải nhận giao dịch cũ dù kênh vừa bị tắt.
 	if t, err := s.existing(ctx, merchantID, r); err == nil || !IsCode(err, CodeNotFound) {
@@ -142,16 +111,22 @@ func (s *Service) createTx(ctx context.Context, merchantID int64, r attempt) (t 
 	if r.Amount < ch.MinAmount || r.Amount > ch.MaxAmount {
 		return t, false, errf(CodeOutOfRange, "số tiền phải từ %d đến %d %s", ch.MinAmount, ch.MaxAmount, ch.Currency)
 	}
-	if r.CardID != "" && card.Status != CardActive {
-		return t, false, errf(CodeInvalid, "thẻ chưa lưu xong hoặc đã gỡ")
-	}
 	p, cfg, err := s.open(ctx, ch)
 	if err != nil {
 		return t, false, err
 	}
-	vault, ok := p.(gateway.CardVault)
-	if r.CardID != "" && !ok {
-		return t, false, errf(CodeInvalid, "cổng của kênh %s không hỗ trợ thẻ đã lưu", ch.Code)
+	var card Card
+	var vault gateway.CardVault
+	if r.CardID != "" {
+		if card, err = s.GetCard(ctx, merchantID, r.CardID); err != nil {
+			return t, false, err
+		}
+		if card.Status != CardActive { // vừa bị gỡ
+			return t, false, errf(CodeInvalid, "thẻ chưa lưu xong hoặc đã gỡ")
+		}
+		if vault, _, err = s.vault(ctx, ch); err != nil {
+			return t, false, err
+		}
 	}
 
 	now := time.Now()
@@ -159,7 +134,7 @@ func (s *Service) createTx(ctx context.Context, merchantID int64, r attempt) (t 
 		Amount: r.Amount, Currency: ch.Currency, NotifyURL: s.WebhookURL(ch), CreatedAt: now, ExpiresAt: now.Add(paymentTTL)}
 	var id int64
 	for attempt := 0; ; attempt++ {
-		req.Ref = newRef(now)
+		req.Ref = s.newRef(now)
 		err = s.db.QueryRow(ctx, `INSERT INTO transactions (merchant_id, channel_id, ref, request_id,
 			account_ref, amount, currency, description, expires_at, created_at, card_id, payment_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11::bigint,0),$12)
@@ -285,15 +260,12 @@ func (s *Service) ListTransactions(ctx context.Context, merchantID int64, f Filt
 		}
 		before = &t.ID
 	}
-	rows, err := s.db.Query(ctx, txSelect+`WHERE t.merchant_id=$1
+	rows, _ := s.db.Query(ctx, txSelect+`WHERE t.merchant_id=$1
 		AND ($2 = '' OR t.status = $2) AND ($3 = '' OR t.account_ref = $3) AND ($4 = '' OR c.code = $4)
 		AND ($5::timestamptz IS NULL OR t.created_at >= $5) AND ($6::timestamptz IS NULL OR t.created_at < $6)
 		AND ($7::bigint IS NULL OR t.id < $7)
 		AND ($9 = '' OR $9 IN (t.ref, t.request_id, t.provider_txn_id, t.account_ref)) ORDER BY t.id DESC LIMIT $8`,
 		merchantID, f.Status, f.AccountRef, f.Channel, f.From, f.To, before, f.Limit, f.Search)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
 }
 
@@ -305,10 +277,7 @@ func IsCode(err error, code string) bool {
 
 // FindForRecon trả giao dịch của kênh có mã trong file, cộng với mọi giao dịch đã cộng tiền trong kỳ.
 func (s *Service) FindForRecon(ctx context.Context, channelID int64, refs, providerIDs []string, from, to time.Time) ([]Transaction, error) {
-	rows, err := s.db.Query(ctx, txSelect+`WHERE t.channel_id=$1 AND (t.ref = ANY($2) OR (t.provider_txn_id <> '' AND t.provider_txn_id = ANY($3))
+	rows, _ := s.db.Query(ctx, txSelect+`WHERE t.channel_id=$1 AND (t.ref = ANY($2) OR (t.provider_txn_id <> '' AND t.provider_txn_id = ANY($3))
 		OR (t.status='paid' AND t.paid_at >= $4 AND t.paid_at < $5)) ORDER BY t.id`, channelID, refs, providerIDs, from, to)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Transaction, error) { return scanTx(r) })
 }

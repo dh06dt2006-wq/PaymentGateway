@@ -23,7 +23,7 @@ func Merchant(ctx context.Context, id int64) context.Context {
 func System(ctx context.Context) context.Context { return context.WithValue(ctx, scopeKey{}, system) }
 
 // Pool mở kết nối mà không nâng cấp database. Truy vấn với ctx chưa có phạm vi sẽ không thấy dữ liệu của merchant nào.
-func Pool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+func Pool(ctx context.Context, url string, tune ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
@@ -39,6 +39,9 @@ func Pool(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		}
 		c.PgConn().CustomData()[key] = want
 		return true, nil
+	}
+	for _, f := range tune {
+		f(cfg)
 	}
 	return pgxpool.NewWithConfig(ctx, cfg)
 }

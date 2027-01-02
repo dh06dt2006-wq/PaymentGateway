@@ -71,10 +71,7 @@ func (s *Service) GetAutopay(ctx context.Context, merchantID int64, uid string) 
 
 // ListAutopays bỏ qua lịch đã huỷ; account rỗng là mọi tài khoản.
 func (s *Service) ListAutopays(ctx context.Context, merchantID int64, account string) ([]Autopay, error) {
-	rows, err := s.db.Query(ctx, autopaySelect+`WHERE a.merchant_id=$1 AND ($2 = '' OR a.account_ref=$2) AND a.status <> 'cancelled' ORDER BY a.id DESC LIMIT 200`, merchantID, account)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, autopaySelect+`WHERE a.merchant_id=$1 AND ($2 = '' OR a.account_ref=$2) AND a.status <> 'cancelled' ORDER BY a.id DESC LIMIT 200`, merchantID, account)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Autopay, error) { return scanAutopay(r) })
 }
 
@@ -244,19 +241,13 @@ func (s *Service) RunAutopays(ctx context.Context) (int, error) {
 		ORDER BY a.next_run_at LIMIT $1 FOR UPDATE OF a SKIP LOCKED)`, autopayBatch); err != nil {
 		return 0, err
 	}
-	rows, err := s.db.Query(store.System(ctx), `UPDATE autopays SET check_at=now() + interval '1 minute' WHERE id IN (
+	rows, _ := s.db.Query(store.System(ctx), `UPDATE autopays SET check_at=now() + interval '1 minute' WHERE id IN (
 		SELECT id FROM autopays WHERE running AND check_at <= now() ORDER BY check_at LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING merchant_id, id`, autopayBatch)
-	if err != nil {
-		return 0, err
-	}
 	ids, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
 	if err != nil {
 		return 0, err
 	}
 	for _, j := range ids {
-		if ctx.Err() != nil {
-			return len(ids), ctx.Err()
-		}
 		if err := s.runAutopay(store.Merchant(ctx, j.MerchantID), j.ID); err != nil {
 			s.log.Error("kỳ trừ thẻ lỗi, sẽ kiểm tra lại", "autopay", j.ID, "err", err)
 		}

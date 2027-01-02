@@ -164,10 +164,7 @@ func (s *Service) channel(ctx context.Context, where string, args ...any) (Chann
 }
 
 func (s *Service) ListChannels(ctx context.Context, merchantID int64, all bool) ([]Channel, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+channelCols+` FROM channels WHERE merchant_id=$1 AND (enabled OR $2) ORDER BY code`, merchantID, all)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, `SELECT `+channelCols+` FROM channels WHERE merchant_id=$1 AND (enabled OR $2) ORDER BY code`, merchantID, all)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Channel, error) { return scanChannel(r) })
 }
 

@@ -5,6 +5,7 @@ package mail
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dh06dt2006-wq/paymentgateway/internal/loop"
 )
 
 const (
@@ -28,6 +31,7 @@ type Config struct {
 	Host, Port, User, Password string
 	ImplicitTLS                bool
 	From                       string
+	roots                      *x509.CertPool // nil: theo hệ điều hành
 }
 
 // ParseURL đọc smtps://user:pass@host:465 hoặc smtp://user:pass@host:587 (bắt buộc STARTTLS, trừ máy cục bộ).
@@ -60,7 +64,7 @@ func (c *Config) send(ctx context.Context, to, subject, body string) error {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(timeout))
-	tc := &tls.Config{ServerName: c.Host}
+	tc := &tls.Config{ServerName: c.Host, RootCAs: c.roots}
 	if c.ImplicitTLS {
 		conn = tls.Client(conn, tc)
 	}
@@ -104,18 +108,7 @@ func (c *Config) send(ctx context.Context, to, subject, body string) error {
 
 // Run gửi các tin tới hạn cho tới khi ctx bị huỷ. c nil (chưa cấu hình SMTP): chỉ dọn tin cũ.
 func Run(ctx context.Context, db *pgxpool.Pool, c *Config, log *slog.Logger) {
-	t := time.NewTicker(15 * time.Second)
-	defer t.Stop()
-	for {
-		if err := Deliver(ctx, db, c, log); err != nil && ctx.Err() == nil {
-			log.Error("gửi email lỗi", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	loop.Every(ctx, 15*time.Second, log, loop.Job{Name: "gửi email", Do: func(ctx context.Context) error { return Deliver(ctx, db, c, log) }})
 }
 
 // Deliver gửi một lô tin tới hạn.

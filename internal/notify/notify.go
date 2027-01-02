@@ -297,13 +297,10 @@ func (d Delivery) State() string {
 
 // List trả tin mới nhất trước; transactionID khác 0 thì chỉ của giao dịch đó.
 func (s *Service) List(ctx context.Context, merchantID, transactionID int64, onlyDead bool, before int64, limit int) ([]Delivery, error) {
-	rows, err := s.db.Query(ctx, `SELECT o.id, o.event_id, o.type, t.ref, c.site, o.attempts, o.next_attempt_at, o.last_error, o.delivered_at, o.created_at
+	rows, _ := s.db.Query(ctx, `SELECT o.id, o.event_id, o.type, t.ref, c.site, o.attempts, o.next_attempt_at, o.last_error, o.delivered_at, o.created_at
 		FROM outbox o LEFT JOIN transactions t ON t.id = o.transaction_id LEFT JOIN connections c ON c.id = o.connection_id
 		WHERE o.merchant_id=$1 AND ($2::bigint = 0 OR o.transaction_id = $2) AND (NOT $3 OR (o.delivered_at IS NULL AND o.attempts >= $4))
 		AND ($5::bigint = 0 OR o.id < $5) ORDER BY o.id DESC LIMIT $6`, merchantID, transactionID, onlyDead, MaxAttempts, before, limit)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Delivery])
 }
 
@@ -324,7 +321,7 @@ type job struct {
 // Deliver gửi một lô tin tới hạn, trả số tin đã nhận xử lý. Nhiều bản gọi song song được.
 func (s *Service) Deliver(ctx context.Context) (int, error) {
 	// Tăng attempts và dời next_attempt_at ngay lúc nhận: tiến trình chết giữa chừng thì tin tự quay lại.
-	rows, err := s.db.Query(store.System(ctx), `WITH ranked AS (
+	rows, _ := s.db.Query(store.System(ctx), `WITH ranked AS (
 			SELECT o.id, o.next_attempt_at, row_number() OVER (PARTITION BY o.merchant_id, o.connection_id ORDER BY o.next_attempt_at, o.id) AS rn
 			FROM outbox o JOIN merchants m ON m.id = o.merchant_id AND (o.connection_id IS NOT NULL OR m.webhook_url <> '')
 			WHERE o.delivered_at IS NULL AND o.attempts < $1 AND o.next_attempt_at <= now()
@@ -337,9 +334,6 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 		WHERE o.id = p.id AND m.id = o.merchant_id AND c.id = coalesce(o.connection_id, 0)
 		RETURNING o.id, o.merchant_id, o.event_id, o.payload, CASE WHEN c.id > 0 THEN c.webhook_url ELSE m.webhook_url END, CASE WHEN c.id > 0 THEN c.webhook_secret ELSE m.webhook_secret END,
 			c.id, CASE WHEN c.id = 0 AND m.webhook_secret_old_until > now() THEN m.webhook_secret_old ELSE '' END`, MaxAttempts, perMerchant, batch, backoff)
-	if err != nil {
-		return 0, err
-	}
 	jobs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
 	if err != nil {
 		return 0, err

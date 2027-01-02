@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/loop"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
@@ -76,18 +77,7 @@ type finding struct {
 
 // Watch chạy bộ giám sát cho tới khi ctx bị huỷ.
 func Watch(ctx context.Context, db *pgxpool.Pool, log *slog.Logger) {
-	t := time.NewTicker(watchEvery)
-	defer t.Stop()
-	for {
-		if err := Tick(ctx, db, log); err != nil && ctx.Err() == nil {
-			log.Error("bộ giám sát lỗi", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	loop.Every(ctx, watchEvery, log, loop.Job{Name: "bộ giám sát", Do: func(ctx context.Context) error { return Tick(ctx, db, log) }})
 }
 
 // Tick xem hệ thống một lượt, mở sự cố mới và đóng sự cố đã hết. Nhiều bản cùng chạy thì một bản làm.

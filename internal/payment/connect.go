@@ -215,13 +215,10 @@ type Connection struct {
 }
 
 func (s *Service) Connections(ctx context.Context, merchantID int64) ([]Connection, error) {
-	rows, err := s.db.Query(ctx, `SELECT c.id, c.site, c.name, c.platform, c.created_by, c.connected_at, k.scopes, k.refund_limits, k.last_used_at,
+	rows, _ := s.db.Query(ctx, `SELECT c.id, c.site, c.name, c.platform, c.created_by, c.connected_at, k.scopes, k.refund_limits, k.last_used_at,
 		(SELECT max(o.delivered_at) FROM outbox o WHERE o.connection_id=c.id),
 		(SELECT max(o.created_at) FROM outbox o WHERE o.connection_id=c.id AND o.delivered_at IS NULL AND o.attempts >= $2)
 		FROM connections c JOIN api_keys k ON k.connection_id=c.id AND k.revoked_at IS NULL WHERE c.merchant_id=$1 AND c.disconnected_at IS NULL ORDER BY c.site`, merchantID, notify.MaxAttempts)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Connection])
 }
 

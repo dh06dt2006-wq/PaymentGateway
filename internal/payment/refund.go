@@ -90,10 +90,7 @@ func scanRefund(row pgx.Row) (f GatewayRefund, err error) {
 }
 
 func (s *Service) refunds(ctx context.Context, where string, args ...any) ([]GatewayRefund, error) {
-	rows, err := s.db.Query(ctx, refundSelect+where+` ORDER BY f.id`, args...)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, refundSelect+where+` ORDER BY f.id`, args...)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (GatewayRefund, error) { return scanRefund(r) })
 }
 
@@ -247,7 +244,7 @@ func (s *Service) createRefund(ctx context.Context, c Caller, by audit.Actor, pa
 		if now { // sắp gửi ngay bên dưới; tiến trình nền chỉ làm thay nếu bước đó không chạy được
 			wait = 60
 		}
-		ref := newRef(time.Now())
+		ref := s.newRef(time.Now())
 		if _, err := tx.Exec(ctx, `INSERT INTO refunds (merchant_id, payment_id, transaction_id, api_key_id, ref, request_id, amount, currency, reason, created_by, next_check_at)
 			VALUES ($1,$2,$3,nullif($4::bigint,0),$5,$6,$7,$8,$9,$10, now() + make_interval(secs => $11))`,
 			c.MerchantID, paymentID, txID, c.APIKeyID, ref, r.RequestID, r.Amount, currency, r.Reason, who, wait); err != nil {
@@ -457,19 +454,13 @@ func (s *Service) CloseRefund(ctx context.Context, by audit.Actor, merchantID in
 // RunRefunds gửi các lần hoàn đang xếp hàng và tra các lần chưa rõ kết quả.
 func (s *Service) RunRefunds(ctx context.Context) (int, error) {
 	// Lùi next_check_at ngay lúc nhận việc để các bản chạy song song không trùng nhau.
-	rows, err := s.db.Query(store.System(ctx), `UPDATE refunds SET next_check_at=now() + interval '2 minutes' WHERE id IN (
+	rows, _ := s.db.Query(store.System(ctx), `UPDATE refunds SET next_check_at=now() + interval '2 minutes' WHERE id IN (
 		SELECT id FROM refunds WHERE status='pending' AND next_check_at <= now() ORDER BY next_check_at LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING merchant_id, id`, refundBatch)
-	if err != nil {
-		return 0, err
-	}
 	todo, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
 	if err != nil {
 		return 0, err
 	}
 	for _, j := range todo {
-		if ctx.Err() != nil {
-			return len(todo), ctx.Err()
-		}
 		ctx := store.Merchant(ctx, j.MerchantID)
 		f, err := scanRefund(s.db.QueryRow(ctx, refundSelect+`WHERE f.id=$1`, j.ID))
 		if err == nil && f.Origin != "app" {

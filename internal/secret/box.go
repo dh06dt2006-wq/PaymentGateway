@@ -100,33 +100,26 @@ func (b *Box) Seal(ctx context.Context, db DB, merchantID int64, plain, aad stri
 
 // active trả khoá đang dùng của merchant, tạo mới nếu chưa có.
 func (b *Box) active(ctx context.Context, db DB, merchantID int64) (id int64, pub hpke.PublicKey, err error) {
-	for range 2 {
-		var raw []byte
-		err = db.QueryRow(ctx, `SELECT id, public_key FROM merchant_keys WHERE merchant_id=$1 AND active`, merchantID).Scan(&id, &raw)
-		if err == nil {
-			pub, err = kem().NewPublicKey(raw)
-			return id, pub, err
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil, err
-		}
-		if err = b.create(ctx, db, merchantID); err != nil {
-			return 0, nil, err
-		}
+	if id, pub, err = current(ctx, db, merchantID); !errors.Is(err, pgx.ErrNoRows) {
+		return id, pub, err
 	}
-	return 0, nil, fmt.Errorf("không tạo được khoá cho merchant %d", merchantID)
+	if err = b.create(ctx, db, merchantID); err != nil {
+		return 0, nil, err
+	}
+	return current(ctx, db, merchantID)
+}
+
+func current(ctx context.Context, db DB, merchantID int64) (id int64, pub hpke.PublicKey, err error) {
+	var raw []byte
+	if err = db.QueryRow(ctx, `SELECT id, public_key FROM merchant_keys WHERE merchant_id=$1 AND active`, merchantID).Scan(&id, &raw); err == nil {
+		pub, err = kem().NewPublicKey(raw)
+	}
+	return id, pub, err
 }
 
 func (b *Box) create(ctx context.Context, db DB, merchantID int64) error {
-	key, err := kem().GenerateKey()
-	if err != nil {
-		return err
-	}
-	raw, err := key.Bytes()
-	if err != nil {
-		return err
-	}
-	wrapped, err := b.wrapper.Wrap(ctx, raw, keyAAD(merchantID))
+	key := must(kem().GenerateKey())
+	wrapped, err := b.wrapper.Wrap(ctx, must(key.Bytes()), keyAAD(merchantID))
 	if err != nil {
 		return fmt.Errorf("bọc khoá của merchant %d: %w", merchantID, err)
 	}
@@ -296,22 +289,14 @@ type localWrapper struct {
 
 const wrapVersion = "m1"
 
-func deriveWrapKey(master []byte) (hpke.PrivateKey, error) {
-	ikm, err := hkdf.Key(sha256.New, master, nil, wrapInfo, 32)
-	if err != nil {
-		return nil, err
-	}
-	return kem().DeriveKeyPair(ikm)
+func deriveWrapKey(master []byte) hpke.PrivateKey {
+	return must(kem().DeriveKeyPair(must(hkdf.Key(sha256.New, master, nil, wrapInfo, 32))))
 }
 
 func (k *Keyring) Wrapper() Wrapper {
 	w := &localWrapper{id: k.active, priv: map[string]hpke.PrivateKey{}}
 	for id, raw := range k.raw {
-		key, err := deriveWrapKey(raw)
-		if err != nil { // khoá đã được kiểm tra đủ 32 byte
-			panic(err)
-		}
-		w.priv[id] = key
+		w.priv[id] = deriveWrapKey(raw)
 	}
 	w.pub = w.priv[k.active].PublicKey()
 	return w
@@ -370,11 +355,7 @@ func (w *localWrapper) Unwrap(_ context.Context, s, aad string) ([]byte, error) 
 func NewKeyring(id string) *Keyring {
 	raw := make([]byte, 32)
 	rand.Read(raw)
-	k, err := ParseKeyring(id + ":" + base64.StdEncoding.EncodeToString(raw))
-	if err != nil {
-		panic(err)
-	}
-	return k
+	return must(ParseKeyring(id + ":" + base64.StdEncoding.EncodeToString(raw)))
 }
 
 // Opening là các lần một tiến trình mở khoá của merchant trong một ngày.
@@ -386,10 +367,7 @@ type Opening struct {
 
 // Openings trả nhật ký mở khoá, mới nhất trước. Chỉ giữ 90 ngày.
 func Openings(ctx context.Context, db DB, merchantID int64) ([]Opening, error) {
-	rows, err := db.Query(ctx, `SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY'), process, count(*), min(created_at), max(created_at)
+	rows, _ := db.Query(ctx, `SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY'), process, count(*), min(created_at), max(created_at)
 		FROM key_opens WHERE merchant_id=$1 GROUP BY 1, 2, (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date ORDER BY (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date DESC, 2 LIMIT 500`, merchantID)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Opening])
 }

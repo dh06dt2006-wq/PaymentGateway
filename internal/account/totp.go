@@ -127,7 +127,9 @@ func (s *Service) limited(ctx context.Context, u User, check func() error) error
 	if err := check(); err != nil {
 		return err
 	}
-	return s.clear(ctx, key)
+	// Việc đã xong hẳn rồi: báo lỗi ở đây thì người dùng mất phiên mới và mã dự phòng vừa cấp. Lần đếm dư tự hết sau 15 phút.
+	s.clear(ctx, key)
+	return nil
 }
 
 const errSession = Error("Phiên đăng nhập đã hết hạn.")
@@ -233,11 +235,7 @@ func (s *Service) ResetTOTP(ctx context.Context, by audit.Actor, id int64) error
 			return err
 		}
 		if foreign { // người vận hành có thể biết mật khẩu cũ từ lúc tạo tài khoản
-			_, hash, err := newPassword()
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE admin_users SET password_hash=$2 WHERE id=$1`, id, hash); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE admin_users SET password_hash=$2 WHERE id=$1`, id, hashPassword(rand.Text())); err != nil {
 				return err
 			}
 			if err := s.sendLink(ctx, tx, id, email); err != nil {

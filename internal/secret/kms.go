@@ -45,6 +45,11 @@ func NewTransit(raw string, token func() (string, error)) (Wrapper, error) {
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
+// StaticToken dùng mãi một token.
+func StaticToken(token string) func() (string, error) {
+	return func() (string, error) { return token, nil }
+}
+
 // TokenFile đọc lại file mỗi lần gọi, vì agent của Vault thay token định kỳ.
 func TokenFile(path string) func() (string, error) {
 	return func() (string, error) {
@@ -58,14 +63,8 @@ func (t *transit) call(ctx context.Context, url string, in map[string]string) (m
 	if err != nil {
 		return nil, fmt.Errorf("KMS_TOKEN: %w", err)
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
+	// Địa chỉ đã được NewTransit đọc thử.
+	req := must(http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(must(json.Marshal(in)))))
 	req.Header.Set("X-Vault-Token", token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := t.client.Do(req)

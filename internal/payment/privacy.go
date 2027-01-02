@@ -46,10 +46,7 @@ const settled = `p.status NOT IN ('pending','review') AND NOT EXISTS (SELECT 1 F
 
 // Anonymize ẩn danh một lô khoản quá hạn giữ của mọi merchant. Trả số khoản đã làm; đủ một lô thì gọi tiếp.
 func (s *Service) Anonymize(ctx context.Context) (int, error) {
-	rows, err := s.db.Query(store.System(ctx), `SELECT id, retention_days FROM merchants WHERE retention_days > 0 ORDER BY id`)
-	if err != nil {
-		return 0, err
-	}
+	rows, _ := s.db.Query(store.System(ctx), `SELECT id, retention_days FROM merchants WHERE retention_days > 0 ORDER BY id`)
 	type due struct {
 		ID   int64
 		Days int

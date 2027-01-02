@@ -43,15 +43,16 @@ const (
 )
 
 type Service struct {
-	ctx context.Context // vòng đời máy chủ: huỷ thì các lượt đang chạy dừng
-	db  *pgxpool.Pool
-	pay *payment.Service
-	log *slog.Logger
-	wg  sync.WaitGroup
+	ctx  context.Context // vòng đời máy chủ: huỷ thì các lượt đang chạy dừng
+	db   *pgxpool.Pool
+	pay  *payment.Service
+	log  *slog.Logger
+	wg   sync.WaitGroup
+	beat time.Duration // nhịp tim; bài thử rút ngắn
 }
 
 func New(ctx context.Context, db *pgxpool.Pool, pay *payment.Service, log *slog.Logger) *Service {
-	return &Service{ctx: ctx, db: db, pay: pay, log: log}
+	return &Service{ctx: ctx, db: db, pay: pay, log: log, beat: heartbeatEvery}
 }
 
 // Wait chờ các lượt đang chạy ghi xong trạng thái.
@@ -81,18 +82,12 @@ const runSelect = `SELECT r.id, r.merchant_id, r.channel_id, c.code, c.currency,
 	FROM recon_runs r JOIN channels c ON c.id = r.channel_id `
 
 func (s *Service) Runs(ctx context.Context, merchantID, before int64, limit int) ([]Run, error) {
-	rows, err := s.db.Query(ctx, runSelect+`WHERE r.merchant_id=$1 AND ($2::bigint = 0 OR r.id < $2) ORDER BY r.id DESC LIMIT $3`, merchantID, before, limit)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, runSelect+`WHERE r.merchant_id=$1 AND ($2::bigint = 0 OR r.id < $2) ORDER BY r.id DESC LIMIT $3`, merchantID, before, limit)
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Run])
 }
 
 func (s *Service) Run(ctx context.Context, merchantID, id int64) (Run, error) {
-	rows, err := s.db.Query(ctx, runSelect+`WHERE r.merchant_id=$1 AND r.id=$2`, merchantID, id)
-	if err != nil {
-		return Run{}, err
-	}
+	rows, _ := s.db.Query(ctx, runSelect+`WHERE r.merchant_id=$1 AND r.id=$2`, merchantID, id)
 	r, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Run])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, &payment.Error{Code: payment.CodeNotFound, Message: "không có lượt đối soát này"}
@@ -116,13 +111,10 @@ type Item struct {
 }
 
 func (s *Service) Items(ctx context.Context, merchantID, runID, after int64, limit int) ([]Item, error) {
-	rows, err := s.db.Query(ctx, `SELECT i.id, i.kind, i.line, i.ref, i.provider_ref, i.local_status, i.local_amount, i.provider_status,
+	rows, _ := s.db.Query(ctx, `SELECT i.id, i.kind, i.line, i.ref, i.provider_ref, i.local_status, i.local_amount, i.provider_status,
 		i.provider_amount, i.note, i.resolved_at, i.resolved_by, i.resolved_note, t.status
 		FROM recon_items i LEFT JOIN transactions t ON t.id = i.transaction_id
 		WHERE i.merchant_id=$1 AND i.run_id=$2 AND i.id > $3 ORDER BY i.id LIMIT $4`, merchantID, runID, after, limit)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Item])
 }
 
@@ -249,7 +241,7 @@ func (s *Service) launch(merchantID, id int64, fn func(context.Context, Run, *co
 		defer cancel()
 		c := &collector{db: s.db, merchantID: merchantID, runID: id}
 		s.wg.Go(func() {
-			t := time.NewTicker(heartbeatEvery)
+			t := time.NewTicker(s.beat)
 			defer t.Stop()
 			for {
 				select {
@@ -373,11 +365,8 @@ func (c *collector) check(ctx context.Context, t payment.Transaction, r remote) 
 }
 
 func (s *Service) runAPI(ctx context.Context, run Run, c *collector) error {
-	rows, err := s.db.Query(ctx, `SELECT ref FROM transactions WHERE channel_id=$1 AND coalesce(paid_at, created_at) >= $2
+	rows, _ := s.db.Query(ctx, `SELECT ref FROM transactions WHERE channel_id=$1 AND coalesce(paid_at, created_at) >= $2
 		AND coalesce(paid_at, created_at) < $3 ORDER BY id`, run.ChannelID, run.From, run.To)
-	if err != nil {
-		return err
-	}
 	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
@@ -578,10 +567,7 @@ func (s *Service) Tick(ctx context.Context, now time.Time, at time.Duration) err
 
 // claim chạy câu lệnh nhận việc rồi khởi chạy các lượt vừa nhận được.
 func (s *Service) claim(ctx context.Context, sql string, args ...any) error {
-	rows, err := s.db.Query(ctx, sql, args...)
-	if err != nil {
-		return err
-	}
+	rows, _ := s.db.Query(ctx, sql, args...)
 	type key struct{ Merchant, ID int64 }
 	started, err := pgx.CollectRows(rows, pgx.RowToStructByPos[key])
 	if err != nil {

@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 )
@@ -103,5 +105,59 @@ func TestKeysPerRole(t *testing.T) {
 				t.Error(got.Box.CanOpen(), got.UserKeys != nil)
 			}
 		})
+	}
+}
+
+func TestLoadRefuses(t *testing.T) {
+	good := map[string]string{"DATABASE_URL": "postgres://db/x", "PUBLIC_URL": "https://pay.example", "MASTER_KEYS": "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"TRUSTED_PROXIES": "10.0.0.0/8, ,127.0.0.1/32", "RECON_DAILY_AT": "02:30", "LISTEN_ADDR": "127.0.0.1:9", "APP_ENV": "production"}
+	set := func(t *testing.T, vs map[string]string) {
+		for k, v := range vs {
+			t.Setenv(k, v)
+		}
+	}
+	set(t, good)
+	c, err := Load()
+	if err != nil || len(c.TrustedProxies) != 2 || c.ReconAt != 150*time.Minute || c.ListenAddr != "127.0.0.1:9" || !c.Production {
+		t.Fatal(c, err)
+	}
+	t.Run("tắt đối soát", func(t *testing.T) {
+		t.Setenv("RECON_DAILY_AT", "off")
+		if c, err := Load(); err != nil || c.ReconAt >= 0 {
+			t.Error(c.ReconAt, err)
+		}
+	})
+	t.Run("chuyển sang KMS", func(t *testing.T) { // cầm cả hai: khoá cũ vẫn mở được
+		path := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(path, []byte("t"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		set(t, map[string]string{"KMS_URL": "https://vault.example/v1/transit/keys/pgw", "KMS_TOKEN_FILE": path})
+		if c, err := Load(); err != nil || !c.Box.CanOpen() {
+			t.Error(err)
+		}
+	})
+	for want, env := range map[string]map[string]string{
+		"METRICS_TOKEN":              {"METRICS_TOKEN": "ngan"},
+		"thiếu DATABASE_URL":         {"DATABASE_URL": ""},
+		"TRUSTED_PROXIES":            {"TRUSTED_PROXIES": "10.0.0.1"},
+		"SMTP_URL":                   {"SMTP_URL": "http://x"},
+		"RECON_DAILY_AT":             {"RECON_DAILY_AT": "25:00"},
+		"PUBLIC_URL phải là URL":     {"PUBLIC_URL": "pay.example"},
+		"ENABLE_MOCK ở production":   {"ENABLE_MOCK": "true"},
+		"dùng https ở production":    {"PUBLIC_URL": "http://pay.example"},
+		"MASTER_KEYS: cần dạng":      {"MASTER_KEYS": "k1"},
+		"KMS_URL: ":                  {"KMS_URL": "http://vault.example/x", "KMS_TOKEN": "t"},
+		"KMS_TOKEN_FILE hoặc KMS_TO": {"KMS_URL": "https://vault.example/v1/transit/keys/pgw"},
+	} {
+		t.Run(want, func(t *testing.T) {
+			set(t, env)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Error(err)
+			}
+		})
+	}
+	if _, err := WithDatabase("mysql://x/y", "z"); err == nil {
+		t.Error("chỉ nhận postgres")
 	}
 }

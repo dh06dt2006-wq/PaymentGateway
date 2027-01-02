@@ -231,7 +231,7 @@ func (c *Config) loadKeys(secrets map[string]string) (err error) {
 	var w secret.Wrapper
 	switch {
 	case kms != "":
-		token := func() (string, error) { return secrets["KMS_TOKEN"], nil }
+		token := secret.StaticToken(secrets["KMS_TOKEN"])
 		if path := os.Getenv("KMS_TOKEN_FILE"); path != "" {
 			token = secret.TokenFile(path)
 		} else if secrets["KMS_TOKEN"] == "" {

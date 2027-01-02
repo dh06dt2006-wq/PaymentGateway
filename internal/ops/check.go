@@ -91,36 +91,16 @@ func (c Checker) config(r *report) {
 }
 
 func (c Checker) database(ctx context.Context, r *report) bool {
-	var ver int
-	var now time.Time
-	var bypass, tls bool
-	var used, most int
+	s := server{Host: c.DB.Config().ConnConfig.Host}
 	before := time.Now()
 	err := c.DB.QueryRow(ctx, `SELECT current_setting('server_version_num')::int, clock_timestamp(), (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user),
 		coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false), (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'), current_setting('max_connections')::int`).
-		Scan(&ver, &now, &bypass, &tls, &used, &most)
+		Scan(&s.Version, &s.Now, &s.Bypass, &s.TLS, &s.Used, &s.Most)
 	if err != nil {
 		r.add(Bad, "Database", "Không kết nối được: %v", err)
 		return false
 	}
-	if ver < 160000 {
-		r.add(Warn, "Database", "PostgreSQL %d; phần mềm được kiểm thử với bản 16 trở lên.", ver/10000)
-	} else {
-		r.add(OK, "Database", "PostgreSQL %d, đang dùng %d trên %d kết nối", ver/10000, used, most)
-	}
-	if d := now.Sub(before); d < -30*time.Second || d > 30*time.Second {
-		r.add(Bad, "Đồng hồ", "Máy này và database lệch nhau %s. Bật đồng bộ giờ (NTP) trên cả hai.", d.Abs().Round(time.Second))
-	}
-	if bypass {
-		level := Warn
-		if c.Cfg.Production {
-			level = Bad
-		}
-		r.add(level, "Quyền database", "Dịch vụ đang dùng tài khoản superuser hoặc BYPASSRLS, nên lớp ngăn cách merchant trong database không có tác dụng. Tạo tài khoản riêng chỉ sở hữu database này.")
-	}
-	if host := c.DB.Config().ConnConfig.Host; !tls && !private(host) {
-		r.add(Bad, "Database", "Kết nối tới %s không mã hoá. Thêm sslmode=verify-full vào DATABASE_URL.", host)
-	}
+	s.report(r, before, c.Cfg.Production)
 	pending, unknown, err := store.Status(ctx, c.DB)
 	switch {
 	case err != nil:
@@ -134,6 +114,36 @@ func (c Checker) database(ctx context.Context, r *report) bool {
 		return false
 	}
 	return true
+}
+
+// server là những gì database cho biết về chính nó.
+type server struct {
+	Version     int
+	Now         time.Time
+	Bypass, TLS bool
+	Used, Most  int
+	Host        string
+}
+
+func (s server) report(r *report, before time.Time, production bool) {
+	if s.Version < 160000 {
+		r.add(Warn, "Database", "PostgreSQL %d; phần mềm được kiểm thử với bản 16 trở lên.", s.Version/10000)
+	} else {
+		r.add(OK, "Database", "PostgreSQL %d, đang dùng %d trên %d kết nối", s.Version/10000, s.Used, s.Most)
+	}
+	if d := s.Now.Sub(before).Abs(); d > 30*time.Second {
+		r.add(Bad, "Đồng hồ", "Máy này và database lệch nhau %s. Bật đồng bộ giờ (NTP) trên cả hai.", d.Round(time.Second))
+	}
+	if s.Bypass {
+		level := Warn
+		if production {
+			level = Bad
+		}
+		r.add(level, "Quyền database", "Dịch vụ đang dùng tài khoản superuser hoặc BYPASSRLS, nên lớp ngăn cách merchant trong database không có tác dụng. Tạo tài khoản riêng chỉ sở hữu database này.")
+	}
+	if !s.TLS && !private(s.Host) {
+		r.add(Bad, "Mã hoá database", "Kết nối tới %s không mã hoá. Thêm sslmode=verify-full vào DATABASE_URL.", s.Host)
+	}
 }
 
 // private: tên máy trong mạng Docker (không có dấu chấm), socket, hoặc IP nội bộ.

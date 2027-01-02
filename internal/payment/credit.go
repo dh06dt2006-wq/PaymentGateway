@@ -167,10 +167,7 @@ func scanCreditRule(row pgx.Row) (r CreditRule, err error) {
 }
 
 func (s *Service) CreditRules(ctx context.Context, merchantID int64) ([]CreditRule, error) {
-	rows, err := s.db.Query(ctx, creditRuleSelect+`WHERE merchant_id=$1 AND active ORDER BY currency`, merchantID)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, creditRuleSelect+`WHERE merchant_id=$1 AND active ORDER BY currency`, merchantID)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CreditRule, error) { return scanCreditRule(r) })
 }
 

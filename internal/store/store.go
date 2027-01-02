@@ -17,8 +17,8 @@ var migrations embed.FS
 
 const migrationLock = 7241390011
 
-func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	db, err := Pool(ctx, url)
+func Open(ctx context.Context, url string, tune ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
+	db, err := Pool(ctx, url, tune...)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,11 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return db, nil
 }
 
-func names() ([]string, error) { return fs.Glob(migrations, "migrations/*.sql") } // đã sắp xếp theo tên
+// names trả tên các bước đã sắp xếp. File nằm sẵn trong chương trình nên không có lỗi đọc.
+func names() []string {
+	all, _ := fs.Glob(migrations, "migrations/*.sql")
+	return all
+}
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -56,10 +60,7 @@ func diff(ctx context.Context, db querier, names []string) (pending, unknown []s
 
 // Status cho biết các bước nâng cấp chưa chạy, và các bước database đã có mà bản này không biết.
 func Status(ctx context.Context, db querier) (pending, unknown []string, err error) {
-	all, err := names()
-	if err != nil {
-		return nil, nil, err
-	}
+	all := names()
 	var fresh bool
 	rows, _ := db.Query(ctx, `SELECT to_regclass('schema_migrations') IS NULL`)
 	if fresh, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool]); err != nil || fresh {
@@ -69,10 +70,7 @@ func Status(ctx context.Context, db querier) (pending, unknown []string, err err
 }
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
-	names, err := names()
-	if err != nil {
-		return err
-	}
+	names := names()
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		// Khoá để nhiều bản khởi động cùng lúc không chạy trùng.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(migrationLock)); err != nil {
@@ -90,10 +88,7 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 			return fmt.Errorf("database đã được nâng cấp bởi bản mới hơn (có %s). Hãy chạy đúng bản đó, hoặc khôi phục bản sao lưu lấy trước khi nâng cấp", unknown[len(unknown)-1])
 		}
 		for _, name := range pending {
-			sql, err := migrations.ReadFile(name)
-			if err != nil {
-				return err
-			}
+			sql, _ := migrations.ReadFile(name)
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}

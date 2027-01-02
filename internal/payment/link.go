@@ -116,10 +116,7 @@ func (s *Service) GetLink(ctx context.Context, merchantID int64, uid string) (Li
 }
 
 func (s *Service) ListLinks(ctx context.Context, merchantID int64) ([]Link, error) {
-	rows, err := s.db.Query(ctx, linkSelect+`WHERE l.merchant_id=$1 ORDER BY l.id DESC LIMIT 100`, merchantID)
-	if err != nil {
-		return nil, err
-	}
+	rows, _ := s.db.Query(ctx, linkSelect+`WHERE l.merchant_id=$1 ORDER BY l.id DESC LIMIT 100`, merchantID)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Link, error) { return s.scanLink(r) })
 }
 

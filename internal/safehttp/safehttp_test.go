@@ -19,6 +19,14 @@ func TestPublic(t *testing.T) {
 	}
 }
 
+func TestOnlyPublic(t *testing.T) {
+	for address, ok := range map[string]bool{"8.8.8.8:443": true, "[2606:4700::1111]:443": true, "10.0.0.1:443": false, "[::1]:80": false, "ten-mien:443": false, "": false} {
+		if err := onlyPublic("tcp", address, nil); (err == nil) != ok || err != nil && !errors.Is(err, ErrBlocked) {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}
+
 func TestClient(t *testing.T) {
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -2,7 +2,6 @@ package secret
 
 import (
 	"bufio"
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/rand"
@@ -38,15 +37,7 @@ func (k *Keyring) backupAEAD(b BackupInfo) (cipher.AEAD, error) {
 	if !ok {
 		return nil, fmt.Errorf("bản sao lưu này dùng khoá chính %q, không có trong MASTER_KEYS", b.KeyID)
 	}
-	key, err := hkdf.Key(sha256.New, raw, b.Salt, backupInfo, 32)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return gcm(must(hkdf.Key(sha256.New, raw, b.Salt, backupInfo, 32))), nil
 }
 
 func backupNonce(n uint64, last bool) []byte {
@@ -62,14 +53,7 @@ func backupNonce(n uint64, last bool) []byte {
 func (k *Keyring) SealBackup(dst io.Writer, src io.Reader, version string, now time.Time) error {
 	info := BackupInfo{KeyID: k.active, Salt: make([]byte, 32), Version: version, CreatedAt: now.UTC().Truncate(time.Second)}
 	rand.Read(info.Salt)
-	aead, err := k.backupAEAD(info)
-	if err != nil {
-		return err
-	}
-	head, err := json.Marshal(info)
-	if err != nil {
-		return err
-	}
+	aead, head := must(k.backupAEAD(info)), must(json.Marshal(info))
 	w := bufio.NewWriterSize(dst, backupChunk+aead.Overhead())
 	w.WriteString(backupMagic)
 	w.Write(binary.BigEndian.AppendUint16(nil, uint16(len(head))))

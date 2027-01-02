@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 )
@@ -67,10 +66,7 @@ func (s *Service) FinishSetup(ctx context.Context, token, email, password string
 	if err := checkPassword(password); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
+	hash := hashPassword(password)
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := checkSetup(ctx, tx, token); err != nil {
 			return err

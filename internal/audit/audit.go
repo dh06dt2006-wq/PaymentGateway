@@ -74,11 +74,8 @@ type Entry struct {
 
 // List trả nhật ký mới nhất của một merchant (0: cấp nền tảng), trước dòng before nếu khác 0.
 func List(ctx context.Context, db *pgxpool.Pool, merchantID, before int64, limit int) ([]Entry, error) {
-	rows, err := db.Query(ctx, `SELECT id, actor, action, target, detail, created_at FROM audit_logs
+	rows, _ := db.Query(ctx, `SELECT id, actor, action, target, detail, created_at FROM audit_logs
 		WHERE merchant_id IS NOT DISTINCT FROM nullif($1::bigint,0) AND ($2::bigint = 0 OR id < $2) ORDER BY id DESC LIMIT $3`,
 		merchantID, before, limit)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Entry])
 }

@@ -36,13 +36,7 @@ func ParseKeyring(s string) (*Keyring, error) {
 		if _, dup := k.aeads[id]; dup {
 			return nil, fmt.Errorf("trùng id khoá %q", id)
 		}
-		block, err := aes.NewCipher(raw)
-		if err != nil {
-			return nil, err
-		}
-		if k.aeads[id], err = cipher.NewGCM(block); err != nil {
-			return nil, err
-		}
+		k.aeads[id] = gcm(raw)
 		k.raw[id] = raw
 		if k.active == "" {
 			k.active = id
@@ -50,6 +44,18 @@ func ParseKeyring(s string) (*Keyring, error) {
 	}
 	return k, nil
 }
+
+// must dùng cho phép mật mã chỉ hỏng khi chương trình sai, như khoá sai độ dài đã được kiểm tra từ trước. Dừng hẳn còn hơn
+// ghi ra dữ liệu không mở lại được.
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// gcm nhận khoá 32 byte.
+func gcm(key []byte) cipher.AEAD { return must(cipher.NewGCM(must(aes.NewCipher(key)))) }
 
 // Encrypt mã hoá plain, gắn với aad: bản mã không giải mã được ở ngữ cảnh khác.
 func (k *Keyring) Encrypt(plain, aad string) string {

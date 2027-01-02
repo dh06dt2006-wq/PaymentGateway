@@ -50,7 +50,7 @@ func (s *Service) Report(ctx context.Context, merchantID int64, by string, from,
 	if !from.Before(to) || to.Sub(from) > maxReportDays*24*time.Hour {
 		return nil, errf(CodeInvalid, "khoảng ngày phải từ 1 đến %d ngày", maxReportDays)
 	}
-	rows, err := s.db.Query(ctx, `SELECT `+key+` AS key, e.currency, sum(e.tried)::bigint, sum(e.won)::bigint, sum(e.paid)::bigint, sum(e.revenue)::bigint,
+	rows, _ := s.db.Query(ctx, `SELECT `+key+` AS key, e.currency, sum(e.tried)::bigint, sum(e.won)::bigint, sum(e.paid)::bigint, sum(e.revenue)::bigint,
 			sum(e.refunds)::bigint, sum(e.refunded)::bigint, sum(e.lost)::bigint FROM (
 		SELECT t.created_at AS at, t.channel_id, t.payment_id, t.currency, 1 AS tried, (t.status='paid')::int AS won, 0 AS paid, 0 AS revenue, 0 AS refunds, 0 AS refunded, 0 AS lost
 			FROM transactions t WHERE t.merchant_id=$1 AND t.created_at >= $2 AND t.created_at < $3 AND t.status IN ('paid','failed','expired')
@@ -61,9 +61,6 @@ func (s *Service) Report(ctx context.Context, merchantID int64, by string, from,
 		UNION ALL SELECT d.updated_at, t.channel_id, t.payment_id, d.currency, 0, 0, 0, 0, 0, 0, d.amount
 			FROM disputes d JOIN transactions t ON t.id=d.transaction_id WHERE d.merchant_id=$1 AND d.updated_at >= $2 AND d.updated_at < $3 AND d.status='lost'
 		) e GROUP BY 1, 2 ORDER BY 1 DESC, 2`, merchantID, from, to)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[ReportLine])
 }
 

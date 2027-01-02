@@ -44,7 +44,7 @@ func New(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	u.Path, u.User = "/"+name, url.User("pgw_test")
-	db, err := store.Open(ctx, u.String())
+	db, err := store.Open(ctx, u.String(), func(c *pgxpool.Config) { c.ConnConfig.Tracer = tracer{} })
 	if err != nil {
 		t.Fatal(err)
 	}

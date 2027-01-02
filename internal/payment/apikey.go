@@ -157,11 +157,8 @@ func (k APIKey) Expired() bool { return k.ExpiresAt != nil && !time.Now().Before
 
 // ListAPIKeys không gồm key của website nối bằng nút Kết nối; những key đó quản lý ở trang Tích hợp.
 func (s *Service) ListAPIKeys(ctx context.Context, merchantID int64) ([]APIKey, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at, scopes, key_id IS NOT NULL, allowed_ips, daily_limits, refund_limits, expires_at, last_used_at
+	rows, _ := s.db.Query(ctx, `SELECT id, name, created_at, revoked_at, scopes, key_id IS NOT NULL, allowed_ips, daily_limits, refund_limits, expires_at, last_used_at
 		FROM api_keys WHERE merchant_id=$1 AND connection_id IS NULL ORDER BY id DESC`, merchantID)
-	if err != nil {
-		return nil, err
-	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[APIKey])
 }
 

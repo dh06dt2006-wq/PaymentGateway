@@ -34,21 +34,20 @@ func Public(ip netip.Addr) bool {
 	return true
 }
 
+func onlyPublic(_, address string, _ syscall.RawConn) error {
+	ap, _ := netip.ParseAddrPort(address) // đọc không ra thì Addr rỗng, cũng bị chặn
+	if !Public(ap.Addr()) {
+		return fmt.Errorf("%w: %s", ErrBlocked, ap.Addr())
+	}
+	return nil
+}
+
 // Client không theo redirect và không dùng proxy. Địa chỉ được kiểm tra ngay lúc
 // kết nối, sau khi phân giải tên miền, nên đổi DNS giữa chừng cũng không lách được.
 func Client(timeout time.Duration, allowPrivate bool) *http.Client {
 	d := &net.Dialer{Timeout: 5 * time.Second}
 	if !allowPrivate {
-		d.Control = func(_, address string, _ syscall.RawConn) error {
-			ap, err := netip.ParseAddrPort(address)
-			if err != nil {
-				return err
-			}
-			if !Public(ap.Addr()) {
-				return fmt.Errorf("%w: %s", ErrBlocked, ap.Addr())
-			}
-			return nil
-		}
+		d.Control = onlyPublic
 	}
 	return &http.Client{
 		Timeout:       timeout,

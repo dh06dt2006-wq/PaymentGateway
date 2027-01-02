@@ -60,10 +60,11 @@ type Service struct {
 	publicURL string
 	billing   string // mã merchant nhận phí dùng app
 	log       *slog.Logger
+	newRef    func(time.Time) string
 }
 
 func New(db *pgxpool.Pool, providers gateway.Registry, box *secret.Box, publicURL string, log *slog.Logger) *Service {
-	return &Service{db: db, providers: providers, box: box, publicURL: publicURL, log: log}
+	return &Service{db: db, providers: providers, box: box, publicURL: publicURL, log: log, newRef: newRef}
 }
 
 // owned giới hạn ctx vào merchant sở hữu dòng có uid này. Dùng cho đường dẫn công khai, nơi chỉ biết mã của đơn.
