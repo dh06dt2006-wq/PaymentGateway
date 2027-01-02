@@ -51,6 +51,7 @@ func (p *Provider) Info() gateway.Info {
 			{Key: "secret_key", Label: "Secret Key", Secret: true, Required: true},
 			{Key: "endpoint", Label: "Địa chỉ API", Required: true, Check: p.checkEndpoint,
 				Help: "Môi trường thử: " + testURL + ". Môi trường thật: " + liveURL + "."},
+			{Key: "public_key", Label: "Public Key", Check: checkPublicKey, Help: "Chỉ cần khi cho khách liên kết ví để trừ tiền định kỳ. MoMo phải duyệt tính năng này trước."},
 		},
 	}
 }
@@ -118,12 +119,19 @@ func (p *Provider) create(ctx context.Context, cfg gateway.Config, r gateway.Pay
 	if res["resultCode"] != "0" {
 		return gateway.Payment{}, rejection(res)
 	}
-	u, err := url.Parse(res["payUrl"])
-	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".momo.vn") || res["orderId"] != r.Ref || res["amount"] != amount {
+	if !momoLink(res["payUrl"]) || res["orderId"] != r.Ref || res["amount"] != amount {
 		return gateway.Payment{}, errors.New("MoMo trả link không khớp yêu cầu")
 	}
 	return gateway.Payment{PayURL: res["payUrl"]}, nil
 }
+
+// momoLink: chỉ đưa khách tới trang của MoMo.
+func momoLink(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".momo.vn")
+}
+
+func equal(a, b string) bool { return hmac.Equal([]byte(a), []byte(b)) }
 
 func rejection(m map[string]string) error {
 	return &gateway.Rejection{Code: m["resultCode"], Message: m["message"]}
@@ -163,7 +171,11 @@ func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (g
 		return gateway.Result{}, err
 	}
 	secret := cfg.Get("secret_key")
-	if secret == "" || !hmac.Equal([]byte(ipnSignature(cfg.Get("access_key"), secret, m)), []byte(m["signature"])) {
+	if secret == "" {
+		return gateway.Result{}, gateway.ErrInvalidSignature
+	}
+	wallet, isWallet, werr := walletHook(m, cfg.Get("access_key"), secret)
+	if errors.Is(werr, gateway.ErrInvalidSignature) || !isWallet && !equal(ipnSignature(cfg.Get("access_key"), secret, m), m["signature"]) {
 		return gateway.Result{}, gateway.ErrInvalidSignature
 	}
 	if err := p.checkEndpoint(cfg.Get("endpoint")); err != nil {
@@ -171,6 +183,9 @@ func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (g
 	}
 	if m["partnerCode"] != cfg.Get("partner_code") {
 		return gateway.Result{}, errors.New("sai partnerCode")
+	}
+	if isWallet {
+		return wallet, werr
 	}
 	a, err := amount(m["amount"])
 	if err != nil {

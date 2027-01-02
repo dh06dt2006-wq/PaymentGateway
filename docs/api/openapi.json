@@ -2288,7 +2288,7 @@
           },
           "brand": {
             "type": "string",
-            "description": "Loại thẻ, hoặc zalopay khi đây là ví đã liên kết."
+            "description": "Loại thẻ, hoặc momo, zalopay khi đây là ví đã liên kết."
           },
           "last4": {
             "type": "string"

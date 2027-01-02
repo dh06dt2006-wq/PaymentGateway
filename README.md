@@ -10,7 +10,7 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 - [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), SePay (đã đối chiếu tài liệu chính thức và trang thử công khai của SePay, chưa thử với tài khoản riêng), PayPal (đã đối chiếu tài liệu chính thức, chưa thử với tài khoản Sandbox), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
-- [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (Stripe và ví ZaloPay, chưa thử với tài khoản thật)
+- [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (Stripe, ví MoMo và ví ZaloPay, chưa thử với tài khoản thật)
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe, cửa sổ bật lên
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
@@ -230,6 +230,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 
 - Địa chỉ thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - Đặt mức tối thiểu và tối đa của kênh theo hợp đồng với MoMo. Ngoài mức cho phép thì MoMo từ chối và lý do nằm trong chi tiết giao dịch.
+- Muốn trừ tiền định kỳ từ ví thì phải xin MoMo mở tính năng liên kết ví (Tokenization) rồi nhập thêm **Public Key** ở kênh. Chưa được duyệt thì bước liên kết bị từ chối, còn thanh toán thường không ảnh hưởng. Phần này chưa chạy với MoMo thật: hãy liên kết một ví, trừ thử 1.000 đồng rồi gỡ trước khi mở cho khách. MoMo có hỏi địa chỉ nhận tin khách gỡ liên kết thì đưa địa chỉ webhook của kênh.
 - Mã `9000` (MoMo giữ tiền nhưng chưa thu): app không cộng tiền. Mỗi giao dịch app đều yêu cầu MoMo thu ngay; nếu vẫn gặp mã này thì xử lý trong trang của MoMo rồi bấm "Đồng bộ với cổng".
 
 ## Nối ZaloPay
@@ -285,7 +286,7 @@ Chỉ nhận **USD**, số tiền tính bằng cent: `1000` là 10 USD. PayPal k
 
 ## Lưu thẻ và trừ thẻ định kỳ
 
-Hiện có kênh **Stripe** và **ZaloPay** (cùng cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn. Với ZaloPay, "thẻ" là ví đã liên kết: `brand` là `zalopay`, `last4` là 4 số cuối điện thoại và không có ngày hết hạn. MoMo chưa có vì cần hợp đồng riêng và tài liệu chưa đọc được. Key phải có quyền `card:charge`:
+Hiện có kênh **Stripe**, **MoMo** và **ZaloPay** (cùng cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn. Với MoMo và ZaloPay, "thẻ" là ví đã liên kết: `brand` là `momo` hoặc `zalopay`, `last4` là 4 số cuối điện thoại và không có ngày hết hạn. Cả hai ví đều phải duyệt tính năng này cho bạn trước. Key phải có quyền `card:charge`:
 
 ```sh
 bin/server create-api-key -merchant shop-a -name may-chu -bearer \

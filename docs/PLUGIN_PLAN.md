@@ -248,7 +248,7 @@ WHMCS cần giấy phép nên CI chạy module trên một WHMCS giả dựng th
 | 7.1 **Đã viết**, chưa trả thử bằng tài khoản riêng | SePay | VietQR, Napas và thẻ. Chỉ huỷ được trọn khoản thẻ trong ngày, không hoàn được chuyển khoản | Vừa |
 | 7.2 **Đã viết**, chưa trả thử bằng tài khoản riêng | PayPal | Chọn PayPal vì tài liệu mở và sandbox tự đăng ký được. OnePAY, ShopeePay làm khi có khách cần | Vừa |
 | 7.3 **Đã làm** | Xếp kênh đang hỏng xuống cuối | Kèm ghi chú cho khách. Không ẩn hẳn, để đoán sai cũng không làm khách hết cách trả | Nhỏ |
-| 7.4 ZaloPay **đã viết**, chưa thử bằng tài khoản có hợp đồng; MoMo chưa làm | Trừ tiền định kỳ qua ví MoMo, ZaloPay | Cần hợp đồng riêng với từng ví. Tài liệu MoMo không mở được từ môi trường soạn thảo nên chưa viết | Lớn |
+| 7.4 **Đã viết**, chưa thử bằng tài khoản có hợp đồng | Trừ tiền định kỳ qua ví MoMo, ZaloPay | Cần hợp đồng riêng với từng ví. Phần MoMo viết theo nội dung tài liệu chính thức lấy qua công cụ tìm kiếm, vì trang của họ không mở được từ môi trường soạn thảo | Lớn |
 
 **Xong khi:** mỗi cổng mới trả được một khoản ở môi trường thử thật, không chỉ máy chủ giả.
 

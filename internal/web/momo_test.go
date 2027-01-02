@@ -1,9 +1,16 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -99,3 +106,90 @@ func TestMoMoFlow(t *testing.T) {
 	}
 	m.expect(r4, "paid", 107_000)
 }
+
+// Liên kết ví, trừ tiền theo lịch, rồi khách gỡ liên kết trong ứng dụng MoMo.
+func TestMoMoWallet(t *testing.T) {
+	t.Parallel()
+	const secretKey = "0123456789abcdef"
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	plain := []byte(`{"value":"T1","userAlias":"******3801","profileId":"0900003801"}`)
+	n := 16 - len(plain)%16
+	plain = append(plain, bytes.Repeat([]byte{byte(n)}, n)...)
+	block, _ := aes.NewCipher([]byte(secretKey))
+	cipher.NewCBCEncrypter(block, make([]byte, 16)).CryptBlocks(plain, plain)
+	answers, calls := map[string]string{
+		"create":               `{"resultCode":0,"payUrl":"https://test-payment.momo.vn/link"}`,
+		"tokenization/cbQuery": `{"resultCode":1000}`,
+		"tokenization/bind":    `{"resultCode":0,"aesToken":"` + base64.StdEncoding.EncodeToString(plain) + `"}`,
+		"tokenization/pay":     `{"resultCode":0}`,
+		"tokenization/delete":  `{"resultCode":2001}`,
+	}, map[string]int{}
+	m := providerShop(t, momo.NewWith(false, roundTrip(func(r *http.Request) (*http.Response, error) {
+		op := strings.TrimPrefix(r.URL.Path, "/v2/gateway/api/")
+		calls[op]++
+		body := answers[op]
+		if op == "query" {
+			var in struct{ OrderID string }
+			json.NewDecoder(r.Body).Decode(&in)
+			body = fmt.Sprintf(`{"partnerCode":"P","orderId":%q,"amount":50000,"transId":9,"resultCode":0}`, in.OrderID)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})), "VND", map[string]string{"partner_code": "P", "access_key": "A", "secret_key": secretKey, "endpoint": "https://test-payment.momo.vn", "public_key": base64.StdEncoding.EncodeToString(der)})
+
+	code, k := m.call("POST", "/api/v1/cards", `{"account_ref":"user-42","channel":"main"}`)
+	if code != 201 || k["setup_url"] != "https://test-payment.momo.vn/link" {
+		t.Fatal(code, k)
+	}
+	card := k["id"].(string)
+	notify := func() {
+		t.Helper()
+		mac := hmac.New(sha256.New, []byte(secretKey))
+		fmt.Fprintf(mac, "accessKey=A&amount=0&callbackToken=CB&extraData=&message=&orderId=%s&orderInfo=&orderType=&partnerClientId=%s&partnerCode=P&payType=&requestId=&responseTime=1&resultCode=0&transId=1", card, card)
+		b, _ := json.Marshal(map[string]any{"amount": 0, "callbackToken": "CB", "orderId": card, "partnerClientId": card, "partnerCode": "P", "responseTime": 1, "resultCode": 0, "transId": 1, "signature": hex.EncodeToString(mac.Sum(nil))})
+		res, err := http.Post(m.svc.WebhookURL(m.channel), "application/json", strings.NewReader(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Body.Close(); res.StatusCode != 204 {
+			t.Error(res.Status)
+		}
+	}
+	get := func() map[string]any { _, k := m.call("GET", "/api/v1/cards/"+card, ""); return k }
+	if notify(); get()["status"] != "pending" {
+		t.Error("tin nói đã liên kết nhưng MoMo chưa xác nhận")
+	}
+	answers["tokenization/cbQuery"] = `{"resultCode":0,"callbackToken":"CB"}`
+	notify()
+	notify()
+	if k := get(); k["status"] != "active" || k["brand"] != "momo" || k["last4"] != "3801" || calls["tokenization/bind"] != 1 {
+		t.Fatal(k, calls)
+	}
+
+	a := m.autopay("d", "user-42", card, `"every":"day","amount":50000`)
+	m.now(a)
+	m.tick()
+	if got := m.collected("user-42"); got != 50_000 || calls["tokenization/pay"] != 1 {
+		t.Fatal(got, calls)
+	}
+	answers["tokenization/pay"] = `{"resultCode":2001}`
+	m.now(a)
+	m.tick()
+	if _, out := m.call("GET", "/api/v1/autopays/"+a, ""); out["status"] != "paused" || out["paused_reason"] != "unlinked" || calls["tokenization/pay"] != 2 {
+		t.Error("liên kết đã bị gỡ thì phải dừng ngay", out, calls)
+	}
+	if code, _ := m.call("DELETE", "/api/v1/cards/"+card, ""); code != 200 && code != 204 {
+		t.Error(code)
+	}
+	var left int
+	if m.scan(&left, `SELECT count(*) FROM cards WHERE method_id <> ''`); left != 0 {
+		t.Error("chưa gỡ liên kết ở MoMo")
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -112,6 +112,13 @@ Chuỗi ký chi tiết:
 | MoMo | create | `accessKey, amount, extraData, ipnUrl, orderId, orderInfo, partnerCode, redirectUrl, requestId, requestType` |
 | MoMo | IPN | `accessKey, amount, extraData, message, orderId, orderInfo, orderType, partnerCode, payType, requestId, responseTime, resultCode, transId` |
 | MoMo | query | `accessKey, orderId, partnerCode, requestId` |
+| MoMo | create (`linkWallet`) | `accessKey, amount, extraData, ipnUrl, orderId, orderInfo, partnerClientId, partnerCode, redirectUrl, requestId, requestType` |
+| MoMo | IPN liên kết ví | như IPN, thêm `callbackToken` sau `amount` và `partnerClientId` sau `orderType` |
+| MoMo | tokenization/cbQuery | `accessKey, orderId, partnerClientId, partnerCode, requestId` |
+| MoMo | tokenization/bind | `accessKey, callbackToken, orderId, partnerClientId, partnerCode, requestId` |
+| MoMo | tokenization/pay | `accessKey, amount, extraData, orderId, orderInfo, partnerClientId, partnerCode, requestId, token` |
+| MoMo | tokenization/delete | `accessKey, orderId, partnerClientId, partnerCode, requestId, token` |
+| MoMo | tin khách gỡ liên kết | `accessKey, orderId, partnerClientId, partnerCode, requestId, requestType, tokenType` |
 | ZaloPay | create | `app_id\|app_trans_id\|app_user\|amount\|app_time\|embed_data\|item` |
 | ZaloPay | query | `app_id\|app_trans_id\|key1` |
 | ZaloPay | callback | nguyên chuỗi `data`, bằng `key2` |
@@ -129,6 +136,8 @@ Chuỗi ký chi tiết:
 **MoMo.** `resultCode` `0` là thành công; `1000`, `7000`, `7002` là đang chờ; `1001`–`1007` là thất bại. Mã khác, gồm `9000` (giữ tiền, chưa thu): IPN để chờ, truy vấn báo lỗi, giao dịch giữ nguyên. Khi truy vấn, `42` là không có giao dịch, và tổng hoàn lớn hơn phần hệ thống biết thì báo `ErrReversed`. IPN trả 204; `500` khi lỗi tạm thời, `401` sai chữ ký, `400` nội dung hỏng, `404` không có giao dịch. Phản hồi tạo và truy vấn không được kiểm chữ ký, nên `endpoint` chỉ nhận đúng hai địa chỉ của MoMo qua HTTPS; địa chỉ thử bị từ chối khi `APP_ENV=production`. Thời gian chờ gọi cổng là 35 giây vì MoMo yêu cầu ít nhất 30 giây.
 
 **ZaloPay.** Callback chỉ có khi đã thu tiền; `type` không nằm trong phần được ký nên `data` phải có đúng `app_id`, số tiền và `zp_trans_id`. Truy vấn: `return_code` `1` là thành công, `3` là đang chờ. `return_code = 2` gồm cả lỗi của chính lệnh truy vấn (sai chữ ký, quá tải, bảo trì), nên phải xét `sub_return_code`: `-54` hết hạn là thất bại; `-101` là không có đơn; `-63`, `-217`, `-332`, `-333`, `-133x`, `-134x` là một lần trả không thành nên để chờ; mã khác báo lỗi và giữ nguyên giao dịch. Trả lời callback luôn HTTP 200 với `return_code`: `1` đã nhận, `0` xin gọi lại, `2` không hợp lệ. Phản hồi tạo và truy vấn không có chữ ký, nên `endpoint` chỉ nhận hai địa chỉ của ZaloPay. `app_user` là giá trị cố định, không gửi mã tài khoản của khách.
+
+**Ví MoMo đã liên kết.** `partnerClientId` là mã thẻ trong app, không phải mã khách. Liên kết với số tiền 0. IPN chỉ báo có thay đổi; kết quả lấy từ `cbQuery`, rồi `bind` đổi `callbackToken` (sống 10 phút) lấy `aesToken`. `aesToken` giải bằng AES-CBC, khoá là Secret Key, IV toàn số 0; số ví đầy đủ có trong đó không được lưu. Khi trừ hoặc gỡ, token được mã hoá RSA bằng Public Key của MoMo. `2001`, `2012` là liên kết không còn (`unlinked`, dừng lịch ngay); `8000`, `8200` là MoMo đòi khách tự xác nhận (`authentication_required`, dừng lịch); `1001`, `1002`, `1004`, `1007`, `2007`, `4001` là ví không trả được (`cannot_pay`, mai thử lại); `11`–`13`, `20`–`22` là yêu cầu không được nhận; mã khác, gồm `40` và `41` (trùng mã), là chưa rõ nên để chờ rồi tra. Trừ được thì vẫn chốt bằng lệnh tra giao dịch.
 
 **Ví ZaloPay đã liên kết.** `identifier` là mã thẻ trong app, không phải mã khách. Callback `type = 2` chỉ báo có thay đổi; kết quả lấy từ `agreement/query`. Trừ tiền gồm hai bước: tạo đơn như thường, rồi `agreement/pay`. Lỗi ở bước đầu là chắc chắn chưa trừ. Ở bước hai, `-401`, `-402`, `-1801` là chưa trừ; `-101`, `-1002`, `-1007`, `-1011` là liên kết không còn (`unlinked`, dừng lịch ngay); `-1009`, `-1010`, `-1013`, `-1019`, `-1800` là ví không trả được (`cannot_pay`, mai thử lại); `-500` và mã lạ là chưa rõ nên để chờ rồi tra đơn. Câu trả lời không có số tiền, nên khoản thu luôn được chốt bằng lệnh tra đơn.
 
@@ -165,6 +174,8 @@ PayPal không liệt kê lần hoàn theo khoản thu, nên app đọc đơn: `c
 | VNPay: tham số rỗng trong chữ ký IPN | Mã mẫu PHP chính thức ký cả tham số rỗng, gói `vnpay` thì bỏ. App nhận cả hai cách |
 | MoMo: `resultCode` 0, 1000, 1001, 1005, 1006, 7000, 7002, 42; IPN trả 204 trong 15 giây; chờ tối thiểu 30 giây | Trích đoạn tài liệu chính thức qua công cụ tìm kiếm, chưa đọc nguyên trang |
 | MoMo: `resultCode` 1002, 1003, 1004, 1007; URL production; `orderExpireTime` tính bằng phút; `refundTrans` | SDK bên thứ ba (`@longdoo/node-payment-gateway`, `@nodepay/momo`, `pay-sandbox`) |
+| MoMo, liên kết ví: đường dẫn, trường, chuỗi ký, cách giải `aesToken`, mã kết quả | Nội dung tài liệu chính thức (`wallet/pay-with-token`, `atm/pay-with-token`) lấy qua công cụ tìm kiếm, chưa đọc nguyên trang. Chuỗi ký của `pay` và `delete` ghi ở trang thẻ ATM dùng chung đường dẫn |
+| MoMo, liên kết ví: kiểu đệm RSA (đang dùng PKCS#1 v1.5), `orderId` khi gỡ (đang dùng mã mới), `userInfo` có bắt buộc không | **Suy đoán.** Sai thì MoMo từ chối yêu cầu, không gây trừ tiền nhầm |
 | MoMo: mức tiền tối đa, cách MoMo gửi lại IPN, phản hồi thật của API | **Chưa kiểm chứng.** Các nguồn ghi mức tối đa khác nhau; API thử trả 403 từ môi trường soạn thảo |
 | Stripe: trường, trạng thái, sự kiện, chữ ký, VND không có phần lẻ | Tài liệu chính thức `docs.stripe.com`; test so chữ ký với header do SDK chính thức `stripe` 23.4.0 (npm) tạo; `api.stripe.com` trả đúng dạng lỗi khi sai khoá |
 | Stripe: lưu thẻ bằng phiên `setup`, trừ `off_session`, mã từ chối, 5xx là chưa rõ kết quả | Tài liệu chính thức `docs.stripe.com` |
