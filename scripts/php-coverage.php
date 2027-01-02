@@ -28,7 +28,7 @@ register_shutdown_function(function () use ($want): void {
         }
         foreach (array_keys($all[$file]) as $line) {
             $text = trim($source[$line - 1]);
-            if (preg_match('/^(}|\)|]|\);|];|}\);|}\)\);|<\?php|namespace .*|use .*|(final )?class .*|case .*:.*)$/', $text)) { // return ngầm ở ngoặc đóng; switch nhảy thẳng nên không đi qua case
+            if (preg_match('/^(}|\)|]|\);|];|}\);|}\)\);|<\?php|namespace .*|use .*|(final )?class .*|case .*:.*|exit;)$/', $text)) { // return ngầm ở ngoặc đóng; switch nhảy thẳng nên không đi qua case; chạy tới exit thì bài thử cũng hết, chỗ đó do bài thử trên WordPress thật lo
                 continue;
             }
             $total++;

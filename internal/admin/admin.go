@@ -45,6 +45,7 @@ type page struct {
 	Nav, Msg string
 	Err      string
 	Data     any
+	status   int    // khác 0: mã trả về của trang có lỗi, khi lỗi không phải do người dùng
 	token    string // của phiên đang mở trang
 }
 

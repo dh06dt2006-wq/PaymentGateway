@@ -38,7 +38,7 @@ cmd/server/            main và các lệnh quản trị
 internal/config/       đọc biến môi trường
 internal/secret/       mã hoá, keyring
 internal/gateway/      interface, registry
-internal/gateway/{vnpay,momo,zalopay,payos,sepay,stripe,mock}/
+internal/gateway/{vnpay,momo,zalopay,payos,sepay,paypal,stripe,mock}/
 internal/store/        kết nối, migration (file SQL nhúng)
 internal/payment/      nghiệp vụ lõi và truy vấn: thanh toán, webhook, quyết toán, hoàn tiền
 internal/recon/        so khớp API, đọc file CSV
@@ -47,8 +47,14 @@ internal/account/       tài khoản, phiên đăng nhập, vai trò theo mercha
 internal/audit/         nhật ký thao tác
 internal/mail/          gửi email báo thay đổi
 internal/conformance/   core giả để kiểm tra plugin
-internal/admin/         giao diện quản trị (không dùng JavaScript)
-internal/web/           API, webhook, trang khách quay về
+internal/admin/         giao diện quản trị (chỉ passkey cần JavaScript)
+internal/web/           API, webhook, trang thanh toán
+internal/webauthn/      kiểm tra passkey
+internal/safehttp/      gọi ra ngoài mà không chạm được mạng nội bộ
+internal/ops/           tự kiểm tra, số đo, cảnh báo, việc sau khi khôi phục
+internal/notify/        gửi webhook có chữ ký về hệ thống của merchant
+internal/loop/          vòng lặp của các việc nền
+internal/testdb/        database và lỗi giả cho bài thử
 ```
 
 ## 2. Interface cổng thanh toán

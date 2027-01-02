@@ -263,10 +263,11 @@ final class Orders
                 throw new \RuntimeException("không có đơn $orderId");
             }
             $order->read_meta_data(true);
-            return $f($order);
+            $result = $f($order);
         } finally {
             $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
         }
+        return $result;
     }
 
     // ---- Hoàn tiền ----

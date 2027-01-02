@@ -1,16 +1,16 @@
 package admin
 
 import (
+	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/dh06dt2006-wq/paymentgateway/internal/account"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
 )
 
@@ -20,9 +20,7 @@ const terms = "https://gw.example/dieu-khoan-2027"
 func central(t *testing.T, max int) *env {
 	e := setup(t)
 	e.acc.UseLinks("https://admin.example")
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, System{Signup: account.SignupPolicy{TermsURL: terms, DailyMax: max}}, false, slog.New(slog.DiscardHandler)))
-	t.Cleanup(srv.Close)
-	e.url = srv.URL
+	e.serve(System{Check: func(context.Context) []ops.Result { return nil }, Signup: account.SignupPolicy{TermsURL: terms, DailyMax: max}})
 	return e
 }
 

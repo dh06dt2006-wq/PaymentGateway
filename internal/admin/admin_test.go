@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	appconfig "github.com/dh06dt2006-wq/paymentgateway/internal/config"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/vnpay"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/notify"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/ops"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
@@ -45,6 +47,23 @@ type env struct {
 	url  string
 	ids  map[string]int64
 	keys map[string]payment.Caller
+	// faults bật thì mỗi yêu cầu đi qua testdb.Faulty.
+	faults atomic.Bool
+}
+
+// serve mở trang quản trị với sys.
+func (e *env) serve(sys System) {
+	h := Handler(e.db, e.svc, e.acc, e.rec, e.hook, sys, false, slog.New(slog.DiscardHandler))
+	faulty := testdb.Faulty(e, e.db, h)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e.faults.Load() {
+			faulty.ServeHTTP(w, r)
+		} else {
+			h.ServeHTTP(w, r)
+		}
+	}))
+	e.Cleanup(srv.Close)
+	e.url = srv.URL
 }
 
 type browser struct {
@@ -64,16 +83,14 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.mock = mock.New("http://x")
-	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock), secret.LocalBox(k), "http://x", log)
+	e.svc = payment.New(e.db, gateway.NewRegistry(e.mock, vnpay.New(false)), secret.LocalBox(k), "http://x", log)
 	e.acc = account.New(e.db, k)
 	e.kr = k
 	e.hook = notify.New(e.db, secret.LocalBox(k), true, log)
 	ctx, cancel := context.WithCancel(e.ctx)
 	e.rec = recon.New(ctx, e.db, e.svc, log)
 	t.Cleanup(func() { cancel(); e.rec.Wait() })
-	srv := httptest.NewServer(Handler(e.db, e.svc, e.acc, e.rec, e.hook, System{Version: "v-test", Check: ops.Checker{DB: e.db, Svc: e.svc, Cfg: appconfig.Config{Box: secret.LocalBox(k), PublicURL: "http://127.0.0.1:1"}}.Run}, false, log))
-	t.Cleanup(srv.Close)
-	e.url = srv.URL
+	e.serve(System{Version: "v-test", Check: ops.Checker{DB: e.db, Svc: e.svc, Cfg: appconfig.Config{Box: secret.LocalBox(k), PublicURL: "http://127.0.0.1:1"}}.Run})
 	for _, code := range []string{"a", "b"} {
 		id, err := e.svc.CreateMerchant(e.ctx, audit.CLI, code, "Shop "+code, "")
 		e.must(err)

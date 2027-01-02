@@ -52,7 +52,7 @@ func (u *ui) showHome(w http.ResponseWriter, r *http.Request, p page, d homeData
 
 func statusFor(p page) int {
 	if p.Err != "" {
-		return http.StatusBadRequest
+		return cmp.Or(p.status, http.StatusBadRequest)
 	}
 	return http.StatusOK
 }
@@ -377,7 +377,9 @@ func (u *ui) txError(w http.ResponseWriter, r *http.Request, p page, err error, 
 		u.fail(w, r, p, err)
 		return
 	}
-	p.Err = msg
+	if p.Err = msg; payment.IsCode(err, payment.CodeProvider) {
+		p.status = http.StatusBadGateway
+	}
 	u.showTx(w, r, p, note)
 }
 

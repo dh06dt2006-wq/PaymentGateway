@@ -68,13 +68,11 @@ func (u *ui) linkPage(w http.ResponseWriter, r *http.Request, p page) {
 		QR template.HTML
 	}
 	var err error
-	if d.L, err = u.svc.GetLink(r.Context(), p.Merchant.ID, r.PathValue("id")); err == nil {
-		d.QR, err = qrSVG(d.L.URL, "Mã QR mở link thanh toán")
-	}
-	if err != nil {
+	if d.L, err = u.svc.GetLink(r.Context(), p.Merchant.ID, r.PathValue("id")); err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
+	d.QR = qrSVG(d.L.URL, "Mã QR mở link thanh toán")
 	p.Nav, p.Data = "links", d
 	u.render(w, r, http.StatusOK, "link.html", p)
 }

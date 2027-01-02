@@ -102,7 +102,7 @@ func hashPassword(p string) []byte {
 
 func cleanEmail(email string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email || len(email) > 254 {
 		return "", Error("Email không hợp lệ.")
 	}
 	return email, nil

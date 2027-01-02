@@ -112,10 +112,7 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 			u.fail(w, r, page{}, err)
 			return
 		}
-		if d.QR, err = qrSVG(account.SetupURI(usr.Email, d.Secret), "Mã QR thiết lập"); err != nil {
-			u.fail(w, r, page{}, err)
-			return
-		}
+		d.QR = qrSVG(account.SetupURI(usr.Email, d.Secret), "Mã QR thiết lập")
 	}
 	if usr.Passkeys > 0 {
 		k, err := u.acc.StartPasskey(ctx, c.Value, usr)
@@ -134,11 +131,12 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 	u.render(w, r, status, "twofactor.html", p)
 }
 
-// qrSVG vẽ mã QR bằng SVG nhúng thẳng trong trang, khoá không đi qua URL hay dịch vụ nào khác.
-func qrSVG(text, label string) (template.HTML, error) {
+// qrSVG vẽ mã QR bằng SVG nhúng thẳng trong trang, khoá không đi qua URL hay dịch vụ nào khác. text dài quá 2 KB thì
+// không vẽ được; link và email dùng ở đây luôn ngắn hơn nhiều.
+func qrSVG(text, label string) template.HTML {
 	c, err := qr.Encode(text, qr.M)
 	if err != nil {
-		return "", err
+		return ""
 	}
 	var b strings.Builder
 	n := c.Size + 8
@@ -151,5 +149,5 @@ func qrSVG(text, label string) (template.HTML, error) {
 		}
 	}
 	b.WriteString(`"/></svg>`)
-	return template.HTML(b.String()), nil
+	return template.HTML(b.String())
 }

@@ -395,6 +395,15 @@ Bộ kiểm thử cho plugin viết bằng ngôn ngữ khác: xem [docs/INTEGRAT
 
 Test tạo và xoá database riêng (`pgw_test_*`). Không đặt biến này thì test tích hợp bị bỏ qua.
 
+CI đòi mọi câu lệnh Go và mọi dòng của SDK, plugin và JavaScript ở trình duyệt đều phải được chạy tới. Kiểm tra phần Go trên máy mình:
+
+```sh
+TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' go test -p 2 -coverpkg=./... -coverprofile=cover.out ./...
+scripts/check-coverage.sh cover.out     # in những hàm còn thiếu
+```
+
+Phủ hết không có nghĩa là hết lỗi: các cổng trong bài thử là máy chủ giả dựng theo tài liệu của từng cổng. Các đường lỗi của database được thử bằng cách làm hỏng lần lượt từng câu truy vấn (`internal/testdb/fault.go`).
+
 Thử gói private từ đầu tới cuối (cài, sao lưu, khôi phục, nâng cấp), cần Docker:
 
 ```sh
