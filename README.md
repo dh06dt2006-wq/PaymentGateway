@@ -10,7 +10,7 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 - [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), SePay (đã đối chiếu tài liệu chính thức và trang thử công khai của SePay, chưa thử với tài khoản riêng), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
-- [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (hiện chỉ có Stripe, chưa thử với tài khoản thật)
+- [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (Stripe và ví ZaloPay, chưa thử với tài khoản thật)
 - [x] **P1 Cầu nối**: thanh toán không qua ví, trang chọn cổng, quy đổi credit, key có quyền và chữ ký, xác thực hai bước, OpenAPI, bộ kiểm thử chung
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe, cửa sổ bật lên
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
@@ -213,6 +213,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 - Địa chỉ thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - ZaloPay chỉ báo khi thanh toán thành công. Khách bỏ dở thì giao dịch tự hết hạn.
 - Đơn ZaloPay có hạn tối thiểu 5 phút, kể cả khi giao dịch trong app đặt hạn ngắn hơn. Tiền trả trong lúc đó vẫn được cộng.
+- Muốn trừ tiền định kỳ từ ví thì phải ký thêm dịch vụ **Auto Debit** (Wallet Token) với ZaloPay. Chưa ký thì bước liên kết ví bị từ chối, còn thanh toán thường không ảnh hưởng.
 
 ## Nối SePay
 
@@ -240,7 +241,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 
 ## Lưu thẻ và trừ thẻ định kỳ
 
-Hiện chỉ kênh **Stripe** (và cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn. Key phải có quyền `card:charge`:
+Hiện có kênh **Stripe** và **ZaloPay** (cùng cổng giả lập) hỗ trợ. Số thẻ do Stripe giữ; app chỉ lưu mã tham chiếu, 4 số cuối và ngày hết hạn. Với ZaloPay, "thẻ" là ví đã liên kết: `brand` là `zalopay`, `last4` là 4 số cuối điện thoại và không có ngày hết hạn. MoMo chưa có vì cần hợp đồng riêng và tài liệu chưa đọc được. Key phải có quyền `card:charge`:
 
 ```sh
 bin/server create-api-key -merchant shop-a -name may-chu -bearer \
@@ -257,7 +258,7 @@ curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","car
 
 - Mỗi kỳ sinh một thanh toán và gửi `payment.paid` hoặc `payment.failed`.
 - Dừng, chạy lại, huỷ lịch và gỡ thẻ làm được qua API hoặc ở tab **Thẻ và định kỳ**. Muốn đổi số tiền thì huỷ rồi tạo lại.
-- Trừ thẻ lỗi thì thử lại sau 24 giờ. Lỗi 3 lần liên tiếp, thẻ hết hạn hoặc ngân hàng đòi xác thực thì lịch tạm dừng và gửi `autopay.paused`. Khi đó hãy mời khách lưu lại thẻ và tạo lịch mới.
+- Trừ thẻ lỗi thì thử lại sau 24 giờ. Lỗi 3 lần liên tiếp, thẻ hết hạn, khách gỡ liên kết ví hoặc ngân hàng đòi xác thực thì lịch tạm dừng và gửi `autopay.paused`. Khi đó hãy mời khách lưu lại thẻ và tạo lịch mới.
 - **Bạn phải có sự đồng ý của khách** trước khi trừ thẻ tự động: nêu rõ số tiền, khi nào trừ và cách huỷ, và giữ lại bằng chứng. Stripe yêu cầu điều này.
 - Thẻ thử của Stripe: `4242 4242 4242 4242` trừ được; `4000 0027 6000 3184` luôn đòi xác thực nên lịch sẽ tạm dừng; `4000 0000 0000 0341` lưu được nhưng trừ thì bị từ chối.
 

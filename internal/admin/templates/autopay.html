@@ -19,7 +19,7 @@
 <h2>Thẻ đã lưu</h2>
 {{if $d.Cards}}<div class="scroll"><table>
 <thead><tr><th>Tài khoản</th><th>Thẻ</th><th>Hết hạn</th><th>Kênh</th><th>Lưu lúc</th><th></th></tr></thead>
-<tbody>{{range $d.Cards}}<tr><td>{{.AccountRef}}</td><td class="nowrap">{{.Brand}} •••• {{.Last4}}</td><td>{{.ExpMonth}}/{{.ExpYear}}</td><td>{{.Channel}}</td><td class="nowrap">{{time .CreatedAt}}</td>
+<tbody>{{range $d.Cards}}<tr><td>{{.AccountRef}}</td><td class="nowrap">{{.Brand}} •••• {{.Last4}}</td><td>{{if .ExpYear}}{{.ExpMonth}}/{{.ExpYear}}{{end}}</td><td>{{.Channel}}</td><td class="nowrap">{{time .CreatedAt}}</td>
 <td class="right">{{if $admin}}<form method="post" action="{{$b}}/cards/{{.UID}}/remove"><button class="link">Gỡ thẻ</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>
 <p class="hint">Gỡ thẻ sẽ huỷ hẳn mọi lịch dùng thẻ đó.</p>
 {{else}}<p class="empty">Chưa có thẻ nào. Khách lưu thẻ trên trang của cổng, qua API <code>POST /api/v1/cards</code>.</p>{{end}}

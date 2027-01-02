@@ -1,24 +1,15 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/sepay"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/payment"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
-	"github.com/dh06dt2006-wq/paymentgateway/internal/testdb"
 )
 
 const sepayIPN = "khoa-ipn-cua-website"
@@ -81,33 +72,11 @@ func (f *fakeSePay) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestSePayFlow(t *testing.T) {
 	t.Parallel()
-	ctx := store.System(context.Background())
-	var h http.Handler
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
-	defer srv.Close()
-	db := testdb.New(t)
-	keys, err := secret.ParseKeyring(masterKeys("k1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	log := slog.New(slog.DiscardHandler)
 	fake := &fakeSePay{method: map[string]string{}, paid: map[string]int64{}, void: map[string]bool{}}
-	svc := payment.New(db, gateway.NewRegistry(sepay.NewWith(false, fake)), secret.LocalBox(keys), srv.URL, log)
-	h = Handler(svc, log, options(nil))
-	id, err := svc.CreateMerchant(ctx, audit.CLI, "a", "a", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, _ := svc.CreateAPIKey(ctx, audit.CLI, id, allScopes)
-	ch, err := svc.CreateChannel(ctx, audit.CLI, id, payment.NewChannel{Code: "main", Provider: "sepay", Currency: "VND", MinAmount: 1000, MaxAmount: 1_000_000,
-		Config: map[string]string{"merchant_id": "M1", "secret_key": "spsk_test_1", "ipn_secret": sepayIPN, "endpoint": "https://pgapi-sandbox.sepay.vn"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := &merchant{&env{T: t, db: db, svc: svc, url: srv.URL}, id, "a", key, ch}
+	m := providerShop(t, sepay.NewWith(false, fake), "VND", map[string]string{"merchant_id": "M1", "secret_key": "spsk_test_1", "ipn_secret": sepayIPN, "endpoint": "https://pgapi-sandbox.sepay.vn"})
 	hook := func(kind, ref string, amount int64, secret string) int {
 		t.Helper()
-		req, _ := http.NewRequest("POST", srv.URL+"/webhooks/"+ch.UID, strings.NewReader(fmt.Sprintf(
+		req, _ := http.NewRequest("POST", m.svc.WebhookURL(m.channel), strings.NewReader(fmt.Sprintf(
 			`{"notification_type":%q,"order":{"order_id":"PAY%s","order_status":"CAPTURED","order_currency":"VND","order_amount":"%d.00","order_invoice_number":%q}}`, kind, ref, amount, ref)))
 		req.Header.Set("X-Secret-Key", secret)
 		res, err := http.DefaultClient.Do(req)

@@ -114,8 +114,8 @@ func TestCallback(t *testing.T) {
 	if _, err := hook(New(false), config(""), data, "", 1); !errors.Is(err, gateway.ErrInvalidSignature) {
 		t.Error("kênh thiếu key2", err)
 	}
-	if _, err := hook(New(false), cfg, data, "KEY2", 2); !errors.Is(err, gateway.ErrIgnored) {
-		t.Error("callback liên kết ví", err)
+	if _, err := hook(New(false), cfg, data, "KEY2", 3); !errors.Is(err, gateway.ErrIgnored) {
+		t.Error("loại callback lạ", err)
 	}
 	if _, err := hook(New(true), cfg, data, "KEY2", 1); err == nil {
 		t.Error("production chấp nhận tiền thử")
@@ -169,4 +169,69 @@ func TestConfigChecks(t *testing.T) {
 			t.Error(v)
 		}
 	}
+}
+
+func TestEdges(t *testing.T) {
+	good := map[string]string{"app_id": "2553", "key1": "a", "key2": "b", "endpoint": liveURL}
+	if _, _, err := New(true).Info().SplitConfig(good, nil); err != nil {
+		t.Error(err)
+	}
+	p := answer(200, `{"return_code":1}`)
+	short := req
+	short.Ref = "1"
+	if _, err := p.CreatePayment(t.Context(), cfg, short); err == nil {
+		t.Error("ref ngắn")
+	}
+	if _, err := p.Refund(t.Context(), cfg, gateway.RefundRequest{Ref: "1", ProviderTxnID: "x"}); code(err) != "config" {
+		t.Error(err)
+	}
+	if _, err := p.QueryRefund(t.Context(), cfg, gateway.RefundRequest{Ref: "1"}); err == nil {
+		t.Error("ref ngắn")
+	}
+	refund := gateway.RefundRequest{Ref: "261225000000009", PaymentRef: ref, ProviderTxnID: "1", Amount: 1}
+	if _, err := answer(502, "").Refund(t.Context(), cfg, refund); err == nil || code(err) != "" {
+		t.Error("mất phản hồi không phải là từ chối", err)
+	}
+	if _, err := answer(502, "").QueryRefund(t.Context(), cfg, refund); err == nil {
+		t.Error("lỗi máy chủ")
+	}
+	if r, err := answer(200, `{"return_code":1,"refund_id":77}`).Refund(t.Context(), cfg, refund); err != nil || r.ProviderRefundID != "77" {
+		t.Error(r, err)
+	}
+	if _, err := hook(New(false), cfg, "x", "KEY2", 1); err == nil {
+		t.Error("data không phải JSON")
+	}
+	if _, err := New(false).ParseWebhook(cfg, gateway.WebhookRequest{Body: []byte("x")}); err == nil {
+		t.Error("body không phải JSON")
+	}
+	if r, err := hook(New(false), cfg, `{"app_id":2553,"app_trans_id":"la","amount":1,"zp_trans_id":2}`, "KEY2", 1); err != nil || r.Ref != "la" {
+		t.Error("đơn của hệ thống khác", r, err)
+	}
+	for o, want := range map[gateway.Outcome]string{gateway.OutcomeOK: `:1,`, gateway.OutcomeAmountMismatch: `:1,`, gateway.OutcomeError: `:0,`, gateway.OutcomeInvalidSignature: `:2,`, gateway.OutcomeNotFound: `:2,`, gateway.OutcomeBadRequest: `:2,`} {
+		if r := New(false).WebhookReply(o); r.Status != 200 || !strings.Contains(r.Body, want) {
+			t.Error(o, r)
+		}
+	}
+	if _, err := p.Query(t.Context(), gateway.NewConfig(map[string]string{"app_id": "1", "endpoint": "https://evil.example"}), gateway.QueryRequest{Ref: ref}); err == nil {
+		t.Error("gửi khoá tới nơi lạ")
+	}
+	hops := 0
+	if _, err := NewWith(false, redirecting{&hops}).Query(t.Context(), cfg, gateway.QueryRequest{Ref: ref}); err == nil || hops != 1 {
+		t.Error("không được đi theo chuyển hướng", hops, err)
+	}
+	down := NewWith(false, failing{})
+	if _, err := down.Query(t.Context(), cfg, gateway.QueryRequest{Ref: ref}); !errors.Is(err, io.EOF) {
+		t.Error(err)
+	}
+}
+
+type failing struct{}
+
+func (failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, io.EOF }
+
+type redirecting struct{ hops *int }
+
+func (r redirecting) RoundTrip(req *http.Request) (*http.Response, error) {
+	*r.hops++
+	return &http.Response{StatusCode: 307, Header: http.Header{"Location": {"https://evil.example"}}, Body: http.NoBody, Request: req}, nil
 }

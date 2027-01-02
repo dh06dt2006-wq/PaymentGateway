@@ -106,6 +106,10 @@ type response struct {
 	Amount           int64  `json:"amount"`
 	ZPTransID        int64  `json:"zp_trans_id"`
 	RefundID         int64  `json:"refund_id"`
+
+	ZPTransToken  string          `json:"zp_trans_token"`
+	BindingQRLink string          `json:"binding_qr_link"`
+	Data          json.RawMessage `json:"data"`
 }
 
 func (r response) rejection() error {
@@ -116,28 +120,30 @@ func (r response) rejection() error {
 	return &gateway.Rejection{Code: strconv.Itoa(r.SubReturnCode), Message: msg}
 }
 
-func (p *Provider) CreatePayment(ctx context.Context, cfg gateway.Config, r gateway.PaymentRequest) (gateway.Payment, error) {
-	id, err := transID(r.Ref)
-	if err != nil {
-		return gateway.Payment{}, err
+// order tạo đơn phía ZaloPay, cho cả khách tự trả lẫn trừ tiền từ ví đã liên kết.
+func (p *Provider) order(ctx context.Context, cfg gateway.Config, r gateway.PaymentRequest) (id string, res response, err error) {
+	if id, err = transID(r.Ref); err != nil {
+		return "", res, err
 	}
-	embed, err := json.Marshal(map[string]any{"redirecturl": r.ReturnURL, "preferred_payment_method": []string{}})
-	if err != nil {
-		return gateway.Payment{}, err
-	}
+	embed, _ := json.Marshal(map[string]any{"redirecturl": r.ReturnURL, "preferred_payment_method": []string{}})
 	const item = "[]"
 	appTime := r.CreatedAt.UnixMilli()
-	res, err := p.call(ctx, cfg, "create", map[string]any{
+	res, err = p.call(ctx, cfg, "create", map[string]any{
 		"app_id": json.Number(cfg.Get("app_id")), "app_user": appUser, "app_trans_id": id, "app_time": appTime, "amount": r.Amount,
 		"expire_duration_seconds": min(2592000, max(300, int64(r.ExpiresAt.Sub(r.CreatedAt).Seconds()))),
 		"description":             "Nap tien " + r.Ref, "callback_url": r.NotifyURL, "item": item, "embed_data": string(embed), "bank_code": "",
 		"mac": mac(cfg.Get("key1"), cfg.Get("app_id"), id, appUser, strconv.FormatInt(r.Amount, 10), strconv.FormatInt(appTime, 10), string(embed), item),
 	})
+	if err == nil && res.ReturnCode != 1 {
+		err = res.rejection()
+	}
+	return id, res, err
+}
+
+func (p *Provider) CreatePayment(ctx context.Context, cfg gateway.Config, r gateway.PaymentRequest) (gateway.Payment, error) {
+	id, res, err := p.order(ctx, cfg, r)
 	if err != nil {
 		return gateway.Payment{}, err
-	}
-	if res.ReturnCode != 1 {
-		return gateway.Payment{}, res.rejection()
 	}
 	u, err := url.Parse(res.OrderURL)
 	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".zalopay.vn") {
@@ -169,7 +175,10 @@ func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (g
 	if err := p.checkEndpoint(cfg.Get("endpoint")); err != nil {
 		return gateway.Result{}, err
 	}
-	if e.Type != 1 { // 2 là thông báo liên kết ví, không phải thanh toán
+	if e.Type == 2 { // thông báo liên kết ví
+		return bindingHook(cfg, e.Data)
+	}
+	if e.Type != 1 {
 		return gateway.Result{}, gateway.ErrIgnored
 	}
 	var d callback

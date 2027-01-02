@@ -424,7 +424,7 @@ var funcs = template.FuncMap{
 	"every":   label(map[string]string{"day": "Hằng ngày", "week": "Hằng tuần", "month": "Hằng tháng"}),
 	"pause": label(map[string]string{"wallet_removed": "hệ thống không còn giữ số dư; chỉ chạy tiếp khi ứng dụng của bạn tự cộng credit lúc nhận payment.paid", "manual": "do người dùng hoặc hệ thống của bạn", "restored": "dữ liệu vừa được khôi phục; kiểm tra ở cổng xem kỳ này đã trừ chưa rồi mới chạy tiếp", "authentication_required": "ngân hàng đòi khách xác thực, cần khách lưu lại thẻ",
 		"expired_card": "thẻ hết hạn", "lost_card": "ngân hàng từ chối thẻ", "stolen_card": "ngân hàng từ chối thẻ", "pickup_card": "ngân hàng từ chối thẻ",
-		"insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
+		"unlinked": "khách đã gỡ liên kết ví hoặc liên kết hết hạn, cần khách liên kết lại", "cannot_pay": "ví không đủ tiền, vượt hạn mức hoặc bị khoá", "insufficient_funds": "thẻ không đủ tiền", "create_failed": "cổng từ chối yêu cầu", "expired": "không có kết quả từ cổng",
 		payment.CodeDisabled: "kênh đang tắt", payment.CodeInvalid: "yêu cầu không còn hợp lệ, xem thẻ và quy tắc credit", payment.CodeNotFound: "thẻ không còn dùng được", payment.CodeOutOfRange: "số tiền ngoài hạn mức của kênh"}),
 	"scope":    label(scopeNames),
 	"join":     strings.Join,

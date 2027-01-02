@@ -58,7 +58,7 @@ Mọi cách dưới đây dùng chung key cổng, webhook và trang quản trị
 | **Nhúng iframe** | Khung trong trang của bạn, rồi trang của cổng | Đặt một thẻ `<iframe>` | Muốn khách chọn cổng mà chưa rời trang |
 | **Cửa sổ bật lên** | Cửa sổ trong trang của bạn, trang của cổng ở tab khác | Thêm một đoạn script và một thuộc tính | Muốn khách không rời giỏ hàng |
 | **Link thanh toán** | Link hoặc mã QR bạn gửi cho khách | Không viết code, tạo ở tab **Link** | Bán qua tin nhắn, thu học phí, đặt cọc |
-| **Trừ thẻ đã lưu** | Khách không cần thao tác | `card_id`, hoặc đặt lịch bằng `/autopays` | Trả định kỳ, sắp hết credit |
+| **Trừ thẻ hoặc ví đã lưu** (Stripe, ZaloPay) | Khách không cần thao tác | `card_id`, hoặc đặt lịch bằng `/autopays` | Trả định kỳ, sắp hết credit |
 
 Ở cách nào thì khách cũng nhập thông tin thẻ, mật khẩu ngân hàng trên trang của cổng. Đừng tự làm ô nhập số thẻ.
 

@@ -22,7 +22,7 @@ Nguyên tắc xuyên suốt:
 |---|---|
 | Thu tiền qua nhiều cổng, hoàn tiền qua cổng đã thu | Chi hộ, rút tiền |
 | Tính và khoá số credit được hưởng | Giữ số dư của khách |
-| Quản lý cấu hình cổng, key mã hoá | Trừ tiền tự động qua VNPay, MoMo, ZaloPay |
+| Quản lý cấu hình cổng, key mã hoá | Trừ tiền tự động qua VNPay, MoMo |
 | Lưu thẻ ở phía cổng, trừ thẻ theo lịch | |
 | Lịch sử giao dịch, đối soát | Hạch toán phí cổng, xuất hoá đơn |
 | Nhiều merchant độc lập | Thu phí merchant, merchant tự đăng ký |
@@ -116,7 +116,7 @@ Trạng thái giao dịch: **Chờ thanh toán**, **Thành công**, **Thất b�
 
 ### 4.5 Thẻ và định kỳ
 
-- **AUTO-1** Khách lưu thẻ trên trang của cổng. Dịch vụ chỉ giữ mã tham chiếu, 4 số cuối và ngày hết hạn.
+- **AUTO-1** Khách lưu thẻ trên trang của cổng. Dịch vụ chỉ giữ mã tham chiếu, 4 số cuối và ngày hết hạn. Ví đã liên kết được đối xử như thẻ.
 - **AUTO-2** Thẻ chỉ dùng được cho đúng tài khoản và merchant đã lưu nó.
 - **AUTO-3** Trừ thẻ theo lịch: hằng ngày, tuần hoặc tháng. Lượt lỡ do ngừng dịch vụ không được trừ bù.
 - **AUTO-5** Không bắt đầu lượt mới khi lượt trước chưa rõ kết quả. Dịch vụ dừng giữa chừng rồi chạy lại không trừ thẻ hai lần.

@@ -108,6 +108,10 @@ Chuỗi ký chi tiết:
 | ZaloPay | create | `app_id\|app_trans_id\|app_user\|amount\|app_time\|embed_data\|item` |
 | ZaloPay | query | `app_id\|app_trans_id\|key1` |
 | ZaloPay | callback | nguyên chuỗi `data`, bằng `key2` |
+| ZaloPay | agreement/bind | `app_id\|app_trans_id\|binding_data\|binding_type\|identifier\|max_amount\|req_date` |
+| ZaloPay | agreement/query | `app_id\|app_trans_id\|req_date` |
+| ZaloPay | agreement/pay | `app_id\|identifier\|zp_trans_token\|pay_token\|req_date` |
+| ZaloPay | agreement/unbind | `app_id\|identifier\|binding_id\|req_date` |
 | payOS | create | `amount, cancelUrl, description, orderCode, returnUrl` |
 | SePay | form | `order_amount, merchant, currency, operation, order_description, order_invoice_number, success_url, error_url, cancel_url`, nối `key=value` bằng dấu phẩy |
 
@@ -118,6 +122,8 @@ Chuỗi ký chi tiết:
 **MoMo.** `resultCode` `0` là thành công; `1000`, `7000`, `7002` là đang chờ; `1001`–`1007` là thất bại. Mã khác, gồm `9000` (giữ tiền, chưa thu): IPN để chờ, truy vấn báo lỗi, giao dịch giữ nguyên. Khi truy vấn, `42` là không có giao dịch, và tổng hoàn lớn hơn phần hệ thống biết thì báo `ErrReversed`. IPN trả 204; `500` khi lỗi tạm thời, `401` sai chữ ký, `400` nội dung hỏng, `404` không có giao dịch. Phản hồi tạo và truy vấn không được kiểm chữ ký, nên `endpoint` chỉ nhận đúng hai địa chỉ của MoMo qua HTTPS; địa chỉ thử bị từ chối khi `APP_ENV=production`. Thời gian chờ gọi cổng là 35 giây vì MoMo yêu cầu ít nhất 30 giây.
 
 **ZaloPay.** Callback chỉ có khi đã thu tiền; `type` không nằm trong phần được ký nên `data` phải có đúng `app_id`, số tiền và `zp_trans_id`. Truy vấn: `return_code` `1` là thành công, `3` là đang chờ. `return_code = 2` gồm cả lỗi của chính lệnh truy vấn (sai chữ ký, quá tải, bảo trì), nên phải xét `sub_return_code`: `-54` hết hạn là thất bại; `-101` là không có đơn; `-63`, `-217`, `-332`, `-333`, `-133x`, `-134x` là một lần trả không thành nên để chờ; mã khác báo lỗi và giữ nguyên giao dịch. Trả lời callback luôn HTTP 200 với `return_code`: `1` đã nhận, `0` xin gọi lại, `2` không hợp lệ. Phản hồi tạo và truy vấn không có chữ ký, nên `endpoint` chỉ nhận hai địa chỉ của ZaloPay. `app_user` là giá trị cố định, không gửi mã tài khoản của khách.
+
+**Ví ZaloPay đã liên kết.** `identifier` là mã thẻ trong app, không phải mã khách. Callback `type = 2` chỉ báo có thay đổi; kết quả lấy từ `agreement/query`. Trừ tiền gồm hai bước: tạo đơn như thường, rồi `agreement/pay`. Lỗi ở bước đầu là chắc chắn chưa trừ. Ở bước hai, `-401`, `-402`, `-1801` là chưa trừ; `-101`, `-1002`, `-1007`, `-1011` là liên kết không còn (`unlinked`, dừng lịch ngay); `-1009`, `-1010`, `-1013`, `-1019`, `-1800` là ví không trả được (`cannot_pay`, mai thử lại); `-500` và mã lạ là chưa rõ nên để chờ rồi tra đơn. Câu trả lời không có số tiền, nên khoản thu luôn được chốt bằng lệnh tra đơn.
 
 **SePay.** Máy chủ gửi form thay trình duyệt và lấy trang thanh toán từ `Location` của câu trả lời 302, nên sai khoá bị phát hiện trước khi khách thấy. Chỉ nhận `Location` ở đúng địa chỉ của SePay và có đúng `merchant`, `order_invoice_number`, `order_amount`. IPN không ký nội dung (`Result.Unsigned`): khoá đúng chỉ cho biết phải hỏi lại đơn nào, còn kết quả và số tiền lấy từ `GET /v1/order/detail`; không hỏi được thì trả 500 để SePay gửi lại. Số đã thu là tổng các giao dịch `PAYMENT` `APPROVED`, không phải `order_amount`. Đơn chưa có ở SePay cho tới khi khách chọn cách trả, nên 404 là `not_found` chứ không phải thất bại. Huỷ giao dịch thẻ (`voidTransaction`) là cách hoàn duy nhất; đơn được đọc trước để chắc đó là khoản thẻ còn huỷ được. SePay không gắn mã của app vào lần huỷ, nhưng mỗi đơn chỉ huỷ được một lần và luôn trọn số tiền (`SeenRefund.Whole`), nên IPN `TRANSACTION_VOID` tới trước câu trả lời vẫn khớp vào đúng lần hoàn đang chờ.
 
@@ -134,6 +140,7 @@ Chuỗi ký chi tiết:
 | ZaloPay: trường, chữ ký, mã trạng thái, URL sandbox và production | Tài liệu chính thức `docs.zalopay.vn`, gồm một callback mẫu có chữ ký; sandbox trả đúng dạng phản hồi `-402` khi sai khoá |
 | ZaloPay: `return_code = 0` để xin gọi lại, tối đa 3 lần | Mã mẫu trong tài liệu chính thức; trang đặc tả chỉ nêu `1` và `2` |
 | ZaloPay: tạo đơn và thanh toán trọn vẹn; `amount` khi khách có khuyến mãi | **Chưa kiểm chứng.** Khoá demo công khai không còn dùng được. Lệch tiền thì giao dịch chuyển sang chờ duyệt |
+| ZaloPay: liên kết ví, trừ tiền và gỡ liên kết | Tài liệu chính thức, gồm một callback mẫu; sandbox có đủ năm đường dẫn `agreement/*`. Liên kết và trừ tiền trọn vẹn **chưa kiểm chứng**, cần hợp đồng Auto Debit |
 | SePay: trường, chữ ký, trạng thái, API tra đơn và huỷ giao dịch | Tài liệu chính thức `developer.sepay.vn`; câu trả lời 302 và trang thanh toán đã thấy thật qua bản thử công khai của SePay |
 | SePay: thanh toán trọn vẹn, IPN, hình dạng lỗi khi huỷ không được, trạng thái đơn sau khi huỷ | **Chưa kiểm chứng**, cần tài khoản thử. Mã lạ thì giữ nguyên giao dịch |
 | VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | Hai trang tài liệu chính thức "thanh-toan-pay" và "truy-van-hoan-tien" (bản in 25/12/2026); test so chữ ký với kết quả của `vnpay` 2.5.2 (npm) |

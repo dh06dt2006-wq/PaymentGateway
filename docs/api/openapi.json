@@ -2287,14 +2287,16 @@
             "description": "Chỉ thẻ active mới trừ được."
           },
           "brand": {
-            "type": "string"
+            "type": "string",
+            "description": "Loại thẻ, hoặc zalopay khi đây là ví đã liên kết."
           },
           "last4": {
             "type": "string"
           },
           "exp_month": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Không có với ví đã liên kết."
           },
           "exp_year": {
             "type": "integer",

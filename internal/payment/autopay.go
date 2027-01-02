@@ -23,7 +23,7 @@ const (
 )
 
 // hardDeclines là các mã từ chối mà thử lại cũng vô ích: khách phải xác thực hoặc đổi thẻ.
-var hardDeclines = map[string]bool{"authentication_required": true, "expired_card": true, "lost_card": true, "stolen_card": true, "pickup_card": true}
+var hardDeclines = map[string]bool{"authentication_required": true, "expired_card": true, "lost_card": true, "stolen_card": true, "pickup_card": true, "unlinked": true}
 
 // Autopay là một lịch trừ thẻ đã lưu.
 type Autopay struct {
