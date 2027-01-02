@@ -31,7 +31,7 @@ func TestWalletRemovalUpgrade(t *testing.T) {
 		INSERT INTO transactions (merchant_id, channel_id, ref, request_id, account_ref, amount, currency, status, paid_amount, expires_at) SELECT merchant_id, id, 'r'||id, 'q', 'u', 70, 'VND', 'paid', 70, now() FROM channels;
 		INSERT INTO wallets (merchant_id, account_ref, currency, balance) SELECT id, 'u', 'VND', 70 FROM merchants;
 		INSERT INTO ledger_entries (merchant_id, wallet_id, transaction_id, amount, balance_after) SELECT w.merchant_id, w.id, t.id, 70, 70 FROM wallets w JOIN transactions t USING (merchant_id);
-		DELETE FROM schema_migrations WHERE name >= 'migrations/0021'`)
+		DELETE FROM schema_migrations WHERE name = 'migrations/0021_no_wallet.sql'`)
 	again, err := store.Open(ctx, db.Config().ConnString())
 	if err != nil {
 		t.Fatal(err)

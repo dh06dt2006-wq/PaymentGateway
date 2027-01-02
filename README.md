@@ -214,16 +214,15 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 
 ## Nối Stripe
 
-1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions, thêm quyền ghi Refunds nếu muốn hoàn tiền từ app. Nếu dùng lưu thẻ và tự nạp thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
+1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions, thêm quyền ghi Refunds nếu muốn hoàn tiền từ app và quyền đọc Disputes để biết khách khiếu nại. Nếu dùng lưu thẻ và trừ định kỳ thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
 2. Trong app: **Kênh thanh toán** → chọn Stripe, chọn tiền tệ (VND hoặc USD), nhập khoá, để trống **Webhook signing secret** rồi lưu. Kênh sẽ hiện **URL webhook**.
-3. Trong Stripe Workbench → **Webhooks**, thêm URL đó với bốn sự kiện: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`.
+3. Trong Stripe Workbench → **Webhooks**, thêm URL đó với các sự kiện: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `refund.created`, `refund.updated`, `refund.failed`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_withdrawn`, `charge.dispute.funds_reinstated`.
 4. Chép khoá `whsec_…` Stripe vừa cấp vào kênh. Trước bước này kênh từ chối mọi thanh toán.
 5. Với khoá thử, trả bằng thẻ `4242 4242 4242 4242`, ngày hết hạn trong tương lai và CVC bất kỳ, rồi kiểm tra trang **Thanh toán**.
 
 - Khoá thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - Số tiền của kênh USD tính bằng cent: `1000` là 10 USD. Stripe đòi tối thiểu tương đương khoảng 0,50 USD.
 - Trang thanh toán Stripe có hạn tối thiểu 30 phút, dài hơn hạn 15 phút của giao dịch trong app. Tiền trả sau khi giao dịch hết hạn vẫn được cộng.
-- Hoàn tiền và khiếu nại (chargeback) làm trong trang của Stripe **không** được app biết, nên không trừ vào số còn hoàn được hay số dư. Nếu đã hoàn tiền cho một giao dịch chưa được cộng thì đừng bấm đồng bộ, vì Stripe vẫn báo phiên đó là đã trả.
 
 ## Lưu thẻ và trừ thẻ định kỳ
 
@@ -262,7 +261,10 @@ Hoàn toàn bộ hoặc một phần ở trang giao dịch, trong WooCommerce, h
 - Mỗi lần hoàn chỉ gửi sang cổng **một lần**. Mất phản hồi thì app hỏi lại cổng chứ không gửi lại.
 - VNPAY không cho tra riêng từng lần hoàn. Mất phản hồi thì xem trên trang của VNPAY rồi bấm kết luận ở trang giao dịch.
 - payOS không có API hoàn tiền.
-- Stripe có thể báo thành công rồi vài ngày sau ngân hàng của khách trả lại tiền. App **chưa** nhận biết trường hợp này.
+- Stripe có thể báo thành công rồi vài ngày sau ngân hàng của khách trả lại tiền. Lần hoàn khi đó đổi thành "Không hoàn được" và website nhận `refund.failed`.
+- **Hoàn trên trang của cổng:** với Stripe, app tự ghi nhận. Với VNPAY và MoMo, đối soát báo "Đã hoàn hoặc khiếu nại". ZaloPay và payOS không báo. Ở ba trường hợp sau hãy bấm **Ghi lại** ở trang giao dịch, để app không cho hoàn lần nữa và website được báo.
+- **Khách khiếu nại với ngân hàng (chargeback)** qua Stripe thì hiện ngay ở trang **Thanh toán**, kèm hạn trả lời, và gửi email. Bạn trả lời trên trang của Stripe. Kênh Stripe tạo trước bản này phải thêm các sự kiện `refund.…` và `charge.dispute.…` ở trên vào webhook, và thêm quyền đọc Disputes cho khoá `rk_`.
+- Webhook mất thì nút **Hỏi cổng về hoàn tiền và khiếu nại** ở trang giao dịch, hoặc một lượt đối soát cho kỳ đó, lấy lại được.
 - Phần hoàn tiền của MoMo dựa vào một thư viện bên thứ ba, chưa đối chiếu được với tài liệu chính thức. Hãy thử với một khoản nhỏ trước.
 
 ## Giám sát

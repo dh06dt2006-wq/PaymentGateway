@@ -230,8 +230,19 @@ func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 	if s != gateway.StatusPaid {
 		return r, nil
 	}
-	if len(refunds) > 0 && q.Refunded == 0 {
-		return gateway.Result{}, errors.New("giao dịch MoMo đã có hoàn tiền, cần kiểm tra thủ công")
+	var back int64
+	for _, f := range refunds {
+		if c := f["resultCode"]; c != "" && c != "0" { // lần hoàn không thành
+			continue
+		}
+		a, err := amount(f["amount"])
+		if err != nil { // có hoàn mà không đọc được số tiền: không đoán
+			return gateway.Result{}, gateway.ErrReversed
+		}
+		back += a
+	}
+	if back > q.Refunded {
+		return gateway.Result{}, gateway.ErrReversed
 	}
 	r.Amount, err = amount(res["amount"])
 	return r, err

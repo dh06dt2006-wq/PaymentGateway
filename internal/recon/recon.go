@@ -39,6 +39,7 @@ const (
 	KindDuplicate       = "duplicate"
 	KindBadRow          = "bad_row"
 	KindUnchecked       = "unchecked"
+	KindReversed        = "reversed" // đã bị hoàn hoặc khiếu nại ở phía cổng
 )
 
 type Service struct {
@@ -422,12 +423,36 @@ func (s *Service) checkAPI(ctx context.Context, run Run, c *collector, ref strin
 	}
 	if qerr != nil {
 		s.log.Warn("đối soát: hỏi cổng lỗi", "ref", ref, "err", qerr)
-		c.total(credited(t), 0)
-		amount := t.Amount
-		return c.issue(ctx, &t.ID, Item{Kind: KindUnchecked, Ref: t.Ref, ProviderRef: t.ProviderTxnID, LocalStatus: t.Status, LocalAmount: &amount, Note: "không hỏi được cổng"})
+		it := Item{Kind: KindUnchecked, Note: "không hỏi được cổng"}
+		if errors.Is(qerr, gateway.ErrReversed) {
+			it = Item{Kind: KindReversed, Note: "cổng báo đã hoàn tiền ở nơi khác; xem trên trang của cổng rồi ghi lại ở trang giao dịch"}
+		}
+		return c.odd(ctx, t, it, 0)
 	}
-	return c.check(ctx, t, remote{paid: r.Status == gateway.StatusPaid, missing: r.Status == gateway.StatusNotFound, status: string(r.Status),
-		amount: r.Amount, currency: r.Currency, providerRef: r.ProviderTxnID})
+	seen := remote{paid: r.Status == gateway.StatusPaid, missing: r.Status == gateway.StatusNotFound, status: string(r.Status),
+		amount: r.Amount, currency: r.Currency, providerRef: r.ProviderTxnID}
+	if t.Status == "paid" && compare(t, seen) == "" {
+		n, _, err := s.pay.SyncReversals(ctx, t)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			s.log.Warn("đối soát: hỏi cổng về hoàn tiền và khiếu nại lỗi", "ref", ref, "err", err)
+			return c.odd(ctx, t, Item{Kind: KindUnchecked, Note: "không hỏi được cổng về hoàn tiền và khiếu nại; khoá của kênh có thể thiếu quyền"}, r.Amount)
+		}
+		if n > 0 {
+			return c.odd(ctx, t, Item{Kind: KindReversed, Note: "cổng có hoàn tiền hoặc khiếu nại mà hệ thống chưa biết; đã ghi vào thanh toán"}, r.Amount)
+		}
+	}
+	return c.check(ctx, t, seen)
+}
+
+// odd ghi một dòng cần người xem mà không so được số tiền hai phía.
+func (c *collector) odd(ctx context.Context, t payment.Transaction, it Item, provider int64) error {
+	c.total(credited(t), provider)
+	amount := t.Amount
+	it.Ref, it.ProviderRef, it.LocalStatus, it.LocalAmount = t.Ref, t.ProviderTxnID, t.Status, &amount
+	return c.issue(ctx, &t.ID, it)
 }
 
 func (s *Service) runFile(ctx context.Context, run Run, c *collector, table Table, m Mapping) error {

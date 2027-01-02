@@ -107,6 +107,9 @@ type Result struct {
 	// CardSession khác rỗng: webhook báo về phiên lưu thẻ của Ref, không phải một
 	// khoản thanh toán. Kết quả được hỏi lại bằng CardVault.CardResult.
 	CardSession string
+	// Reversal: webhook báo khoản thu có mã ProviderTxnID vừa được hoàn hoặc bị khiếu nại. Chi tiết được hỏi
+	// lại bằng ReversalReader.
+	Reversal bool
 }
 
 // CardVault là phần cổng có thể hỗ trợ thêm: lưu thẻ ở phía cổng rồi trừ tiền khi
@@ -233,4 +236,49 @@ func (i Info) SplitConfig(in, saved map[string]string) (settings, secrets map[st
 		}
 	}
 	return settings, secrets, nil
+}
+
+// ErrReversed: khoản thu này đã được hoàn nhiều hơn số hệ thống biết, nhưng cổng không cho chi tiết.
+// Người quản trị phải xem trên trang của cổng rồi tự ghi lại.
+var ErrReversed = errors.New("cổng báo khoản này đã được hoàn ở nơi khác")
+
+// ReversalReader là phần cổng có thể hỗ trợ thêm: liệt kê mọi lần tiền bị trả lại sau khi đã thu, kể cả những lần
+// làm trên trang của cổng. Webhook chỉ báo có thay đổi; dữ liệu luôn lấy từ đây.
+type ReversalReader interface {
+	// Reversals có thể trả kết quả một phần kèm lỗi.
+	Reversals(ctx context.Context, cfg Config, r ReversalRequest) (Reversals, error)
+}
+
+type ReversalRequest struct{ Ref, ProviderTxnID, Currency string }
+
+type Reversals struct {
+	Refunds  []SeenRefund
+	Disputes []Dispute
+}
+
+// SeenRefund là một lần hoàn như cổng đang ghi. Ref khác rỗng khi lần đó do hệ thống này tạo.
+type SeenRefund struct {
+	ID, Ref string
+	Amount  int64
+	Status  Status // paid: tiền đã được trả cho khách
+	RawCode string
+}
+
+type DisputeStatus string
+
+const (
+	DisputeInquiry DisputeStatus = "inquiry" // ngân hàng mới hỏi, tiền chưa bị rút; vẫn hoàn được
+	DisputeOpen    DisputeStatus = "open"    // tiền đã bị rút trong lúc chờ phân xử
+	DisputeWon     DisputeStatus = "won"
+	DisputeLost    DisputeStatus = "lost"
+	DisputeClosed  DisputeStatus = "closed" // khép lại mà không thành khiếu nại
+)
+
+type Dispute struct {
+	ID        string
+	Status    DisputeStatus
+	Amount    int64
+	Currency  string
+	Reason    string
+	RespondBy time.Time // zero: không có hạn
 }

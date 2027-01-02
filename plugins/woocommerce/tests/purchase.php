@@ -26,12 +26,14 @@ $place = function () use ($store, $product): array {
     return [$r['json']['order_id'], $r['json']['payment_result']['redirect_url'], $r['json']];
 };
 // Chọn kênh đầu tiên ở trang của core, tới cổng giả lập, bấm nút $action, về tới cửa hàng.
-$pay = function (string $url, string $action): string {
+$gate = '';
+$pay = function (string $url, string $action) use (&$gate): string {
     $page = http('GET', $url);
     need($page['status'] === 200 && preg_match('/name="channel" value="([^"]+)"/', $page['body'], $m) === 1, 'mở trang chọn cổng', $page['body']);
     $r = http('POST', $url, http_build_query(['channel' => html_entity_decode($m[1])]), ['Sec-Fetch-Site: same-origin', 'Origin: ' . preg_replace('#^(https?://[^/]+).*#', '$1', $url)]);
     need($r['status'] === 303 || $r['status'] === 302, 'chọn cổng', $r['body']);
-    $r = http('POST', $r['location'], http_build_query(['action' => $action]));
+    $gate = $r['location'];
+    $r = http('POST', $gate, http_build_query(['action' => $action]));
     for ($i = 0; $i < 5 && $r['location'] !== '' && strpos($r['location'], 'order-received') === false; $i++) {
         $r = http('GET', ($r['location'][0] === '/' ? preg_replace('#^(https?://[^/]+).*#', '$1', $url) : '') . $r['location']);
     }
@@ -126,4 +128,15 @@ $before = $state($id);
 $pay($url, 'paid');
 $s = $wait($id, function ($s) { return strpos(implode($s['notes']), 'đối chiếu') !== false; });
 need(strpos(implode($s['notes']), 'đối chiếu') !== false && $s['times_paid'] === $before['times_paid'] && $s['status'] === 'processing', 'tiền về khi đơn không còn chờ thì ghi chú cho người bán', $s);
+
+// Hoàn tiền trên trang của cổng, rồi khách khiếu nại: người bán thấy ở đơn hàng, mỗi việc một ghi chú.
+[$id, $url] = $place();
+$pay($url, 'paid');
+$wait($id, function ($s) { return $s['times_paid'] > 0; });
+foreach (['refund' => 'làm trên trang của cổng', 'dispute' => 'KHÁCH KHIẾU NẠI', 'lost' => 'tiền đã trả lại cho khách'] as $action => $text) {
+    http('POST', $gate, http_build_query(['action' => $action]));
+    $s = $wait($id, function ($s) use ($text) { return strpos(implode($s['notes']), $text) !== false; });
+    need(substr_count(implode($s['notes']), $text) === 1, "việc ở cổng hiện trong đơn: $action", $s);
+}
+need($s['times_paid'] === 1, 'khiếu nại không làm giao hàng lần nữa', $s);
 echo "đã mua trọn vẹn đơn hàng\n";

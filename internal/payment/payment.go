@@ -56,6 +56,8 @@ type Payment struct {
 	DuplicateAmount         int64
 	Refunded                int64 // đã trả lại cho khách qua cổng, gồm cả khoản trả trùng
 	Credit                  *Credit
+	CreditReturned          int64 // phần credit phải thu lại vì tiền đã trả lại khách
+	Disputes                []Dispute
 	CreditAckedAt           *time.Time
 	DuplicateResolvedAt     *time.Time
 	ExpiresAt, CreatedAt    time.Time
@@ -70,7 +72,9 @@ type Payment struct {
 const paymentSelect = `SELECT p.id, p.merchant_id, p.uid, p.request_id, p.account_ref, p.amount, p.currency, p.description, p.return_url, p.channel,
 	p.status, p.failure_reason, coalesce(k.uid,''), coalesce(a.uid,''), p.paid_at, p.duplicate_amount, p.credit_amount, p.credit_unit, coalesce(r.uid,''),
 	p.credit_acked_at, p.duplicate_resolved_at, p.expires_at, p.created_at, t.paid_amount, coalesce(c.code,''), coalesce(t.ref,''), coalesce(t.provider_txn_id,''), m.name, CASE WHEN p.card_id IS NOT NULL THEN 'card' ELSE p.flow END, coalesce(l.uid,''),
-	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded'), coalesce(p.connection_id,0)
+	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded'), coalesce(p.connection_id,0), p.credit_returned,
+	(SELECT jsonb_agg(jsonb_build_object('id', d.provider_dispute_id, 'transaction_ref', dt.ref, 'status', d.status, 'amount', d.amount, 'currency', d.currency, 'reason', d.reason,
+		'respond_by', d.respond_by, 'credit_change', d.credit_change, 'created_at', d.created_at) ORDER BY d.id) FROM disputes d JOIN transactions dt ON dt.id = d.transaction_id WHERE d.payment_id = p.id)
 	FROM payments p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN cards k ON k.id = p.card_id LEFT JOIN autopays a ON a.id = p.autopay_id
 	LEFT JOIN credit_rules r ON r.id = p.credit_rule_id LEFT JOIN transactions t ON t.id = p.paid_transaction_id LEFT JOIN channels c ON c.id = t.channel_id
 	LEFT JOIN payment_links l ON l.id = p.link_id `
@@ -79,7 +83,7 @@ func (s *Service) scanPayment(row pgx.Row) (p Payment, err error) {
 	var c Credit
 	err = row.Scan(&p.ID, &p.MerchantID, &p.UID, &p.RequestID, &p.AccountRef, &p.Amount, &p.Currency, &p.Description, &p.ReturnURL, &p.OnlyChannel,
 		&p.Status, &p.FailureReason, &p.CardUID, &p.AutopayUID, &p.PaidAt, &p.DuplicateAmount, &c.Amount, &c.Unit, &c.RuleID,
-		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded, &p.connectionID)
+		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded, &p.connectionID, &p.CreditReturned, &p.Disputes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errf(CodeNotFound, "không có thanh toán này")
 	}
@@ -113,6 +117,7 @@ type PaymentView struct {
 	Description     string      `json:"description"`
 	Credit          *Credit     `json:"credit"`
 	CreditAckedAt   *time.Time  `json:"credit_acked_at,omitempty"`
+	CreditReturned  int64       `json:"credit_returned,omitempty"`
 	CheckoutURL     string      `json:"checkout_url,omitempty"`
 	NextAction      *NextAction `json:"next_action,omitempty"`
 	LinkID          string      `json:"link_id,omitempty"`
@@ -121,6 +126,7 @@ type PaymentView struct {
 	ProviderTxnID   string      `json:"provider_txn_id,omitempty"`
 	DuplicateAmount int64       `json:"duplicate_amount,omitempty"`
 	RefundedAmount  int64       `json:"refunded_amount,omitempty"`
+	Disputes        []Dispute   `json:"disputes,omitempty"`
 	FailureReason   string      `json:"failure_reason,omitempty"`
 	CardID          string      `json:"card_id,omitempty"`
 	AutopayID       string      `json:"autopay_id,omitempty"`
@@ -130,8 +136,8 @@ type PaymentView struct {
 }
 
 func (p Payment) View() PaymentView {
-	return PaymentView{p.UID, p.RequestID, p.Status, p.Flow, p.Amount, p.Currency, p.PaidAmount, p.AccountRef, p.Description, p.Credit, p.CreditAckedAt,
-		p.checkoutURL, p.Next, p.LinkUID, p.PaidChannel, p.PaidRef, p.PaidTxnID, p.DuplicateAmount, p.Refunded, p.FailureReason, p.CardUID, p.AutopayUID, p.CreatedAt, p.ExpiresAt, p.PaidAt}
+	return PaymentView{p.UID, p.RequestID, p.Status, p.Flow, p.Amount, p.Currency, p.PaidAmount, p.AccountRef, p.Description, p.Credit, p.CreditAckedAt, p.CreditReturned,
+		p.checkoutURL, p.Next, p.LinkUID, p.PaidChannel, p.PaidRef, p.PaidTxnID, p.DuplicateAmount, p.Refunded, p.Disputes, p.FailureReason, p.CardUID, p.AutopayUID, p.CreatedAt, p.ExpiresAt, p.PaidAt}
 }
 
 type PaymentRequest struct {
@@ -657,6 +663,7 @@ type PaymentFilter struct {
 	Search        string // khớp chính xác mã thanh toán, mã yêu cầu, mã khách hoặc mã link
 	Unacked       bool   // đã trả tiền nhưng merchant chưa báo đã cộng credit
 	Duplicate     bool
+	Disputed      bool  // đang bị khiếu nại
 	Refunds       bool  // có lần hoàn chưa rõ kết quả sau một ngày
 	Connection    int64 // khác 0: chỉ của website này
 	Limit         int
@@ -674,8 +681,8 @@ func (s *Service) ListPayments(ctx context.Context, merchantID int64, f PaymentF
 	rows, err := s.db.Query(ctx, paymentSelect+`WHERE p.merchant_id=$1 AND ($2 = '' OR p.status=$2) AND ($3 = '' OR $3 IN (p.uid, p.request_id, p.account_ref, l.uid))
 		AND (NOT $4 OR (p.status='paid' AND p.credit_amount > 0 AND p.credit_acked_at IS NULL)) AND (NOT $5 OR (p.duplicate_amount > 0 AND p.duplicate_resolved_at IS NULL))
 		AND ($6::bigint IS NULL OR p.id < $6) AND (NOT $8 OR EXISTS (SELECT 1 FROM refunds f WHERE f.payment_id=p.id AND f.status='pending' AND f.created_at < now() - make_interval(secs => $9)))
-		AND ($10::bigint = 0 OR p.connection_id=$10)
-		ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit, f.Refunds, refundStale.Seconds(), f.Connection)
+		AND ($10::bigint = 0 OR p.connection_id=$10) AND (NOT $11 OR EXISTS (SELECT 1 FROM disputes d WHERE d.payment_id=p.id AND d.status IN ('inquiry','open')))
+		ORDER BY p.id DESC LIMIT $7`, merchantID, f.Status, f.Search, f.Unacked, f.Duplicate, before, f.Limit, f.Refunds, refundStale.Seconds(), f.Connection, f.Disputed)
 	if err != nil {
 		return nil, err
 	}
@@ -727,12 +734,13 @@ func (s *Service) closeIssue(ctx context.Context, by audit.Actor, merchantID int
 }
 
 // Attention đếm các khoản cần người xem lại.
-type Attention struct{ Unacked, Duplicate, Refunds int }
+type Attention struct{ Unacked, Duplicate, Refunds, Disputes int }
 
 func (s *Service) PaymentAttention(ctx context.Context, merchantID int64) (a Attention, err error) {
 	err = s.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE credit_amount > 0 AND credit_acked_at IS NULL AND paid_at < now() - make_interval(secs => $2)),
 		count(*) FILTER (WHERE duplicate_amount > 0 AND duplicate_resolved_at IS NULL),
-		(SELECT count(*) FROM refunds WHERE merchant_id=$1 AND status='pending' AND created_at < now() - make_interval(secs => $3))
-		FROM payments WHERE merchant_id=$1 AND status='paid'`, merchantID, AckGrace.Seconds(), refundStale.Seconds()).Scan(&a.Unacked, &a.Duplicate, &a.Refunds)
+		(SELECT count(*) FROM refunds WHERE merchant_id=$1 AND status='pending' AND created_at < now() - make_interval(secs => $3)),
+		(SELECT count(*) FROM disputes WHERE merchant_id=$1 AND status IN ('inquiry','open'))
+		FROM payments WHERE merchant_id=$1 AND status='paid'`, merchantID, AckGrace.Seconds(), refundStale.Seconds()).Scan(&a.Unacked, &a.Duplicate, &a.Refunds, &a.Disputes)
 	return a, err
 }

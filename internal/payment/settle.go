@@ -141,6 +141,14 @@ func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gate
 		out = gateway.OutcomeBadRequest
 	default:
 		ref := res.Ref
+		if res.Reversal {
+			var ref string
+			if ref, out, err = s.reversalHook(ctx, ch.ID, res.ProviderTxnID); err != nil {
+				s.log.Error("ghi nhận hoàn tiền hoặc khiếu nại lỗi", "ref", ref, "err", err)
+			}
+			res.Ref = ref
+			break
+		}
 		if res.CardSession != "" {
 			if out, err = s.completeCard(ctx, ch.ID, ref, res.CardSession); err != nil {
 				out = gateway.OutcomeError
@@ -262,13 +270,24 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 	return r, err
 }
 
-// sync hỏi cổng kết quả một giao dịch rồi quyết toán.
+// sync hỏi cổng kết quả một giao dịch rồi quyết toán. Khoản đã thu thì hỏi tiếp xem có bị hoàn hay khiếu nại không.
 func (s *Service) sync(ctx context.Context, t Transaction, source string) error {
-	r, err := s.QueryProvider(ctx, t)
-	if err != nil {
-		return err
+	if t.Status != "paid" {
+		r, err := s.QueryProvider(ctx, t)
+		if err != nil {
+			return err
+		}
+		if _, err = s.settle(ctx, t.ChannelID, r, source); err != nil || source == "return" {
+			return err
+		}
+		if t, err = scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.id=$1`, t.ID)); err != nil || t.Status != "paid" {
+			return err
+		}
 	}
-	_, err = s.settle(ctx, t.ChannelID, r, source)
+	_, ok, err := s.SyncReversals(ctx, t)
+	if !ok && err == nil {
+		_, err = s.QueryProvider(ctx, t) // không cho chi tiết, nhưng có cổng báo ErrReversed
+	}
 	return err
 }
 

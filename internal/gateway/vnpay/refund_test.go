@@ -126,4 +126,16 @@ func TestQueryRefund(t *testing.T) {
 	if res, err := New(false).query(t.Context(), serve(t, body, nil), q, "REQ1", created); err != nil || res.Status != gateway.StatusPaid || res.Amount != 100000 {
 		t.Error(res, err)
 	}
+	// Hoàn nhiều hơn phần hệ thống đã biết: có người hoàn trên trang của VNPAY. 02 là hoàn hết, 03 là hoàn một phần.
+	for _, c := range []struct {
+		typ   string
+		known int64
+		want  bool
+	}{{"02", 0, true}, {"02", 30000, true}, {"02", 100000, false}, {"03", 0, true}, {"03", 30000, false}} {
+		q.Refunded = c.known
+		body := refundAnswer(func(m map[string]string) { m["vnp_Command"], m["vnp_TransactionType"] = "querydr", c.typ })
+		if _, err := New(false).query(t.Context(), serve(t, body, nil), q, "REQ1", created); errors.Is(err, gateway.ErrReversed) != c.want || (err != nil) != c.want {
+			t.Error(c, err)
+		}
+	}
 }

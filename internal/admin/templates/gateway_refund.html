@@ -10,14 +10,22 @@
   {{if $t.PaidAmount}}<dt>Đã thu</dt><dd>{{money (deref $t.PaidAmount) $t.PaidCurrency}}</dd>{{end}}
   <dt>Còn hoàn được</dt><dd><strong>{{money .Data.R.Remaining $t.Currency}}</strong></dd>
 </dl>
-{{if .Data.R.Blocked}}<p class="empty">Không hoàn ở đây được: {{.Data.R.Blocked}}.</p>
+{{if .Data.R.Blocked}}<p class="empty">Không hoàn qua cổng ở đây được: {{.Data.R.Blocked}}.</p>
 {{else if .Data.R.Remaining}}
 <form method="post" action="{{$b}}/t/{{$t.Ref}}/refund" class="stack">
   <input type="hidden" name="request_id" value="{{.Data.RequestID}}">
-  <label>Số tiền hoàn <input name="amount" value="{{.Data.Amount}}" inputmode="numeric" pattern="[0-9]+" required><small>Số nguyên theo đơn vị nhỏ nhất: đồng với VND, cent với USD.</small></label>
-  <label>Lý do <input name="reason" value="{{.Data.Reason}}" maxlength="200" required><small>Lý do được gửi về hệ thống của bạn và ghi vào nhật ký.</small></label>
+  <label>Số tiền hoàn <input name="amount" value="{{if not .Data.Outside}}{{.Data.Amount}}{{end}}" inputmode="numeric" pattern="[0-9]+" required><small>Số nguyên theo đơn vị nhỏ nhất: đồng với VND, cent với USD.</small></label>
+  <label>Lý do <input name="reason" value="{{if not .Data.Outside}}{{.Data.Reason}}{{end}}" maxlength="200" required><small>Lý do được gửi về hệ thống của bạn và ghi vào nhật ký.</small></label>
   <p class="note warn">Tiền được trả từ tài khoản của bạn ở cổng về ví, thẻ hoặc tài khoản khách đã dùng. Không huỷ được sau khi gửi.</p>
   <div class="actions"><button>Hoàn tiền</button></div>
 </form>
 {{else}}<p class="empty">Khoản này đã được hoàn hết.</p>{{end}}
+{{if .Data.R.CanRecord}}<details {{if or .Data.Outside .Data.R.Blocked}}open{{end}}><summary>Tôi đã hoàn cho khách ở nơi khác</summary>
+<form method="post" action="{{$b}}/t/{{$t.Ref}}/refund/outside" class="stack">
+  <p>Dùng khi bạn đã hoàn trên trang của cổng hoặc chuyển khoản tay. App chỉ ghi lại và báo cho hệ thống của bạn, không gửi tiền đi.</p>
+  <input type="hidden" name="request_id" value="{{.Data.RequestID}}">
+  <label>Số tiền đã hoàn <input name="amount" value="{{.Data.Amount}}" inputmode="numeric" pattern="[0-9]+" required></label>
+  <label>Hoàn bằng cách nào, mã nào <input name="reason" value="{{.Data.Reason}}" maxlength="200" required></label>
+  <div class="actions"><button class="plain">Ghi lại</button></div>
+</form></details>{{end}}
 {{end}}

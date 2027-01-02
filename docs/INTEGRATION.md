@@ -167,7 +167,8 @@ Header `X-Signature` có dạng `t=<giây>,v1=<hex>`. Chữ ký là HMAC-SHA256 
 | `payment.failed`, `payment.expired` | Chưa thu được |
 | `payment.review` | Tiền về nhưng lệch, chờ người của bạn duyệt. Đừng giao hàng; kết luận tới sau bằng `payment.paid` hoặc `payment.failed` |
 | `payment.duplicate` | Khách trả hai lần; hoàn `duplicate_amount` cho khách ở trang quản trị |
-| `refund.succeeded`, `refund.failed` | Một lần hoàn tiền có kết quả |
+| `payment.disputed` | Chủ thẻ khiếu nại với ngân hàng, hoặc khiếu nại đổi trạng thái; xem `disputes` |
+| `refund.succeeded`, `refund.failed` | Một lần hoàn tiền có kết quả, kể cả lần làm trên trang của cổng. `refund.failed` có thể tới sau `refund.succeeded` |
 | `card.saved`, `autopay.paused` | Lưu thẻ xong; lịch trừ thẻ bị dừng |
 | `ping` | Bấm **Gửi thử** |
 
@@ -179,6 +180,12 @@ Số dư credit do **bạn** giữ. Core chỉ tính, khoá và báo.
 2. Tạo thanh toán kèm `"credit": {}` để tính theo quy tắc đã đặt, hoặc `"credit": {"amount": 1200, "unit": "xu"}` nếu bạn tự tính. Số credit được khoá từ lúc này.
 3. Khi `paid`, cộng `credit.amount` cho khách, dùng `id` của thanh toán để không cộng hai lần.
 4. Gọi `POST /api/v1/payments/{id}/credit_ack`. Chưa gọi thì trang quản trị cảnh báo, để không khách nào mất credit mà không ai biết.
+
+**Tiền trả lại thì credit cũng phải thu lại.** Khi một lần hoàn thành công hoặc bạn thua khiếu nại, core tính lại số credit khách còn được giữ theo đúng quy tắc đã khoá, nên khách không giữ được mức thưởng của số tiền đã lấy lại:
+
+- `credit_returned` trong thanh toán là **tổng** phải thu lại. Cách chắc chắn nhất là luôn đưa số đã thu lại của đơn về bằng con số này; nhận tin lặp cũng không sai.
+- `credit_change` trong tin `refund.…` là phần đổi của riêng lần đó: `-500` là thu lại 500, `500` là trả lại 500 vì tiền hoàn quay về bạn.
+- Khách đã tiêu hết credit thì xử lý thế nào là việc của bạn; core không biết số dư.
 
 Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/payments` kèm `card_id`. Việc này cần một key **khác**, có quyền `card:charge` và hạn mức mỗi ngày, đặt ở máy chủ của bạn chứ không trong plugin.
 
@@ -195,6 +202,17 @@ Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/p
 3. `status` là `pending` nghĩa là cổng chưa cho biết kết quả. Chờ `refund.succeeded` hoặc `refund.failed`, có thể mất vài ngày với ngân hàng. Khoản đang chờ vẫn tính là đã hoàn khi xét số còn lại.
 4. Hoàn nhiều lần được. Vượt số đã thu thì nhận `refund_exceeds_payment`; cổng không có API hoàn tiền thì nhận `not_refundable`.
 5. Thanh toán vẫn `paid` sau khi hoàn; xem `refunded_amount`.
+6. Ngân hàng của khách có thể trả lại tiền hoàn sau vài ngày. Khi đó lần hoàn đổi từ `succeeded` sang `failed` và bạn nhận `refund.failed`; khách chưa có tiền, hãy hoàn bằng cách khác.
+
+### Hoàn ở nơi khác và khiếu nại
+
+| Cổng | Hoàn trên trang của cổng | Khiếu nại |
+|---|---|---|
+| Stripe | Tự ghi nhận, có webhook | Tự ghi nhận, có webhook |
+| VNPAY, MoMo | Đối soát báo "Đã hoàn", người quản trị bấm **Ghi lại** ở trang giao dịch | Cổng không báo qua API |
+| ZaloPay, payOS | Cổng không báo; người quản trị tự **Ghi lại** | Cổng không báo qua API |
+
+Khiếu nại đang mở thì không hoàn tiền được nữa: ngân hàng đã giữ tiền, hoàn thêm là mất hai lần. Thua khiếu nại thì số tiền đó tính như đã hoàn.
 
 | Cổng | Hoàn qua API |
 |---|---|

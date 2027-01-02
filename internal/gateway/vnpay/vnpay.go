@@ -207,10 +207,13 @@ func (p *Provider) query(ctx context.Context, cfg gateway.Config, q gateway.Quer
 		return gateway.Result{Ref: q.Ref, Status: gateway.StatusNotFound, RawCode: "91"}, nil
 	}
 	if t := r["vnp_TransactionType"]; t != "" && t != "01" {
-		if q.Refunded > 0 && (t == "02" || t == "03") { // chỉ hoàn được khoản đã thu, nên khoản gốc chắc chắn đã trả
+		if (t == "02" && (q.Refunded == 0 || q.Refunded < q.Amount)) || (t == "03" && q.Refunded == 0) { // 02: đã hoàn hết
+			return gateway.Result{}, gateway.ErrReversed
+		}
+		if t == "02" || t == "03" { // chỉ hoàn được khoản đã thu, nên khoản gốc chắc chắn đã trả
 			return gateway.Result{Ref: q.Ref, Status: gateway.StatusPaid, Amount: q.Amount, Currency: "VND", RawCode: t}, nil
 		}
-		return gateway.Result{}, fmt.Errorf("VNPAY trả giao dịch hoàn tiền (loại %s), cần kiểm tra thủ công", t)
+		return gateway.Result{}, fmt.Errorf("VNPAY trả giao dịch loại %s, cần kiểm tra thủ công", t)
 	}
 	a, err := amount(r["vnp_Amount"])
 	if err != nil {

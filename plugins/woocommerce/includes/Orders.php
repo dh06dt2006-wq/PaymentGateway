@@ -151,6 +151,9 @@ final class Orders
             if (!empty($p['duplicate_amount'])) {
                 self::note($order, "dup-$id-" . $p['duplicate_amount'], sprintf('Khách trả thừa %s cho thanh toán %s. Hoàn lại cho khách trên trang của cổng.', $money($p['duplicate_amount']), $id));
             }
+            foreach ($p['disputes'] ?? [] as $d) {
+                self::dispute($order, $d);
+            }
             if ($p['status'] === 'review') {
                 self::hold($order, "review-$id", sprintf('Tiền đã về nhưng không khớp (thanh toán %s). Duyệt ở trang quản trị PaymentGateway, đừng giao hàng vội.', $id));
                 return $wasPaid;
@@ -192,6 +195,22 @@ final class Orders
             }
             return true;
         });
+    }
+
+    private static function dispute(\WC_Order $order, array $d): void
+    {
+        $money = Money::toDecimal((int) $d['amount'], (string) $d['currency']) . ' ' . $d['currency'];
+        $until = empty($d['respond_by']) ? '' : ' Trả lời trên trang của cổng trước ' . wp_date('H:i d/m/Y', (int) strtotime((string) $d['respond_by'])) . ', quá hạn là thua.';
+        $text = [
+            'inquiry' => "Ngân hàng của khách đang hỏi về khoản $money.$until Hoàn tiền lúc này thường tránh được khiếu nại.",
+            'open' => "KHÁCH KHIẾU NẠI $money với ngân hàng, tiền đang bị giữ.$until Đừng giao thêm hàng và đừng hoàn tiền khi chưa có kết quả.",
+            'won' => "Khiếu nại $money đã xong, bạn giữ được tiền.",
+            'lost' => "Khiếu nại $money đã xong, tiền đã trả lại cho khách. Bấm hoàn tiền thủ công ở đây để ghi sổ.",
+            'closed' => "Khiếu nại $money đã khép lại.",
+        ][$d['status']] ?? null;
+        if ($text !== null) {
+            self::note($order, 'dispute-' . $d['id'] . '-' . $d['status'], $text . ' Mã ' . $d['id'] . '.');
+        }
     }
 
     /** Thanh toán có phải của đơn này không. */
@@ -317,7 +336,7 @@ final class Orders
             self::note($order, 'refund-wait-' . $r['id'], sprintf('Đã gửi yêu cầu hoàn %s, cổng đang xử lý. Mã hoàn %s.', $money, $r['id']));
         } elseif ($r['status'] === 'succeeded') {
             self::note($order, 'refund-ok-' . $r['id'], sprintf('Cổng đã hoàn %s cho khách. Mã hoàn %s, mã của cổng %s.', $money, $r['id'], $r['provider_refund_id'] ?? '?')
-                . ($ours ? '' : ' Lần hoàn này làm ở PaymentGateway; bấm hoàn tiền thủ công ở đây để ghi sổ.'));
+                . ($ours ? '' : (($r['origin'] ?? '') === 'gateway' ? ' Lần hoàn này làm trên trang của cổng' : ' Lần hoàn này làm ở PaymentGateway') . '; bấm hoàn tiền thủ công ở đây để ghi sổ.'));
         } else {
             self::note($order, 'refund-bad-' . $r['id'], sprintf('KHÔNG hoàn được %s: %s. Khách chưa nhận được tiền. Mã hoàn %s. Nếu WooCommerce đã ghi lần hoàn này thì xoá đi rồi hoàn lại.', $money, $r['failure_reason'] ?? 'không rõ lý do', $r['id']));
         }

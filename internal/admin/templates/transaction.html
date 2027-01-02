@@ -35,11 +35,11 @@
   <dt>Tạo lúc</dt><dd>{{time $t.CreatedAt}}</dd>
   {{if $t.PaidAt}}<dt>Thành công lúc</dt><dd>{{time $t.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $t.ExpiresAt}}</dd>{{end}}
 </dl>
-{{if and $t.CanSync (.Can "operator")}}<form method="post" action="{{$b}}/t/{{$t.Ref}}/sync"><button class="plain">Đồng bộ với cổng</button></form>{{end}}
+{{if and $t.CanSync (.Can "operator")}}<form method="post" action="{{$b}}/t/{{$t.Ref}}/sync"><button class="plain">{{if eq $t.Status "paid"}}Hỏi cổng về hoàn tiền và khiếu nại{{else}}Đồng bộ với cổng{{end}}</button></form>{{end}}
 
 {{if and $t.PaymentUID (or .Data.Refund.Refunds .Data.Refund.Remaining (eq $t.Status "paid"))}}<h2 id="refund">Hoàn tiền</h2>
 {{range .Data.Refund.Refunds}}<section class="card">
-  <p><strong>{{money .Amount .Currency}}</strong> <span class="badge {{.Status}}">{{refundstatus .Status}}</span>{{if .FailureReason}} {{refundreason .FailureReason}}{{end}}</p>
+  <p><strong>{{money .Amount .Currency}}</strong> <span class="badge {{.Status}}">{{refundstatus .Status}}</span>{{if ne .Origin "app"}} {{origin .Origin}}{{end}}{{if .FailureReason}} {{refundreason .FailureReason}}{{end}}</p>
   <p class="hint">Mã <code>{{.ID}}</code>{{if .ProviderRefundID}}, phía cổng <code>{{.ProviderRefundID}}</code>{{end}}. Tạo lúc {{time .CreatedAt}} bởi {{.CreatedBy}}{{if .FinishedAt}}, xong lúc {{time .FinishedAt}}{{end}}.{{if .Reason}} Lý do: {{.Reason}}.{{end}}{{if .Note}} {{.Note}}.{{end}}</p>
   {{if and .CanClose ($.Can "admin")}}<form method="post" action="{{$b}}/refunds/{{.ID}}/close" class="stack">
     <p>Cổng chưa cho biết kết quả. Hãy xem lần hoàn này trên trang của cổng rồi kết luận. Kết luận sai có thể khiến khách được hoàn hai lần.</p>
@@ -47,8 +47,8 @@
     <div class="actions"><button name="action" value="succeeded" class="plain">Khách đã được hoàn</button><button name="action" value="failed" class="plain">Khoản này không được hoàn</button></div>
   </form>{{end}}
 </section>{{end}}
-{{if .Data.Refund.Blocked}}<p class="empty">Không hoàn ở đây được: {{.Data.Refund.Blocked}}.</p>
-{{else if .Data.Refund.Remaining}}<p>Còn hoàn được {{money .Data.Refund.Remaining $t.Currency}}. {{if .Can "admin"}}<a href="{{$b}}/t/{{$t.Ref}}/refund">Hoàn tiền cho khách</a>{{else}}Cần người có quyền Quản trị.{{end}}</p>
+{{if .Data.Refund.Blocked}}<p class="empty">Không hoàn qua cổng ở đây được: {{.Data.Refund.Blocked}}.{{if and .Data.Refund.CanRecord (.Can "admin")}} <a href="{{$b}}/t/{{$t.Ref}}/refund">Ghi lại lần hoàn đã làm ở nơi khác</a>.{{end}}</p>
+{{else if .Data.Refund.Remaining}}<p>Còn hoàn được {{money .Data.Refund.Remaining $t.Currency}}. {{if .Can "admin"}}<a href="{{$b}}/t/{{$t.Ref}}/refund">Hoàn tiền cho khách, hoặc ghi lại lần hoàn đã làm ở nơi khác</a>{{else}}Cần người có quyền Quản trị.{{end}}</p>
 {{else}}<p class="empty">Đã hoàn hết.</p>{{end}}{{end}}
 
 <h2>Diễn biến</h2>

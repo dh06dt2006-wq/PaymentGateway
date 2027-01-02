@@ -62,3 +62,22 @@ func TestRefund(t *testing.T) {
 		t.Error(res, err)
 	}
 }
+
+// Hoàn trên trang MoMo: danh sách hoàn có nhiều tiền hơn phần hệ thống đã biết.
+func TestQueryReversed(t *testing.T) {
+	ask := func(refunds string, known int64) error {
+		body := `{"partnerCode":"MOMOTEST","orderId":"261225000000001","amount":50000,"transId":4088878653,"resultCode":0,"refundTrans":[` + refunds + `]}`
+		_, err := NewWith(false, fake(func(*http.Request) (int, string) { return 200, body })).query(t.Context(), cfg, gateway.QueryRequest{Ref: ref, Refunded: known}, "REQ1")
+		return err
+	}
+	const one = `{"orderId":"r1","amount":20000,"resultCode":0}`
+	for _, c := range []struct {
+		refunds  string
+		known    int64
+		reversed bool
+	}{{one, 0, true}, {one, 20000, false}, {one + "," + one, 20000, true}, {`{"amount":20000,"resultCode":1080}`, 0, false}, {`{"amount":"x"}`, 90000, true}} {
+		if err := ask(c.refunds, c.known); errors.Is(err, gateway.ErrReversed) != c.reversed || (err != nil) != c.reversed {
+			t.Error(c, err)
+		}
+	}
+}

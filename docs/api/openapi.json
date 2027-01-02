@@ -1102,8 +1102,8 @@
   "webhooks": {
     "payment": {
       "post": {
-        "summary": "payment.paid, payment.failed, payment.expired, payment.review, payment.duplicate",
-        "description": "payment.paid: hỏi lại GET /payments/{id} rồi mới giao hàng. payment.paid có thể tới sau failed hoặc expired khi tiền về muộn. payment.review: tiền về nhưng không khớp, đừng giao hàng; kết luận tới sau bằng payment.paid hoặc payment.failed. payment.duplicate: khách trả hai lần, xem duplicate_amount.",
+        "summary": "payment.paid, payment.failed, payment.expired, payment.review, payment.duplicate, payment.disputed",
+        "description": "payment.paid: hỏi lại GET /payments/{id} rồi mới giao hàng. payment.paid có thể tới sau failed hoặc expired khi tiền về muộn. payment.review: tiền về nhưng không khớp, đừng giao hàng; kết luận tới sau bằng payment.paid hoặc payment.failed. payment.duplicate: khách trả hai lần, xem duplicate_amount. payment.disputed: chủ thẻ khiếu nại với ngân hàng, hoặc khiếu nại đổi trạng thái; xem disputes.",
         "parameters": [
           {
             "name": "X-Signature",
@@ -1146,7 +1146,8 @@
                       "payment.failed",
                       "payment.expired",
                       "payment.review",
-                      "payment.duplicate"
+                      "payment.duplicate",
+                      "payment.disputed"
                     ]
                   },
                   "created_at": {
@@ -1173,7 +1174,7 @@
     "refund": {
       "post": {
         "summary": "refund.succeeded, refund.failed",
-        "description": "Một lần hoàn tiền đã có kết quả, kể cả lần hoàn bấm ở trang quản trị. Hỏi lại GET /payments/{id}/refunds rồi mới ghi sổ.",
+        "description": "Một lần hoàn tiền đã có kết quả, kể cả lần bấm ở trang quản trị hay làm trên trang của cổng. refund.failed có thể tới SAU refund.succeeded khi ngân hàng của khách trả tiền lại. Hỏi lại GET /payments/{id}/refunds rồi mới ghi sổ.",
         "parameters": [
           {
             "name": "X-Signature",
@@ -1716,6 +1717,11 @@
             "format": "date-time",
             "description": "Lúc bạn xác nhận đã cộng credit."
           },
+          "credit_returned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tổng số credit phải thu lại vì tiền đã trả lại khách. Khách còn được giữ credit.amount trừ số này."
+          },
           "checkout_url": {
             "type": "string",
             "description": "Chuyển khách tới đây bằng HTTP redirect. Chỉ có khi còn trả được.",
@@ -1749,6 +1755,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Tổng tiền đã trả lại cho khách qua cổng, gồm cả khoản trả trùng. status vẫn là paid."
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dispute"
+            }
           },
           "failure_reason": {
             "type": "string"
@@ -1819,6 +1831,7 @@
           "amount",
           "currency",
           "reason",
+          "origin",
           "created_at",
           "finished_at"
         ],
@@ -1873,6 +1886,20 @@
             "type": "string",
             "description": "Mã hoàn tiền của cổng."
           },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "app",
+              "gateway",
+              "manual"
+            ],
+            "description": "app: gửi qua hệ thống này. gateway: làm trên trang của cổng. manual: người quản trị ghi lại lần hoàn làm ở nơi khác."
+          },
+          "credit_change": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số credit đổi theo lần hoàn này, tính theo quy tắc đã khoá. Âm: thu lại của khách. Dương: trả lại cho khách, vì tiền hoàn đã quay về."
+          },
           "created_at": {
             "type": "string",
             "description": "Lúc tạo.",
@@ -1885,6 +1912,68 @@
             ],
             "format": "date-time",
             "description": "Lúc có kết quả."
+          }
+        }
+      },
+      "Dispute": {
+        "type": "object",
+        "required": [
+          "id",
+          "transaction_ref",
+          "status",
+          "amount",
+          "currency",
+          "reason",
+          "respond_by",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Mã khiếu nại của cổng."
+          },
+          "transaction_ref": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "inquiry",
+              "open",
+              "won",
+              "lost",
+              "closed"
+            ],
+            "description": "inquiry: ngân hàng mới hỏi, chưa rút tiền. open: tiền đang bị giữ chờ phân xử. won: bạn giữ được tiền. lost: tiền đã trả lại khách. closed: khép lại mà không thành khiếu nại."
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Có thể khác tiền tệ của thanh toán."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Lý do do cổng cho."
+          },
+          "respond_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Hạn trả lời trên trang của cổng."
+          },
+          "credit_change": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số credit đổi ở lần đổi trạng thái gần nhất, như ở Refund."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

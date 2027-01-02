@@ -25,6 +25,7 @@ type order struct {
 	secret string
 	status gateway.Status
 	amount int64
+	err    error // lỗi trả về khi hỏi
 }
 
 type Provider struct {
@@ -36,6 +37,7 @@ type Provider struct {
 
 	refunds    map[string]gateway.Status
 	refundMode RefundMode
+	reversals  map[string]*reversals
 
 	Charges int      // số lần bị gọi trừ thẻ, cho test
 	Refunds int      // số lần bị gọi hoàn tiền, cho test
@@ -73,6 +75,7 @@ type payload struct {
 	Currency string         `json:"currency"`
 
 	CardSession string `json:"card_session,omitempty"`
+	Reversal    bool   `json:"reversal,omitempty"`
 }
 
 // Sign tạo body và header webhook, dùng chung cho trang giả lập và test.
@@ -102,7 +105,7 @@ func (*Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (gat
 		return gateway.Result{}, err
 	}
 	return gateway.Result{Ref: b.Ref, ProviderTxnID: b.TxnID, Status: b.Status, Amount: b.Amount,
-		Currency: b.Currency, RawCode: string(b.Status), CardSession: b.CardSession}, nil
+		Currency: b.Currency, RawCode: string(b.Status), CardSession: b.CardSession, Reversal: b.Reversal}, nil
 }
 
 func (*Provider) WebhookReply(o gateway.Outcome) gateway.Reply {
@@ -127,8 +130,18 @@ func (p *Provider) Query(_ context.Context, _ gateway.Config, q gateway.QueryReq
 	if !ok {
 		return gateway.Result{Ref: q.Ref, Status: gateway.StatusNotFound}, nil
 	}
+	if o.err != nil {
+		return gateway.Result{}, o.err
+	}
 	return gateway.Result{Ref: q.Ref, ProviderTxnID: "MOCKTXN-" + q.Ref, Status: o.status, Amount: o.amount,
 		Currency: o.req.Currency, RawCode: string(o.status)}, nil
+}
+
+// FailQuery làm các lần hỏi sau về đơn này trả lỗi.
+func (p *Provider) FailQuery(ref string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.orders[ref].err = err
 }
 
 // SetStatus đặt trạng thái phía cổng mà không gửi webhook.
@@ -145,10 +158,15 @@ var page = template.Must(template.New("").Parse(`<!doctype html><html lang="vi">
 <body style="font-family:system-ui;max-width:26rem;margin:3rem auto;padding:0 1rem">
 <h1>Cổng giả lập</h1><p>Mã {{.Ref}}<br>Số tiền {{.Amount}} {{.Currency}}</p>
 <form method="post" style="display:grid;gap:.6rem">
+{{if .Paid}}<p>Khách đã trả. Giả lập việc xảy ra ở phía cổng:</p>
+<button name="action" value="refund">Người bán hoàn một nửa trên trang của cổng</button>
+<button name="action" value="dispute">Khách khiếu nại với ngân hàng</button>
+<button name="action" value="won">Người bán thắng khiếu nại</button>
+<button name="action" value="lost">Người bán thua khiếu nại</button>{{else}}
 <button name="action" value="paid">Thanh toán thành công</button>
 <button name="action" value="silent">Thành công nhưng không gửi webhook</button>
 <button name="action" value="short">Trả thiếu một nửa</button>
-<button name="action" value="failed">Huỷ thanh toán</button></form>`))
+<button name="action" value="failed">Huỷ thanh toán</button>{{end}}</form>`))
 
 // ServeHTTP phục vụ trang thanh toán giả lập tại /mock/pay/{ref}.
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -172,11 +190,23 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		page.Execute(w, cp.req)
+		page.Execute(w, struct {
+			gateway.PaymentRequest
+			Paid bool
+		}{cp.req, cp.status == gateway.StatusPaid})
 		return
 	}
 	status, amount := gateway.StatusPaid, cp.req.Amount
 	action := r.FormValue("action")
+	if cp.status == gateway.StatusPaid && p.reverse(cp, action) {
+		body, h := SignReversal(cp.secret, ref)
+		if err := p.send(r.Context(), cp.req.NotifyURL, body, h); err != nil {
+			http.Error(w, "gửi webhook lỗi: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
+		return
+	}
 	switch action {
 	case "paid", "silent":
 	case "short":

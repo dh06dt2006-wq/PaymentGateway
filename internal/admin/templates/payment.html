@@ -8,6 +8,10 @@
   <p><strong>Khách trả trùng {{money $p.DuplicateAmount $p.Currency}}.</strong> {{if $p.DuplicateResolvedAt}}Đã ghi nhận hoàn lúc {{time $p.DuplicateResolvedAt}}.{{else}}Tiền đã vào tài khoản của bạn. Mở giao dịch trả trùng bên dưới để hoàn qua cổng. Nếu bạn đã hoàn trên trang của cổng thì đánh dấu ở đây.{{end}}</p>
   {{if and $op (not $p.DuplicateResolvedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/refunded"><button class="plain">Tôi đã hoàn ở nơi khác</button></form>{{end}}
 </section>{{end}}
+{{range $p.Disputes}}<section class="note {{if eq .Status "open" "lost"}}bad{{else if eq .Status "inquiry"}}warn{{else}}ok{{end}}">
+  <p><strong>{{dispute .Status}}: {{money .Amount .Currency}}.</strong> Lý do <code>{{.Reason}}</code>, mã phía cổng <code>{{.ID}}</code>, từ {{time .CreatedAt}}.</p>
+  {{if eq .Status "open" "inquiry"}}<p>{{if .RespondBy}}Trả lời trên trang của cổng trước <strong>{{time .RespondBy}}</strong>, quá hạn là thua. {{end}}{{if eq .Status "open"}}Đừng hoàn thêm cho khách khi chưa có kết quả.{{else}}Hoàn tiền cho khách lúc này thường tránh được khiếu nại và phí phạt.{{end}}</p>{{end}}
+</section>{{end}}
 <dl>
   <dt>Mã thanh toán</dt><dd><code>{{$p.UID}}</code></dd>
   <dt>Mã yêu cầu</dt><dd>{{$p.RequestID}}</dd>
@@ -25,7 +29,7 @@
 </dl>
 {{if $p.Credit}}<h2>Credit</h2>
 <p>{{$p.Credit.Amount}} {{$p.Credit.Unit}}, {{if $p.Credit.RuleID}}khoá theo quy tắc <code>{{$p.Credit.RuleID}}</code>{{else}}do hệ thống của bạn tự tính{{end}}.
-{{if $p.CreditAckedAt}}Đã báo cộng cho khách lúc {{time $p.CreditAckedAt}}.{{else if eq $p.Status "paid"}}Hệ thống của bạn chưa báo đã cộng cho khách.{{end}}</p>
+{{if $p.CreditAckedAt}}Đã báo cộng cho khách lúc {{time $p.CreditAckedAt}}.{{else if eq $p.Status "paid"}}Hệ thống của bạn chưa báo đã cộng cho khách.{{end}}{{if $p.CreditReturned}} Tiền đã trả lại nên phải thu lại <strong>{{$p.CreditReturned}} {{$p.Credit.Unit}}</strong> của khách.{{end}}</p>
 {{if and $op (eq $p.Status "paid") (not $p.CreditAckedAt)}}<form method="post" action="{{$m}}/payments/{{$p.UID}}/ack"><button class="plain">Tôi đã kiểm tra, credit đã được cộng</button></form>{{end}}{{end}}
 <h2>Các lần khách thử trả</h2>
 {{if .Data.Attempts}}<div class="scroll"><table><thead><tr><th>Mã giao dịch</th><th>Trạng thái</th><th>Kênh</th><th>Lý do</th><th>Tạo lúc</th></tr></thead><tbody>
@@ -33,7 +37,7 @@
 </tbody></table></div>{{else}}<p class="empty">Khách chưa chọn cách thanh toán nào.</p>{{end}}
 {{if .Data.Refunds}}<h2>Hoàn tiền</h2>
 <div class="scroll"><table><thead><tr><th>Mã</th><th>Trạng thái</th><th class="right">Số tiền</th><th>Giao dịch</th><th>Tạo lúc</th></tr></thead><tbody>
-{{range .Data.Refunds}}<tr><td><code>{{.ID}}</code></td><td><span class="badge {{.Status}}">{{refundstatus .Status}}</span></td><td class="right">{{money .Amount .Currency}}</td><td><a href="{{$m}}/t/{{.TransactionRef}}"><code>{{.TransactionRef}}</code></a></td><td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}
+{{range .Data.Refunds}}<tr><td><code>{{.ID}}</code></td><td><span class="badge {{.Status}}">{{refundstatus .Status}}</span>{{if ne .Origin "app"}}<br><small>{{origin .Origin}}</small>{{end}}</td><td class="right">{{money .Amount .Currency}}</td><td><a href="{{$m}}/t/{{.TransactionRef}}"><code>{{.TransactionRef}}</code></a></td><td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 {{if eq $p.Status "paid"}}{{if .Can "admin"}}<p><a href="{{$m}}/t/{{$p.PaidRef}}#refund">Hoàn tiền cho khách</a></p>{{end}}{{end}}
 {{end}}

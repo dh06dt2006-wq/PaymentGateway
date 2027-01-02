@@ -15,7 +15,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
-// Hoàn tiền cho khách qua chính cổng đã thu. Khác debit.go, nơi chỉ cộng lại số dư trong hệ thống.
+// Hoàn tiền cho khách qua chính cổng đã thu. Hoàn tiền làm ở nơi khác: xem reversal.go.
 //
 // Quy tắc giữ tiền: mỗi lần hoàn được gửi sang cổng đúng một lần. Mất phản hồi thì tra lại cổng, không bao giờ
 // gửi lại. Khoản chưa rõ kết quả vẫn tính là đã hoàn khi xét số còn hoàn được.
@@ -43,6 +43,8 @@ type GatewayRefund struct {
 	Reason           string     `json:"reason"`
 	FailureReason    string     `json:"failure_reason,omitempty"`
 	ProviderRefundID string     `json:"provider_refund_id,omitempty"`
+	Origin           string     `json:"origin"`                  // app; gateway: làm trên trang của cổng; manual: người quản trị ghi lại
+	CreditChange     int64      `json:"credit_change,omitempty"` // âm: phải thu lại từng ấy credit của khách; dương: trả lại
 	CreatedAt        time.Time  `json:"created_at"`
 	FinishedAt       *time.Time `json:"finished_at"`
 
@@ -51,6 +53,7 @@ type GatewayRefund struct {
 	SentAt    *time.Time `json:"-"`
 
 	id, merchantID, transactionID, channelID int64
+	paymentID                                int64
 	paid                                     int64
 	providerTxnID                            string
 	txCreatedAt                              time.Time
@@ -63,7 +66,7 @@ func (f GatewayRefund) CanClose() bool {
 	if f.SentAt != nil {
 		since = *f.SentAt
 	}
-	return f.Status == "pending" && time.Since(since) >= refundManual
+	return f.Status == "pending" && f.Origin == "app" && time.Since(since) >= refundManual
 }
 
 type GatewayRefundRequest struct {
@@ -74,12 +77,12 @@ type GatewayRefundRequest struct {
 }
 
 const refundSelect = `SELECT f.ref, f.request_id, p.uid, p.request_id, t.ref, f.status, f.amount, f.currency, f.reason, f.failure_reason, f.provider_refund_id,
-	f.created_at, f.finished_at, f.created_by, f.note, f.sent_at, f.id, f.merchant_id, t.id, t.channel_id, t.paid_amount, t.provider_txn_id, t.created_at, coalesce(p.connection_id,0)
+	f.created_at, f.finished_at, f.created_by, f.note, f.sent_at, f.origin, f.credit_change, f.id, f.merchant_id, f.payment_id, t.id, t.channel_id, t.paid_amount, t.provider_txn_id, t.created_at, coalesce(p.connection_id,0)
 	FROM refunds f JOIN payments p ON p.id = f.payment_id JOIN transactions t ON t.id = f.transaction_id `
 
 func scanRefund(row pgx.Row) (f GatewayRefund, err error) {
 	err = row.Scan(&f.ID, &f.RequestID, &f.PaymentID, &f.PaymentRequestID, &f.TransactionRef, &f.Status, &f.Amount, &f.Currency, &f.Reason, &f.FailureReason, &f.ProviderRefundID,
-		&f.CreatedAt, &f.FinishedAt, &f.CreatedBy, &f.Note, &f.SentAt, &f.id, &f.merchantID, &f.transactionID, &f.channelID, &f.paid, &f.providerTxnID, &f.txCreatedAt, &f.connectionID)
+		&f.CreatedAt, &f.FinishedAt, &f.CreatedBy, &f.Note, &f.SentAt, &f.Origin, &f.CreditChange, &f.id, &f.merchantID, &f.paymentID, &f.transactionID, &f.channelID, &f.paid, &f.providerTxnID, &f.txCreatedAt, &f.connectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errf(CodeNotFound, "không có lần hoàn này")
 	}
@@ -102,10 +105,12 @@ func (s *Service) ListRefunds(ctx context.Context, merchantID int64, paymentUID 
 	return s.refunds(ctx, `WHERE f.payment_id=$1`, p.ID)
 }
 
-// Refundable cho biết một giao dịch còn hoàn được bao nhiêu; Blocked khác rỗng là lý do không hoàn được.
+// Refundable cho biết một giao dịch còn bao nhiêu chưa hoàn; Blocked khác rỗng là lý do không hoàn qua cổng được.
+// CanRecord: vẫn ghi lại được lần hoàn đã làm ở nơi khác.
 type Refundable struct {
 	Remaining int64
 	Blocked   string
+	CanRecord bool
 	Refunds   []GatewayRefund
 }
 
@@ -113,47 +118,58 @@ func (s *Service) Refundable(ctx context.Context, t Transaction) (r Refundable, 
 	if r.Refunds, err = s.refunds(ctx, `WHERE f.transaction_id=$1`, t.ID); err != nil {
 		return r, err
 	}
-	r.Remaining, err = s.refundable(ctx, s.db, t.ID)
-	if pe, ok := errors.AsType[*Error](err); ok {
-		r.Blocked, err = pe.Message, nil
+	left, blocked, err := s.refundable(ctx, s.db, t.ID)
+	r.Remaining, r.CanRecord = left, left > 0
+	if blocked != nil {
+		r.Blocked, r.CanRecord = blocked.reason, left > 0 && blocked.outside
 	}
 	return r, err
+}
+
+// block là lý do không hoàn qua cổng được. outside: tiền vẫn có thể đã được hoàn ở nơi khác và ghi lại.
+type block struct {
+	reason  string
+	outside bool
 }
 
 type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// refundable trả số tiền còn hoàn được. Khi tạo lần hoàn, người gọi phải đang giữ khoá dòng giao dịch.
-func (s *Service) refundable(ctx context.Context, q querier, txID int64) (int64, error) {
+// refundable trả số tiền chưa hoàn. Khi tạo lần hoàn, người gọi phải đang giữ khoá dòng giao dịch.
+func (s *Service) refundable(ctx context.Context, q querier, txID int64) (int64, *block, error) {
 	var status, reason, currency, paidCurrency, provider string
 	var paid, used, paymentID int64
-	var closed bool
+	var closed, disputed bool
 	if err := q.QueryRow(ctx, `SELECT t.status, t.failure_reason, t.currency, t.paid_currency, coalesce(t.paid_amount,0), coalesce(t.payment_id,0), c.provider,
-		(SELECT coalesce(sum(amount),0)::bigint FROM refunds WHERE transaction_id=t.id AND status <> 'failed'),
+		(SELECT coalesce(sum(amount),0)::bigint FROM refunds WHERE transaction_id=t.id AND status <> 'failed') + `+lostAmount+`,
+		EXISTS (SELECT 1 FROM disputes WHERE transaction_id=t.id AND status='open'),
 		coalesce(p.duplicate_resolved_at IS NOT NULL AND t.status='paid' AND p.paid_transaction_id IS DISTINCT FROM t.id, false)
 		FROM transactions t JOIN channels c ON c.id=t.channel_id LEFT JOIN payments p ON p.id=t.payment_id WHERE t.id=$1`, txID).
-		Scan(&status, &reason, &currency, &paidCurrency, &paid, &paymentID, &provider, &used, &closed); err != nil {
-		return 0, err
+		Scan(&status, &reason, &currency, &paidCurrency, &paid, &paymentID, &provider, &used, &disputed, &closed); err != nil {
+		return 0, nil, err
 	}
+	left := max(paid-used, 0)
 	switch {
 	case paymentID == 0:
-		return 0, errf(CodeNotRefundable, "khoản nạp số dư không hoàn qua cổng được")
+		return 0, &block{"khoản nạp số dư của bản cũ không hoàn ở đây được", false}, nil
 	case (status != "paid" && reason != reasonRejected) || paid <= 0:
-		return 0, errf(CodeNotRefundable, "chưa thu được tiền nên không có gì để hoàn")
+		return 0, &block{"chưa thu được tiền nên không có gì để hoàn", false}, nil
 	case paidCurrency != currency:
-		return 0, errf(CodeNotRefundable, "cổng báo sai tiền tệ, hãy hoàn trên trang của cổng")
+		return 0, &block{"cổng báo sai tiền tệ, hãy hoàn trên trang của cổng", false}, nil
 	case closed && used < paid:
-		return 0, errf(CodeNotRefundable, "khoản trả trùng này đã được ghi nhận là hoàn rồi")
+		return 0, &block{"khoản trả trùng này đã được ghi nhận là hoàn rồi", false}, nil
+	case disputed: // ngân hàng đang giữ tiền: hoàn nữa là mất hai lần
+		return left, &block{"khách đang khiếu nại khoản này với ngân hàng, hãy chờ kết quả", true}, nil
 	}
 	p, ok := s.providers[provider]
 	if !ok {
-		return 0, fmt.Errorf("cổng %q chưa được đăng ký", provider)
+		return 0, nil, fmt.Errorf("cổng %q chưa được đăng ký", provider)
 	}
 	if _, ok := p.(gateway.Refunder); !ok {
-		return 0, errf(CodeNotRefundable, "%s không có API hoàn tiền, hãy hoàn trên trang của cổng", p.Info().Name)
+		return left, &block{p.Info().Name + " không có API hoàn tiền, hãy hoàn trên trang của cổng rồi ghi lại ở đây", true}, nil
 	}
-	return paid - used, nil
+	return left, nil, nil
 }
 
 // CreateRefund hoàn tiền theo yêu cầu của hệ thống tích hợp. Cùng request_id chỉ hoàn một lần.
@@ -177,6 +193,9 @@ func (s *Service) createRefund(ctx context.Context, c Caller, by audit.Actor, pa
 	}
 	if r.Amount <= 0 || r.Amount > maxAmount {
 		return f, false, errf(CodeInvalid, "amount phải là số nguyên dương")
+	}
+	if strings.HasPrefix(r.RequestID, outsidePrefix) {
+		return f, false, errf(CodeInvalid, "request_id không được bắt đầu bằng %q", outsidePrefix)
 	}
 	now := s.CanCallProviders()
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -208,9 +227,12 @@ func (s *Service) createRefund(ctx context.Context, c Caller, by audit.Actor, pa
 		if !IsCode(err, CodeNotFound) {
 			return err
 		}
-		left, err := s.refundable(ctx, tx, txID)
+		left, blocked, err := s.refundable(ctx, tx, txID)
 		if err != nil {
 			return err
+		}
+		if blocked != nil {
+			return errf(CodeNotRefundable, "%s", blocked.reason)
 		}
 		if r.Amount > left {
 			return errf(CodeRefundOverPaid, "chỉ còn hoàn được %d %s cho khoản này", left, currency)
@@ -366,15 +388,17 @@ func clip(s string) string {
 
 func (s *Service) finishRefund(ctx context.Context, f GatewayRefund, status, reason, providerID, note string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		_, err := finishRefundTx(ctx, tx, f, status, reason, providerID, note)
+		_, err := s.finishRefundTx(ctx, tx, f, status, reason, providerID, note)
 		return err
 	})
 }
 
-// finishRefundTx là nơi duy nhất kết thúc một lần hoàn. Trả false nếu nó đã kết thúc từ trước.
-func finishRefundTx(ctx context.Context, tx pgx.Tx, f GatewayRefund, status, reason, providerID, note string) (bool, error) {
+// finishRefundTx là nơi duy nhất đổi kết quả một lần hoàn. Trả false nếu không có gì thay đổi. Kết quả đã chốt chỉ đổi
+// trong hai trường hợp: ngân hàng trả lại tiền đã hoàn, và cổng cho thấy đã hoàn dù trước đó kết luận là không.
+func (s *Service) finishRefundTx(ctx context.Context, tx pgx.Tx, f GatewayRefund, status, reason, providerID, note string) (bool, error) {
 	tag, err := tx.Exec(ctx, `UPDATE refunds SET status=$2, failure_reason=$3, provider_refund_id=CASE WHEN $4 = '' THEN provider_refund_id ELSE $4 END,
-		note=$5, finished_at=now() WHERE id=$1 AND status='pending'`, f.id, status, reason, providerID, note)
+		note=$5, finished_at=now() WHERE id=$1 AND (status='pending' OR (status='succeeded' AND $2='failed' AND origin <> 'manual')
+		OR (status='failed' AND $2='succeeded' AND failure_reason IN ('not_received','closed_by_admin')))`, f.id, status, reason, providerID, note)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
@@ -384,6 +408,17 @@ func finishRefundTx(ctx context.Context, tx pgx.Tx, f GatewayRefund, status, rea
 			JOIN transactions t ON t.id=f.transaction_id WHERE f.payment_id=p.id AND f.status='succeeded' AND t.status='paid' AND t.id IS DISTINCT FROM p.paid_transaction_id)`, f.id); err != nil {
 			return false, err
 		}
+	} else if f.Status == "succeeded" { // tiền quay về merchant: khoản trả trùng lại phải nhắc
+		if _, err := tx.Exec(ctx, `UPDATE payments p SET duplicate_resolved_at=NULL FROM refunds f WHERE f.id=$1 AND p.id=f.payment_id AND p.duplicate_amount > 0 AND f.transaction_id IS DISTINCT FROM p.paid_transaction_id`, f.id); err != nil {
+			return false, err
+		}
+	}
+	change, err := returnCredit(ctx, tx, f.paymentID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refunds SET credit_change=$2 WHERE id=$1`, f.id, change); err != nil {
+		return false, err
 	}
 	if f, err = scanRefund(tx.QueryRow(ctx, refundSelect+`WHERE f.id=$1`, f.id)); err != nil {
 		return false, err
@@ -408,7 +443,7 @@ func (s *Service) CloseRefund(ctx context.Context, by audit.Actor, merchantID in
 		if !succeeded {
 			status, reason = "failed", "closed_by_admin"
 		}
-		ok, err := finishRefundTx(ctx, tx, f, status, reason, "", note)
+		ok, err := s.finishRefundTx(ctx, tx, f, status, reason, "", note)
 		if err != nil {
 			return err
 		}
@@ -437,7 +472,9 @@ func (s *Service) RunRefunds(ctx context.Context) (int, error) {
 		}
 		ctx := store.Merchant(ctx, j.MerchantID)
 		f, err := scanRefund(s.db.QueryRow(ctx, refundSelect+`WHERE f.id=$1`, j.ID))
-		if err == nil && f.SentAt == nil {
+		if err == nil && f.Origin != "app" {
+			err = s.recheckOutside(ctx, f)
+		} else if err == nil && f.SentAt == nil {
 			err = s.sendRefund(ctx, j.ID)
 		} else if err == nil {
 			err = s.checkRefund(ctx, f)

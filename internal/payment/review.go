@@ -13,9 +13,9 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway"
 )
 
-// CanSync: giao dịch chưa chốt thì còn hỏi lại cổng được.
+// CanSync: giao dịch chưa chốt thì hỏi lại kết quả, đã thu thì hỏi xem có bị hoàn hay khiếu nại không.
 func (t Transaction) CanSync() bool {
-	return t.Status == "pending" || t.Status == "expired" || t.Status == "review" || (t.Status == "failed" && t.FailureReason != reasonRejected)
+	return t.Status != "failed" || t.FailureReason != reasonRejected
 }
 
 // CanApprove: chỉ duyệt cộng khi cổng báo số tiền dương, đúng tiền tệ.
@@ -42,6 +42,9 @@ func (s *Service) SyncNow(ctx context.Context, by audit.Actor, merchantID int64,
 	}
 	if err := s.sync(ctx, t, "admin:"+by.Name); err != nil {
 		s.log.Warn("đồng bộ thủ công lỗi", "ref", ref, "err", err)
+		if errors.Is(err, gateway.ErrReversed) {
+			return t, errf(CodeInvalid, "cổng báo khoản này đã được hoàn ở nơi khác; xem trên trang của cổng rồi ghi lại ở trang giao dịch")
+		}
 		return t, errf(CodeProvider, "không hỏi được cổng, giao dịch giữ nguyên")
 	}
 	return s.GetTransaction(ctx, merchantID, ref)

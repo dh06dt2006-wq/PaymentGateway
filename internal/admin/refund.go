@@ -13,6 +13,7 @@ type gatewayRefundData struct {
 	T                         payment.Transaction
 	R                         payment.Refundable
 	RequestID, Amount, Reason string
+	Outside                   bool // đang ghi lại lần hoàn đã làm ở nơi khác
 }
 
 func (u *ui) gatewayRefundForm(w http.ResponseWriter, r *http.Request, p page) {
@@ -54,6 +55,24 @@ func (u *ui) gatewayRefund(w http.ResponseWriter, r *http.Request, p page) {
 		return
 	}
 	done(w, r, p.base()+"/t/"+ref, "refund_sent")
+}
+
+// outsideRefund ghi lại lần hoàn đã làm trên trang của cổng hoặc bằng chuyển khoản.
+func (u *ui) outsideRefund(w http.ResponseWriter, r *http.Request, p page) {
+	ref := r.PathValue("ref")
+	d := gatewayRefundData{RequestID: r.PostFormValue("request_id"), Amount: strings.TrimSpace(r.PostFormValue("amount")), Reason: r.PostFormValue("reason"), Outside: true}
+	amount, _ := strconv.ParseInt(d.Amount, 10, 64)
+	if err := u.svc.RecordRefund(r.Context(), p.User.Actor(), p.Merchant.ID, ref, d.RequestID, amount, d.Reason); err != nil {
+		msg, ok := userError(err)
+		if !ok || payment.IsCode(err, payment.CodeNotFound) {
+			u.fail(w, r, p, err)
+			return
+		}
+		p.Err = msg
+		u.showGatewayRefund(w, r, p, d)
+		return
+	}
+	done(w, r, p.base()+"/t/"+ref, "saved")
 }
 
 func (u *ui) closeRefund(w http.ResponseWriter, r *http.Request, p page) {

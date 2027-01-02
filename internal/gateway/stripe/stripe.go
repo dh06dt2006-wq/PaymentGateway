@@ -61,7 +61,7 @@ func (p *Provider) Info() gateway.Info {
 		Code: "stripe", Name: "Stripe", Currencies: []string{"VND", "USD"},
 		Fields: []gateway.Field{
 			{Key: "secret_key", Label: "Secret key", Secret: true, Required: true, Check: p.checkKey,
-				Help: "Bắt đầu bằng sk_ hoặc rk_. Khoá rk_ cần quyền ghi Checkout Sessions; để lưu thẻ và tự nạp, thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents; để hoàn tiền, thêm quyền ghi Refunds."},
+				Help: "Bắt đầu bằng sk_ hoặc rk_. Khoá rk_ cần quyền ghi Checkout Sessions; để lưu thẻ và trừ định kỳ, thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents; để hoàn tiền, thêm quyền ghi Refunds; để biết khách khiếu nại, thêm quyền đọc Disputes."},
 			// Stripe chỉ cấp khoá này sau khi đã có URL webhook, tức là sau khi kênh được tạo.
 			{Key: "webhook_secret", Label: "Webhook signing secret", Secret: true, Check: checkWebhookSecret,
 				Help: "Bắt đầu bằng whsec_. Tạo kênh trước, khai báo URL webhook với Stripe rồi quay lại nhập. Chưa có khoá này thì kênh chưa nhận thanh toán."},
@@ -199,13 +199,26 @@ func (p *Provider) ParseWebhook(cfg gateway.Config, r gateway.WebhookRequest) (g
 	if err := json.Unmarshal(r.Body, &e); err != nil {
 		return gateway.Result{}, err
 	}
-	switch e.Type {
-	case "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "checkout.session.expired":
+	switch {
+	case reversalEvents[e.Type]:
+	case e.Type == "checkout.session.completed", e.Type == "checkout.session.async_payment_succeeded", e.Type == "checkout.session.async_payment_failed", e.Type == "checkout.session.expired":
 	default:
 		return gateway.Result{}, gateway.ErrIgnored
 	}
 	if e.Livemode != live(cfg.Get("secret_key")) {
 		return gateway.Result{}, errors.New("sự kiện Stripe khác môi trường (thử/thật) với khoá của kênh")
+	}
+	if reversalEvents[e.Type] {
+		var o struct {
+			PaymentIntent string `json:"payment_intent"`
+		}
+		if err := json.Unmarshal(e.Data.Object, &o); err != nil {
+			return gateway.Result{}, err
+		}
+		if !intentRE.MatchString(o.PaymentIntent) { // thu qua cách khác, không phải của hệ thống này
+			return gateway.Result{}, gateway.ErrIgnored
+		}
+		return gateway.Result{ProviderTxnID: o.PaymentIntent, Reversal: true}, nil
 	}
 	var s session
 	if err := json.Unmarshal(e.Data.Object, &s); err != nil {
