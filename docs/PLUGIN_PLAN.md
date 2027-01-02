@@ -250,7 +250,7 @@ WHMCS cần giấy phép nên CI chạy module trên một WHMCS giả dựng th
 | 7.3 **Đã làm** | Xếp kênh đang hỏng xuống cuối | Kèm ghi chú cho khách. Không ẩn hẳn, để đoán sai cũng không làm khách hết cách trả | Nhỏ |
 | 7.4 **Đã viết**, chưa thử bằng tài khoản có hợp đồng | Trừ tiền định kỳ qua ví MoMo, ZaloPay | Cần hợp đồng riêng với từng ví. Phần MoMo viết theo nội dung tài liệu chính thức lấy qua công cụ tìm kiếm, vì trang của họ không mở được từ môi trường soạn thảo | Lớn |
 
-**Xong khi:** mỗi cổng mới trả được một khoản ở môi trường thử thật, không chỉ máy chủ giả.
+**Xong khi:** mỗi cổng mới trả được một khoản ở môi trường thử thật, không chỉ máy chủ giả. **Chưa đạt:** cần tài khoản thử đứng tên chủ dự án ở SePay, PayPal và MoMo.
 
 ### P8. Bản trung tâm tự phục vụ
 
@@ -265,7 +265,7 @@ Chỉ bắt đầu khi đã có kết quả kiểm thử xâm nhập và ý ki�
 
 Phần mềm đã xong, nhưng 8.2 và 8.3 tắt sẵn: chưa có kết quả kiểm thử xâm nhập và ý kiến pháp lý thì chưa mở.
 
-**Xong khi:** người lạ tự đăng ký, nối website và nhận khoản đầu tiên mà không cần ai giúp; merchant mới không dùng được để lừa đảo hàng loạt.
+**Xong khi:** người lạ tự đăng ký, nối website và nhận khoản đầu tiên mà không cần ai giúp; merchant mới không dùng được để lừa đảo hàng loạt. **Đạt trong bài thử tự động** với cổng giả lập (`TestStrangerFirstPayment`, `TestSignupFlood`, `TestSignupRefusals`); chưa có người lạ thật nào dùng, vì 8.2 còn tắt.
 
 ### Chưa đưa vào
 

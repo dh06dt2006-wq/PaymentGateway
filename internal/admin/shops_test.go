@@ -65,7 +65,8 @@ func (e *env) openShop(email, shop string) *browser {
 	return b
 }
 
-// P8 "xong khi": người lạ tự đăng ký, cấu hình cổng, nhận khoản đầu tiên mà không ai giúp; nhưng hạn mức thấp.
+// Người lạ tự đăng ký rồi cấu hình cổng mà không ai giúp, nhưng hạn mức thấp cho tới khi được duyệt. Đường đi tới khoản
+// đầu tiên: TestStrangerFirstPayment.
 func TestStrangerOpensShop(t *testing.T) {
 	e := central(t, 5)
 	if _, body := e.stranger().get("/admin/login"); !strings.Contains(body, "/admin/signup") || !strings.Contains(body, "/admin/forgot") {
