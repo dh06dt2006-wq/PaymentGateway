@@ -2,6 +2,7 @@
 {{define "main"}}
 {{$m := printf "/admin/m/%s" .Merchant.Code}}{{$b := printf "%s/payments" $m}}{{$d := .Data}}
 <h1>Thanh toán</h1>
+{{if .Merchant.Pending}}<p class="note">Cửa hàng chưa được duyệt nên hạn mức còn thấp và khách thấy lời nhắc trên trang thanh toán. <a href="{{$m}}/plan">Xem hạn mức và xin duyệt</a>.</p>{{end}}
 {{range $d.Incidents}}<p class="note bad"><strong>{{.Title}}.</strong> {{.Detail}}</p>{{end}}
 {{if $d.Summary.Review}}<p class="note warn"><a href="{{$m}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
 {{if $d.Attention.Disputes}}<p class="note bad"><a href="{{$b}}?issue=dispute">{{$d.Attention.Disputes}} khoản bị khách khiếu nại</a>. Trả lời trên trang của cổng trước hạn, nếu không bạn mất tiền.</p>{{end}}
@@ -9,6 +10,14 @@
 {{if $d.Attention.Refunds}}<p class="note warn"><a href="{{$b}}?issue=refund">{{$d.Attention.Refunds}} lần hoàn tiền chưa có kết quả sau một ngày</a>. Xem trên trang của cổng rồi kết luận ở trang giao dịch.</p>{{end}}
 {{if $d.Attention.Unacked}}<p class="note warn"><a href="{{$b}}?issue=credit">{{$d.Attention.Unacked}} khoản đã trả tiền nhưng hệ thống của bạn chưa báo đã cộng credit</a> sau 15 phút.</p>{{end}}
 {{if $d.DeadHooks}}<p class="note bad"><a href="{{$m}}/webhook?dead=1">{{$d.DeadHooks}} webhook không gửi được</a> về hệ thống của bạn sau nhiều lần thử.</p>{{end}}
+{{with $d.Setup}}
+<p>Chưa có khoản thanh toán nào. Ba bước để nhận khoản đầu tiên:</p>
+<ol class="steps">
+  <li>{{if .Channel}}<span class="badge paid">Xong</span> {{end}}<a href="{{$m}}/channels">Thêm kênh thanh toán</a>: nhập khoá mà cổng (VNPAY, MoMo, Stripe…) cấp cho bạn.</li>
+  <li>{{if .Connected}}<span class="badge paid">Xong</span> {{end}}<a href="{{$m}}/integration">Nối website</a>: cài plugin WooCommerce hoặc WHMCS rồi bấm Kết nối. Chưa có website thì <a href="{{$m}}/links">tạo link thanh toán</a> gửi cho khách.</li>
+  <li>Tự trả thử một khoản nhỏ. Khoản đó hiện ở trang này.</li>
+</ol>
+{{else}}
 <p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Amount .Currency}}</strong>{{end}}.</p>
 <form method="get" action="{{$b}}" class="row filter">
   <label>Tìm mã hoặc khách <input name="q" value="{{$d.Q}}"></label>
@@ -36,4 +45,5 @@
 </tr>{{end}}</tbody></table></div>
 <p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}</p>
 {{else}}<p class="empty">Không có khoản thanh toán nào khớp bộ lọc. Hệ thống của bạn tạo khoản thanh toán qua API <code>POST /api/v1/payments</code>.</p>{{end}}
+{{end}}
 {{end}}

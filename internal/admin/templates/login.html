@@ -7,4 +7,6 @@
   <input type="hidden" name="next" value="{{.Data.Next}}">
   <div><button>Đăng nhập</button></div>
 </form>
+{{if .Data.Forgot}}<p><a href="/admin/forgot">Quên mật khẩu</a></p>{{end}}
+{{if .Data.Signup}}<p>Chưa có tài khoản? <a href="/admin/signup">Mở cửa hàng</a></p>{{end}}
 {{end}}

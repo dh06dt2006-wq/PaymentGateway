@@ -340,12 +340,15 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 				return err
 			}
 		}
-		return tx.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
+		if err := tx.QueryRow(ctx, `INSERT INTO payments (merchant_id, api_key_id, uid, request_id, request_hash, account_ref, amount, currency, description,
 			return_url, channel, card_id, autopay_id, credit_amount, credit_unit, credit_rule_id, expires_at, created_at, flow, link_id, connection_id)
 		VALUES ($1,nullif($2::bigint,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12::bigint,0),nullif($13::bigint,0),$14,$15,nullif($16::bigint,0),$17,$18,$19,nullif($20::bigint,0),nullif($21::bigint,0))
 		ON CONFLICT ON CONSTRAINT payments_request_key DO NOTHING RETURNING id`,
 			caller.MerchantID, caller.APIKeyID, uid, r.RequestID, hash[:], r.AccountRef, r.Amount, r.Currency, r.Description,
-			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID, caller.ConnectionID).Scan(&id)
+			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID, caller.ConnectionID).Scan(&id); err != nil {
+			return err
+		}
+		return planLimit(ctx, tx, caller.MerchantID, r.Currency, r.Amount)
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // yêu cầu cùng request_id vừa thắng
 		p, err = s.samePayment(ctx, caller, r.RequestID, hash[:])
@@ -578,6 +581,7 @@ type Checkout struct {
 	Waiting  string         // mã lần thử đang chờ cổng xác nhận, rỗng nếu không có
 	Failed   bool           // lần thử gần nhất thất bại
 	EmbedOn  []string       // các tên miền được nhúng trang này, rỗng là không cho nhúng
+	NewShop  string         // tên miền merchant chưa duyệt đã khai, rỗng nếu đã duyệt
 }
 
 func (c Checkout) Open() bool { return c.Status == "pending" && time.Now().Before(c.ExpiresAt) }
@@ -592,7 +596,7 @@ func (s *Service) Checkout(ctx context.Context, uid string) (c Checkout, err err
 	if c.Flow != FlowHosted {
 		return c, errf(CodeNotFound, "thanh toán này không cần khách thao tác")
 	}
-	if err := s.db.QueryRow(ctx, `SELECT CASE WHEN embed_enabled THEN return_origins ELSE '{}' END FROM merchants WHERE id=$1`, c.MerchantID).Scan(&c.EmbedOn); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT CASE WHEN embed_enabled THEN return_origins ELSE '{}' END, CASE WHEN approved_at IS NULL THEN replace(website,'https://','') ELSE '' END FROM merchants WHERE id=$1`, c.MerchantID).Scan(&c.EmbedOn, &c.NewShop); err != nil {
 		return c, err
 	}
 	ts, err := s.Attempts(ctx, c.ID)

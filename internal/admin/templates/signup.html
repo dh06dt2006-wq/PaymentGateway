@@ -1,0 +1,18 @@
+{{define "title"}}Mở cửa hàng{{end}}
+{{define "main"}}
+<h1>Mở cửa hàng</h1>
+{{if .Data.Sent}}
+<p class="note ok" role="status">Đã gửi thư tới <strong>{{.Data.Email}}</strong>. Mở link trong thư để đặt mật khẩu và hoàn tất. Link dùng được trong 24 giờ.</p>
+<p class="hint">Không thấy thư sau vài phút thì xem mục thư rác, hoặc <a href="/admin/signup">đăng ký lại</a>.</p>
+{{else}}
+<p>Tiền khách trả vào thẳng tài khoản của bạn ở cổng thanh toán. Dịch vụ này không giữ tiền.</p>
+<form method="post" action="/admin/signup" class="stack">
+  <label>Email của bạn <input type="email" name="email" value="{{.Data.Email}}" autocomplete="email" required></label>
+  <label>Tên khách thấy trên trang thanh toán <input name="shop" value="{{.Data.Shop}}" maxlength="80" required></label>
+  <label>Website <input type="url" name="website" value="{{.Data.Website}}" placeholder="https://cuahang.vn" required><small>Khách thấy tên miền này trên trang thanh toán cho tới khi cửa hàng được duyệt.</small></label>
+  <label class="check"><input type="checkbox" name="terms" value="1" required> <span>Tôi đồng ý với <a href="{{.Data.TermsURL}}" target="_blank" rel="noopener">điều khoản</a></span></label>
+  <div><button>Gửi link xác minh</button></div>
+</form>
+<p>Đã có tài khoản? <a href="/admin/login">Đăng nhập</a></p>
+{{end}}
+{{end}}

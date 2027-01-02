@@ -70,6 +70,8 @@ func (s *server) openLink(w http.ResponseWriter, r *http.Request) {
 		switch pe.Code {
 		case payment.CodeInvalid, payment.CodeOutOfRange:
 			v.Err = "Chưa hợp lệ: " + pe.Message + "."
+		case payment.CodePlan:
+			v.Err = "Cửa hàng chưa nhận thêm được khoản này hôm nay. Hãy liên hệ cửa hàng."
 		}
 	} else {
 		s.log.Error("mở link thanh toán lỗi", "link", id, "err", err)

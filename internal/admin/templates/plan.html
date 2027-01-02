@@ -1,0 +1,14 @@
+{{define "title"}}Gói và hạn mức{{end}}
+{{define "main"}}{{$b := printf "/admin/m/%s/plan" .Merchant.Code}}{{$d := .Data}}
+<h1>Gói và hạn mức</h1>
+{{template "limits" $d}}
+{{if not $d.ApprovedAt}}
+<h2>Xin duyệt</h2>
+{{if $d.ReviewRequestedAt}}<p class="note">Đã gửi lúc {{time $d.ReviewRequestedAt}}, đang chờ người vận hành xem. Bạn vẫn nhận thanh toán bình thường trong hạn mức trên.</p>
+{{else}}<p>Được duyệt thì hạn mức tăng theo gói và khách không còn thấy lời nhắc cửa hàng mới. Bạn vẫn nhận thanh toán ngay bây giờ, không phải chờ.</p>{{end}}
+{{if .Can "admin"}}<form method="post" action="{{$b}}/review" class="stack">
+  <label>Bạn bán gì, từ bao giờ, khách thường trả bao nhiêu mỗi đơn? <textarea name="note" rows="4" minlength="20" maxlength="1000" required>{{or $d.Note $d.ReviewNote}}</textarea></label>
+  <div><button>{{if $d.ReviewRequestedAt}}Gửi lại{{else}}Xin duyệt{{end}}</button></div>
+</form>{{end}}
+{{end}}
+{{end}}

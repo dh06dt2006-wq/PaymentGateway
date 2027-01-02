@@ -92,6 +92,8 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `TRUSTED_PROXIES` | | Dải IP của reverse proxy, ví dụ `10.0.0.0/8`. **Cần đặt khi chạy sau proxy**, nếu không mọi khách trông như cùng một IP |
 | `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm và sự cố. Bỏ trống là không gửi |
+| `SIGNUP_TERMS_URL` | | Địa chỉ https của bản điều khoản. Đặt thì **người lạ tự mở được cửa hàng**, xem [Cho người lạ tự đăng ký](#cho-người-lạ-tự-đăng-ký). Cần `SMTP_URL` |
+| `SIGNUP_DAILY_MAX` | | Số cửa hàng mới nhận mỗi ngày, mặc định 20 |
 | `METRICS_TOKEN` | | Ít nhất 16 ký tự; đặt thì mở `/metrics`, xem [Giám sát](#giám-sát) |
 | `ROLE` | | `all` (mặc định), `public`, `admin` hoặc `worker`, xem [Chạy nhiều bản](#chạy-nhiều-bản) |
 | `REPLICAS` | | Số bản nhận khách, mặc định 1. Mỗi bản cho qua một phần tương ứng của giới hạn tốc độ |
@@ -154,10 +156,23 @@ Merchant mất hết tài khoản quản trị: người có quyền trên máy 
 ### Đăng nhập và thao tác nhạy cảm
 
 - Mọi tài khoản phải bật xác thực hai bước. Mất điện thoại thì dùng mã dự phòng, nhờ quản trị nền tảng gỡ, hoặc chạy `bin/server reset-2fa -email …`.
+- Quên mật khẩu: bấm **Quên mật khẩu** ở trang đăng nhập để nhận link đặt lại (cần `SMTP_URL`). Vẫn cần mã hai bước hoặc passkey để vào.
 - Nên thêm **passkey** (bấm vào email của bạn ở góc phải): đăng nhập bằng vân tay, khuôn mặt hoặc mã mở khoá máy. Trang giả lấy được mật khẩu và mã 6 số nhưng không lấy được passkey, nên tài khoản có passkey thì mã 6 số không đăng nhập được nữa. Mất thiết bị thì dùng mã dự phòng. Cần `ADMIN_URL` là https với tên miền; đổi tên miền thì phải thêm lại passkey.
 - Sửa key cổng, tạo API key, đổi webhook, tên miền, thành viên, duyệt lệch tiền và hoàn tiền phải nhập lại mã nếu lần nhập trước đã quá 10 phút (30 phút với form đang điền dở).
 - Có `SMTP_URL` thì người có vai trò Quản trị của merchant nhận email khi các mục trên thay đổi; chủ tài khoản nhận email khi mật khẩu, passkey hoặc xác thực hai bước thay đổi.
 - Sai mật khẩu hoặc sai mã 10 lần trong 15 phút thì bị chặn. Giới hạn này đếm chung cho mọi bản đang chạy.
+
+### Cho người lạ tự đăng ký
+
+Mặc định tắt: chỉ người vận hành tạo được merchant. Đặt `SIGNUP_TERMS_URL` (và `SMTP_URL`) thì trang đăng nhập có thêm nút **Mở cửa hàng**. Chỉ bật khi đã có ý kiến pháp lý và kết quả kiểm thử xâm nhập, vì từ đó ai cũng vào được.
+
+- Người đăng ký nhập email, tên cửa hàng, website và đồng ý điều khoản; mở link trong email để đặt mật khẩu, rồi bật xác thực hai bước. Đăng nhập xong là thêm kênh và nhận thanh toán được ngay.
+- Cửa hàng mới theo gói **Chờ duyệt**: 2.000.000 ₫ (80 USD) mỗi khoản, 10.000.000 ₫ (400 USD) mỗi ngày, 100 khoản mỗi tháng. Trang thanh toán nhắc khách rằng cửa hàng chưa được xác minh, kèm website đã đăng ký và chỗ báo lừa đảo.
+- Ba người khác nhau báo trong 30 ngày thì cửa hàng chưa duyệt tự khoá. Người vận hành nhận email cho từng lời báo.
+- Chủ cửa hàng xin duyệt ở tab **Gói**. Người vận hành xem ở trang Merchant → **Xem**, mở website kiểm tra rồi bấm **Duyệt cửa hàng**. Duyệt xong thì sang gói Miễn phí: 10.000.000 ₫ (400 USD) mỗi khoản, 50.000.000 ₫ (2.000 USD) mỗi ngày, 300 khoản mỗi tháng.
+- Chống mở hàng loạt: một hộp thư mở được một cửa hàng (kể cả viết kiểu `ten+1@`), một người chỉ có một cửa hàng chờ duyệt, cả hệ thống nhận tối đa `SIGNUP_DAILY_MAX` cửa hàng mỗi ngày.
+
+Merchant do người vận hành tạo không có hạn mức.
 
 ## API key
 

@@ -80,6 +80,9 @@ const passwordLinkTTL = 24 * time.Hour
 // UseLinks bật gửi link tự đặt mật khẩu qua email; adminURL là địa chỉ trang quản trị.
 func (s *Service) UseLinks(adminURL string) { s.linkBase = adminURL }
 
+// Links cho biết máy chủ gửi được link đặt mật khẩu hay không.
+func (s *Service) Links() bool { return s.linkBase != "" }
+
 // sendLink vô hiệu mật khẩu đang có và gửi link đặt mật khẩu mới cho chính chủ.
 func (s *Service) sendLink(ctx context.Context, tx pgx.Tx, id int64, email string) error {
 	token := rand.Text() + rand.Text()

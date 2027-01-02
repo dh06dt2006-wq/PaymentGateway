@@ -16,6 +16,9 @@
   {{if .Description}}<p class="desc">{{.Description}}</p>{{end}}
 </header>
 {{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
+{{if .Reported}}<p class="note ok" role="status"><strong>Đã nhận lời báo.</strong> Đừng trả khoản này nếu bạn nghi ngờ. Cảm ơn bạn.</p>
+{{else if and .NewShop .Open}}<div class="note warn"><strong>Cửa hàng mới, chưa được xác minh.</strong> Chỉ trả nếu bạn đang mua hàng ở <strong>{{.NewShop}}</strong>.
+<details><summary>Báo lừa đảo</summary><form method="post" action="/pay/{{.UID}}/report{{.Query}}"><label>Chuyện gì đã xảy ra? <textarea name="note" maxlength="500" rows="3"></textarea></label><button class="plain">Gửi lời báo</button></form></details></div>{{end}}
 {{if eq .Status "paid"}}<p class="note ok" role="status"><strong>Đã thanh toán.</strong> Bạn có thể đóng trang này hoặc quay về {{.MerchantName}}.</p>
 {{else if eq .Status "review"}}<p class="note" role="status"><strong>Đang kiểm tra.</strong> Số tiền nhận được khác số tiền cần trả. {{.MerchantName}} sẽ xem lại, bạn không cần trả thêm.</p>
 {{else if not .Open}}<p class="note bad" role="status"><strong>Không thanh toán được nữa.</strong> Yêu cầu này đã hết hạn hoặc bị từ chối. Hãy quay về {{.MerchantName}} để tạo lại.</p>

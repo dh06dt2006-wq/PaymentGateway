@@ -1,0 +1,21 @@
+{{define "title"}}{{.Data.Name}}{{end}}
+{{define "main"}}{{$d := .Data}}
+<h1>{{$d.Name}} {{if not $d.Enabled}}<span class="badge failed">Đã khoá</span>{{else if not $d.ApprovedAt}}<span class="badge review">Chưa duyệt</span>{{end}}</h1>
+<dl>
+  <dt>Mã</dt><dd><code>{{$d.Code}}</code></dd>
+  {{if $d.Website}}<dt>Website</dt><dd><a href="{{$d.Website}}" target="_blank" rel="noopener noreferrer">{{$d.Website}}</a></dd>{{end}}
+  <dt>Mở lúc</dt><dd>{{time $d.CreatedAt}}</dd>
+  {{if $d.TermsAcceptedAt}}<dt>Điều khoản</dt><dd>Đồng ý lúc {{time $d.TermsAcceptedAt}}: {{$d.TermsURL}}</dd>{{end}}
+  <dt>Thành viên</dt><dd>{{range $d.Owners}}{{.Email}} ({{role .Role}})<br>{{else}}Chưa có ai{{end}}</dd>
+</dl>
+{{if $d.ReviewNote}}<h2>Lời giới thiệu</h2><pre>{{$d.ReviewNote}}</pre>{{end}}
+{{if not $d.ApprovedAt}}<form method="post" action="/admin/shops/{{$d.Code}}/approve" class="row"><button>Duyệt cửa hàng</button></form>
+<p class="hint">Hãy mở website, xem đúng là của họ và đang bán thứ hợp pháp. Duyệt xong thì hạn mức theo gói và khách không còn thấy lời nhắc.</p>{{end}}
+<h2>Khách báo lừa đảo</h2>
+{{if $d.Reports}}<div class="scroll"><table><thead><tr><th>Lúc</th><th>Thanh toán</th><th>Nội dung</th></tr></thead>
+<tbody>{{range $d.Reports}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.PaymentUID}}</code></td><td class="wrap">{{.Note}}</td></tr>{{end}}</tbody></table></div>
+<p class="hint">Cửa hàng chưa duyệt bị 3 người khác nhau báo trong 30 ngày thì tự khoá. Mở lại ở trang Merchant.</p>
+{{else}}<p class="empty">Chưa có lời báo nào.</p>{{end}}
+<h2>Gói và hạn mức</h2>
+{{template "limits" $d}}
+{{end}}

@@ -32,6 +32,7 @@ type Config struct {
 	Mail                 *mail.Config   // nil: không gửi email
 	Role                 Role           // phần việc của tiến trình này
 	Limits               Limits
+	Signup               Signup
 	MetricsToken         string        // rỗng: không mở /metrics
 	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
@@ -48,6 +49,36 @@ const (
 
 // Is cho biết tiến trình này có đảm nhận phần việc part không.
 func (r Role) Is(part Role) bool { return r == RoleAll || r == part }
+
+// Signup cho người lạ tự mở cửa hàng. TermsURL rỗng là tắt.
+type Signup struct {
+	TermsURL string
+	DailyMax int
+}
+
+// loadSignup: SIGNUP_TERMS_URL vừa bật tính năng vừa là bản điều khoản người đăng ký phải chấp nhận, nên không thể mở
+// cửa mà quên điều khoản.
+func (c *Config) loadSignup() error {
+	raw := os.Getenv("SIGNUP_TERMS_URL")
+	if raw == "" {
+		return nil
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("SIGNUP_TERMS_URL phải là địa chỉ https của bản điều khoản")
+	}
+	if c.Mail == nil && c.Role.Is(RoleAdmin) {
+		return errors.New("SIGNUP_TERMS_URL cần SMTP_URL để xác minh email")
+	}
+	c.Signup = Signup{TermsURL: raw, DailyMax: 20}
+	if v := os.Getenv("SIGNUP_DAILY_MAX"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10_000 {
+			return errors.New("SIGNUP_DAILY_MAX phải từ 1 đến 10000")
+		}
+		c.Signup.DailyMax = n
+	}
+	return nil
+}
 
 // Limits là số yêu cầu mỗi giây cho cả hệ thống. Mỗi bản chỉ cho qua phần của mình.
 type Limits struct{ PerIP, PerKey, PerMerchant, Replicas float64 }
@@ -144,6 +175,9 @@ func Load() (Config, error) {
 	var merr error
 	if c.Mail, merr = mail.ParseURL(secrets["SMTP_URL"], os.Getenv("MAIL_FROM")); merr != nil {
 		return c, merr
+	}
+	if err := c.loadSignup(); err != nil {
+		return c, err
 	}
 	c.ReconAt = time.Hour
 	switch v := os.Getenv("RECON_DAILY_AT"); v {

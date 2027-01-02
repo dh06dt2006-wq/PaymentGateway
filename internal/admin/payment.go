@@ -21,6 +21,7 @@ type paymentsData struct {
 	Q, Status      string
 	Issue          string
 	First, NextURL string
+	Setup          *payment.Setup // khác nil: chưa có khoản nào, hiện các bước bắt đầu
 }
 
 func (u *ui) payments(w http.ResponseWriter, r *http.Request, p page) {
@@ -37,6 +38,10 @@ func (u *ui) payments(w http.ResponseWriter, r *http.Request, p page) {
 	}
 	if err == nil {
 		d.Incidents, err = ops.Incidents(ctx, u.db, p.Merchant.ID, 0)
+	}
+	if err == nil && len(d.Items) == 0 && r.URL.RawQuery == "" && p.Can("admin") {
+		d.Setup = new(payment.Setup)
+		*d.Setup, err = u.svc.Setup(ctx, p.Merchant.ID)
 	}
 	if err == nil && p.Can("operator") {
 		d.DeadHooks, err = u.hooks.DeadCount(ctx, p.Merchant.ID)

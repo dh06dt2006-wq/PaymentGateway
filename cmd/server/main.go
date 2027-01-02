@@ -266,7 +266,7 @@ func run() error {
 			if cfg.Mail != nil {
 				acc.UseLinks(cfg.AdminURL)
 			}
-			o.Admin = admin.Handler(db, svc, acc, rec, hooks, admin.System{Version: currentVersion(), PublicURL: cfg.PublicURL, Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
+			o.Admin = admin.Handler(db, svc, acc, rec, hooks, admin.System{Version: currentVersion(), PublicURL: cfg.PublicURL, Signup: account.SignupPolicy(cfg.Signup), Check: newChecker(db, cfg).Run}, strings.HasPrefix(cfg.AdminURL, "https://"), log)
 		}
 		var background []func(context.Context)
 		if cfg.Role.Is(config.RoleWorker) { // chạy nhiều bản được: mỗi việc do đúng một bản nhận

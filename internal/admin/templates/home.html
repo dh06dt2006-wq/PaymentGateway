@@ -10,10 +10,10 @@
 <tbody>{{range .Data.Merchants}}<tr>
   <td>{{if .Role}}<a href="/admin/m/{{.Code}}/payments">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><code>{{.Code}}</code></td>
   <td>{{if .SupportEnds}}Hỗ trợ đến {{time .SupportEnds}}{{else if .Role}}{{role .Role}}{{else}}<small>Không vào được</small>{{end}}</td>
-  <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}</td>
+  <td>{{if .Enabled}}{{if .Pending}}<span class="badge review">{{if .Asked}}Xin duyệt{{else}}Chưa duyệt{{end}}</span>{{else}}Hoạt động{{end}}{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if $platform}} <a href="/admin/shops/{{.Code}}">Xem</a>{{end}}</td>
   {{if $platform}}<td class="right"><form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form></td>{{end}}
 </tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">{{if $platform}}Chưa có merchant nào. Tạo merchant đầu tiên bên dưới.{{else}}Bạn chưa được thêm vào merchant nào. Nhờ quản trị viên cấp quyền.{{end}}</p>{{end}}
+{{else}}<p class="empty">{{if $platform}}Chưa có merchant nào. Tạo merchant đầu tiên bên dưới.{{else if .Data.TermsURL}}Bạn chưa có cửa hàng nào.{{else}}Bạn chưa được thêm vào merchant nào. Nhờ quản trị viên cấp quyền.{{end}}</p>{{end}}
 {{if $platform}}
 <h2>Tạo merchant</h2>
 <form method="post" action="/admin/merchants" class="row">
@@ -25,4 +25,12 @@
 <p class="hint">Để trống email thì bạn là người quản trị. Merchant của bên khác thì nhập tài khoản của họ: bạn sẽ không thấy cấu hình cổng và API key, muốn vào xem giúp thì họ phải cho phép ở trang Thành viên.</p>
 <p class="hint">Khoá merchant sẽ ngừng mọi API key của họ. Webhook của giao dịch đang chờ vẫn được xử lý.</p>
 {{end}}
+{{if .Data.TermsURL}}{{if not $platform}}
+<h2>Mở thêm cửa hàng</h2>
+<form method="post" action="/admin/shops" class="stack">
+  <label>Tên khách thấy trên trang thanh toán <input name="name" value="{{.Data.Name}}" maxlength="80" required></label>
+  <label>Website <input type="url" name="website" value="{{.Data.Website}}" placeholder="https://cuahang.vn" required></label>
+  <label class="check"><input type="checkbox" name="terms" value="1" required> <span>Tôi đồng ý với <a href="{{.Data.TermsURL}}" target="_blank" rel="noopener">điều khoản</a></span></label>
+  <div><button>Mở cửa hàng</button></div>
+</form>{{end}}{{end}}
 {{end}}

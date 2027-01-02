@@ -21,6 +21,7 @@ import (
 type System struct {
 	Version, PublicURL string
 	Check              func(context.Context) []ops.Result
+	Signup             account.SignupPolicy // TermsURL rỗng: không cho tự mở cửa hàng
 }
 
 type setupForm struct{ Token, Email, Name, Code, Tail string }

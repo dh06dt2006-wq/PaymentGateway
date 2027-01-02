@@ -179,6 +179,8 @@ type checkoutView struct {
 	Embed bool
 	// Popup: iframe nằm trong cửa sổ do checkout.js mở. Trang của cổng mở ở tab khác, còn khung này đứng chờ kết quả.
 	Popup bool
+	// Reported: khách vừa báo lừa đảo.
+	Reported bool
 }
 
 // Query giữ nguyên kiểu nhúng cho lần tải sau của khung.
@@ -226,7 +228,7 @@ func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int
 		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
 		return
 	}
-	v := checkoutView{Checkout: c, Err: msg, Wait: c.Waiting != "" && r.URL.Query().Get("wait") == "1"}
+	v := checkoutView{Checkout: c, Err: msg, Reported: r.URL.Query().Get("reported") == "1", Wait: c.Waiting != "" && r.URL.Query().Get("wait") == "1"}
 	if embed := r.URL.Query().Get("embed"); len(c.EmbedOn) > 0 && (embed == "1" || embed == "popup") {
 		v.Embed = true
 		v.Popup = embed == "popup"
@@ -244,6 +246,31 @@ func (s *server) showCheckout(w http.ResponseWriter, r *http.Request, status int
 	if err := checkoutPage.Execute(w, v); err != nil {
 		s.log.Error("render trang thanh toán lỗi", "err", err)
 	}
+}
+
+// report nhận lời báo lừa đảo của khách ở trang thanh toán.
+func (s *server) report(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	id := r.PathValue("id")
+	if !allowIP(s.links, r) {
+		http.Error(w, "Bạn thao tác quá nhanh, hãy thử lại sau giây lát.", http.StatusTooManyRequests)
+		return
+	}
+	err := s.svc.ReportAbuse(r.Context(), id, clientIP(r), r.PostFormValue("note"))
+	if payment.IsCode(err, payment.CodeNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.log.Error("nhận lời báo lỗi", "err", err)
+		http.Error(w, "lỗi hệ thống", http.StatusInternalServerError)
+		return
+	}
+	q := url.Values{"reported": {"1"}}
+	if e := r.URL.Query().Get("embed"); e != "" {
+		q.Set("embed", e)
+	}
+	http.Redirect(w, r, "/pay/"+id+"?"+q.Encode(), http.StatusSeeOther)
 }
 
 const popupCookie = "pgw_popup"

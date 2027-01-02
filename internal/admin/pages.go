@@ -23,6 +23,7 @@ import (
 type homeData struct {
 	Merchants         []account.Merchant
 	Code, Name, Owner string
+	Website, TermsURL string    // TermsURL khác rỗng: người dùng tự mở thêm cửa hàng được
 	State             ops.State // chỉ nạp cho quản trị nền tảng
 }
 
@@ -44,6 +45,7 @@ func (u *ui) showHome(w http.ResponseWriter, r *http.Request, p page, d homeData
 			return
 		}
 	}
+	d.TermsURL = u.sys.Signup.TermsURL
 	p.Nav, p.Data = "home", d
 	u.render(w, r, statusFor(p), "home.html", p)
 }

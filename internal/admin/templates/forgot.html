@@ -1,0 +1,14 @@
+{{define "title"}}Quên mật khẩu{{end}}
+{{define "main"}}
+<h1>Quên mật khẩu</h1>
+{{if .Data.Sent}}
+<p class="note ok" role="status">Nếu <strong>{{.Data.Email}}</strong> có tài khoản, link đặt lại mật khẩu đang được gửi tới đó.</p>
+<p class="hint">Đặt lại mật khẩu xong vẫn cần mã hai bước hoặc passkey để vào.</p>
+{{else}}
+<form method="post" action="/admin/forgot" class="stack">
+  <label>Email của tài khoản <input type="email" name="email" value="{{.Data.Email}}" autocomplete="username" required autofocus></label>
+  <div><button>Gửi link</button></div>
+</form>
+{{end}}
+<p><a href="/admin/login">Về trang đăng nhập</a></p>
+{{end}}

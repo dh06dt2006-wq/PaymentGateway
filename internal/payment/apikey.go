@@ -288,7 +288,7 @@ func (s *Service) checkSignature(ctx context.Context, c Caller, enc string, cr C
 	return nil
 }
 
-// Clean xoá nonce đã quá xa so với độ lệch giờ cho phép, và nhật ký mở khoá cũ hơn 90 ngày.
+// Clean xoá nonce đã quá xa so với độ lệch giờ cho phép, nhật ký mở khoá cũ hơn 90 ngày và các dòng tạm khác.
 func (s *Service) Clean(ctx context.Context) error {
 	ctx = store.System(ctx)
 	_, err := s.db.Exec(ctx, `DELETE FROM api_nonces WHERE created_at < now() - make_interval(secs => $1)`, (3 * clockSkew).Seconds())
@@ -297,6 +297,12 @@ func (s *Service) Clean(ctx context.Context) error {
 	}
 	if err == nil {
 		_, err = s.db.Exec(ctx, `DELETE FROM connect_codes WHERE expires_at < now()`)
+	}
+	if err == nil {
+		_, err = s.db.Exec(ctx, `DELETE FROM abuse_reports WHERE created_at < now() - interval '180 days'`)
+	}
+	if err == nil {
+		_, err = s.db.Exec(ctx, `DELETE FROM signups WHERE used_at IS NULL AND created_at < now() - interval '7 days'`)
 	}
 	return err
 }

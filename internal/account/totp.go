@@ -53,7 +53,7 @@ func SetupURI(email, secret string) string {
 // StartTOTP trả khoá để người dùng nạp vào ứng dụng xác thực. Tải lại trang vẫn là khoá cũ.
 func (s *Service) StartTOTP(ctx context.Context, u User) (string, error) {
 	var sec string
-	return sec, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var enc string
 		var on bool
 		if err := tx.QueryRow(ctx, `SELECT totp_secret, totp_enabled FROM admin_users WHERE id=$1 FOR UPDATE`, u.ID).Scan(&enc, &on); err != nil {
@@ -73,6 +73,7 @@ func (s *Service) StartTOTP(ctx context.Context, u User) (string, error) {
 		_, err := tx.Exec(ctx, `UPDATE admin_users SET totp_secret=$2 WHERE id=$1`, u.ID, s.keys.Encrypt(sec, totpAAD(u.ID)))
 		return err
 	})
+	return sec, err
 }
 
 func normalize(code string) string {

@@ -36,6 +36,7 @@ const (
 	CodeScope          = "insufficient_scope"
 	CodeIP             = "ip_not_allowed"
 	CodeKeyLimit       = "key_limit_exceeded"
+	CodePlan           = "plan_limit_exceeded"
 	CodeRate           = "rate_limited"
 	CodeRefundOverPaid = "refund_exceeds_payment"
 	CodeNotRefundable  = "not_refundable"

@@ -1425,7 +1425,7 @@
         }
       },
       "E403": {
-        "description": "insufficient_scope, ip_not_allowed, key_limit_exceeded hoặc feature_disabled.",
+        "description": "insufficient_scope, ip_not_allowed, key_limit_exceeded, plan_limit_exceeded (vượt hạn mức gói của cửa hàng) hoặc feature_disabled.",
         "content": {
           "application/json": {
             "schema": {

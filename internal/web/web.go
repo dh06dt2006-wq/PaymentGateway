@@ -118,6 +118,7 @@ func public(mux *http.ServeMux, svc *payment.Service, log *slog.Logger, l config
 	mux.HandleFunc("POST /connect/token", s.connect)
 	mux.HandleFunc("GET /pay/{id}", s.public(s.checkout))
 	mux.Handle("POST /pay/{id}", http.NewCrossOriginProtection().Handler(s.public(s.startPayment)))
+	mux.Handle("POST /pay/{id}/report", http.NewCrossOriginProtection().Handler(s.public(s.report)))
 	mux.HandleFunc("GET /l/{id}", s.public(s.link))
 	mux.Handle("POST /l/{id}", http.NewCrossOriginProtection().Handler(s.public(s.openLink)))
 	mux.HandleFunc("GET /return/card/{id}", s.public(s.cardReturned))
@@ -232,7 +233,7 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, err error) {
 	case payment.CodeRate:
 		w.Header().Set("Retry-After", "1")
 		status = http.StatusTooManyRequests
-	case payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit:
+	case payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit, payment.CodePlan:
 		status = http.StatusForbidden
 	case payment.CodeProvider:
 		status = http.StatusBadGateway

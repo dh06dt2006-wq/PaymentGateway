@@ -71,6 +71,9 @@ type Merchant struct {
 	Enabled     bool
 	Role        Role       // quyền của người đang xem
 	SupportEnds *time.Time // khác nil: vào bằng quyền hỗ trợ tạm thời
+	Pending     bool       // tự đăng ký, chưa được duyệt
+	Asked       bool       // đang chờ duyệt và đã gửi lời xin
+	Planned     bool       // có hạn mức theo gói
 }
 
 type Service struct {
@@ -285,7 +288,7 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 		return "", err
 	}
 	token := rand.Text() + rand.Text()
-	return token, pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE expires_at < now()`); err != nil {
 			return err
 		}
@@ -293,6 +296,7 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 			hashToken(token), u.ID, time.Now().Add(pendingTTL))
 		return err
 	})
+	return token, err
 }
 
 func (s *Service) Session(ctx context.Context, token string) (User, bool, error) {
@@ -328,8 +332,10 @@ func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bo
 	return ms[0], true, nil
 }
 
+const merchantFlags = `m.approved_at IS NULL, m.approved_at IS NULL AND m.review_requested_at IS NOT NULL, m.approved_at IS NULL OR m.plan_id IS NOT NULL`
+
 func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
-	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END
+	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END, `+merchantFlags+`
 		FROM merchants m LEFT JOIN merchant_users mu ON mu.merchant_id = m.id AND mu.user_id = $1
 		LEFT JOIN support_grants g ON $2 AND g.merchant_id = m.id AND g.revoked_at IS NULL AND g.expires_at > now()
 		WHERE (mu.role IS NOT NULL OR g.role IS NOT NULL) AND ($3 = '' OR m.code = $3) ORDER BY m.name, m.id`, u.ID, u.IsPlatformAdmin, code)
@@ -345,7 +351,7 @@ func (s *Service) AllMerchants(ctx context.Context, u User) ([]Merchant, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := s.db.Query(store.System(ctx), `SELECT id, code, name, enabled, '', NULL::timestamptz FROM merchants ORDER BY name, id`)
+	rows, _ := s.db.Query(store.System(ctx), `SELECT id, code, name, enabled, '', NULL::timestamptz, `+merchantFlags+` FROM merchants m ORDER BY name, id`)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Merchant])
 	for i := range all {
 		for _, m := range mine {
