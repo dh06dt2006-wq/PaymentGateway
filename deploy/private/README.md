@@ -125,7 +125,7 @@ Gói ghi sẵn digest của image trong `image.env`, nên gói đúng thì image
 |---|---|
 | Không lấy được chứng chỉ HTTPS | `./pgw compose logs caddy`; thường do tên miền chưa trỏ về máy hoặc cổng 80 bị chặn |
 | Khách trả tiền xong mà đơn vẫn chờ | `./pgw check` để xem cổng có gọi vào được địa chỉ công khai không |
-| Mất điện thoại xác thực | `./pgw server reset-2fa -email ban@example.com` |
+| Mất điện thoại xác thực hoặc thiết bị có passkey | `./pgw server reset-2fa -email ban@example.com` |
 | Trùng dải mạng khi cài | Đặt `PGW_SUBNET` trong `.env` sang dải khác, ví dụ `10.99.5.0/24` |
 | Dịch vụ không lên | `./pgw logs` |
 

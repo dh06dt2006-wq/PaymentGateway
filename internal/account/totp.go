@@ -79,65 +79,65 @@ func normalize(code string) string {
 	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(code))
 }
 
-// useCode kiểm tra và dùng luôn một mã: mã 6 số chỉ đúng một lần, mã dự phòng bị xoá.
-func (s *Service) useCode(ctx context.Context, tx pgx.Tx, u User, code string) (ok, recovery bool, err error) {
+// useCode kiểm tra và dùng luôn một mã: mã 6 số chỉ đúng một lần, mã dự phòng bị xoá. Có passkey thì mã 6 số không
+// được nhận, nếu không trang giả chỉ việc xin mã 6 số thay cho passkey.
+func (s *Service) useCode(ctx context.Context, tx pgx.Tx, u User, code string) (recovery bool, err error) {
 	if code = normalize(code); len(code) != 6 {
 		tag, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1 AND code_hash=$2`, u.ID, hashToken(code))
-		return err == nil && tag.RowsAffected() == 1, true, err
+		if err == nil && tag.RowsAffected() == 0 {
+			err = errBadCode
+		}
+		return true, err
 	}
 	var enc string
 	var last int64
-	if err := tx.QueryRow(ctx, `SELECT totp_secret, totp_last_step FROM admin_users WHERE id=$1 FOR UPDATE`, u.ID).Scan(&enc, &last); err != nil {
-		return false, false, err
+	var passkey bool
+	if err := tx.QueryRow(ctx, `SELECT totp_secret, totp_last_step, EXISTS (SELECT 1 FROM passkeys WHERE user_id=u.id AND rp_id=$2) FROM admin_users u WHERE id=$1 FOR UPDATE`, u.ID, s.site.ID).Scan(&enc, &last, &passkey); err != nil {
+		return false, err
+	}
+	if passkey {
+		return false, Error("Tài khoản này đăng nhập bằng passkey nên không nhận mã 6 số. Không có passkey thì nhập một mã dự phòng.")
 	}
 	if enc == "" {
-		return false, false, nil
+		return false, errBadCode
 	}
 	sec, err := s.keys.Decrypt(enc, totpAAD(u.ID))
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	now := Step(time.Now())
 	for step := now - 1; step <= now+1; step++ { // đồng hồ điện thoại có thể lệch một chút
 		if step > last && subtle.ConstantTimeCompare([]byte(TOTP(sec, step)), []byte(code)) == 1 {
 			_, err := tx.Exec(ctx, `UPDATE admin_users SET totp_last_step=$2 WHERE id=$1`, u.ID, step)
-			return err == nil, false, err
+			return false, err
 		}
 	}
-	return false, false, nil
+	return false, errBadCode
 }
 
 const errBadCode = Error("Mã không đúng hoặc đã dùng. Hãy chờ ứng dụng hiện mã mới rồi nhập lại.")
 
-// verify dùng một mã rồi chạy then trong cùng transaction, có chặn dò mã.
-func (s *Service) verify(ctx context.Context, u User, code string, then func(tx pgx.Tx, recovery bool) error) error {
+// limited chạy một lần kiểm tra mã, có chặn dò.
+func (s *Service) limited(ctx context.Context, u User, check func() error) error {
 	key := fmt.Sprint("otp:", u.ID)
 	if err := s.attempt(ctx, key); err != nil {
 		return err
 	}
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		ok, recovery, err := s.useCode(ctx, tx, u, code)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return errBadCode
-		}
-		return then(tx, recovery)
-	})
-	if err != nil {
+	if err := check(); err != nil {
 		return err
 	}
 	return s.clear(ctx, key)
 }
 
+const errSession = Error("Phiên đăng nhập đã hết hạn.")
+
 // elevate đổi token để phiên đã qua hai bước không dùng lại token cấp lúc mới có mật khẩu.
 func elevate(ctx context.Context, tx pgx.Tx, token string) (string, error) {
 	next := rand.Text() + rand.Text()
-	tag, err := tx.Exec(ctx, `UPDATE admin_sessions SET token_hash=$2, confirmed_at=now(), expires_at=$3 WHERE token_hash=$1`,
+	tag, err := tx.Exec(ctx, `UPDATE admin_sessions SET token_hash=$2, confirmed_at=now(), expires_at=$3, challenge=NULL WHERE token_hash=$1`,
 		hashToken(token), hashToken(next), time.Now().Add(SessionTTL))
 	if err == nil && tag.RowsAffected() == 0 {
-		err = Error("Phiên đăng nhập đã hết hạn.")
+		err = errSession
 	}
 	return next, err
 }
@@ -147,28 +147,33 @@ func (s *Service) EnableTOTP(ctx context.Context, token string, u User, code, ip
 	if len(normalize(code)) != 6 {
 		return "", nil, errBadCode
 	}
-	err = s.verify(ctx, u, code, func(tx pgx.Tx, _ bool) error {
-		tag, err := tx.Exec(ctx, `UPDATE admin_users SET totp_enabled=true WHERE id=$1 AND NOT totp_enabled`, u.ID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return Error("Tài khoản đã bật xác thực hai bước.")
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1`, u.ID); err != nil {
-			return err
-		}
-		for range recoveryCount {
-			c := rand.Text()[:16]
-			if _, err := tx.Exec(ctx, `INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1,$2)`, u.ID, hashToken(c)); err != nil {
+	err = s.limited(ctx, u, func() error {
+		return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+			if _, err := s.useCode(ctx, tx, u, code); err != nil {
 				return err
 			}
-			recovery = append(recovery, c[:4]+"-"+c[4:8]+"-"+c[8:12]+"-"+c[12:])
-		}
-		if next, err = elevate(ctx, tx, token); err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, u.Actor(), 0, "user.totp_enable", u.Email, ip)
+			tag, err := tx.Exec(ctx, `UPDATE admin_users SET totp_enabled=true WHERE id=$1 AND NOT totp_enabled`, u.ID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return Error("Tài khoản đã bật xác thực hai bước.")
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1`, u.ID); err != nil {
+				return err
+			}
+			for range recoveryCount {
+				c := rand.Text()[:16]
+				if _, err := tx.Exec(ctx, `INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1,$2)`, u.ID, hashToken(c)); err != nil {
+					return err
+				}
+				recovery = append(recovery, c[:4]+"-"+c[4:8]+"-"+c[8:12]+"-"+c[12:])
+			}
+			if next, err = elevate(ctx, tx, token); err != nil {
+				return err
+			}
+			return audit.Write(ctx, tx, u.Actor(), 0, "user.totp_enable", u.Email, ip)
+		})
 	})
 	if err != nil {
 		return "", nil, err
@@ -181,7 +186,20 @@ func (s *Service) Confirm(ctx context.Context, token string, u User, code, ip st
 	if !u.HasTOTP {
 		return "", Error("Tài khoản chưa bật xác thực hai bước.")
 	}
-	err = s.verify(ctx, u, code, func(tx pgx.Tx, recovery bool) error {
+	err = s.limited(ctx, u, func() error {
+		next, err = s.confirm(ctx, token, u, ip, func(tx pgx.Tx) (bool, error) { return s.useCode(ctx, tx, u, code) })
+		return err
+	})
+	return next, err
+}
+
+// confirm chạy check rồi nâng phiên trong cùng transaction. check báo có phải vào bằng mã dự phòng hay không.
+func (s *Service) confirm(ctx context.Context, token string, u User, ip string, check func(tx pgx.Tx) (recovery bool, err error)) (next string, err error) {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		recovery, err := check(tx)
+		if err != nil {
+			return err
+		}
 		if next, err = elevate(ctx, tx, token); err != nil {
 			return err
 		}
@@ -198,7 +216,7 @@ func (s *Service) Confirm(ctx context.Context, token string, u User, code, ip st
 	return next, err
 }
 
-// ResetTOTP gỡ xác thực hai bước khi người dùng mất điện thoại; lần đăng nhập sau phải thiết lập lại.
+// ResetTOTP gỡ xác thực hai bước và mọi passkey khi người dùng mất điện thoại; lần đăng nhập sau phải thiết lập lại.
 func (s *Service) ResetTOTP(ctx context.Context, by audit.Actor, id int64) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var email string
@@ -225,7 +243,7 @@ func (s *Service) ResetTOTP(ctx context.Context, by audit.Actor, id int64) error
 				return err
 			}
 		}
-		for _, q := range []string{`DELETE FROM recovery_codes WHERE user_id=$1`, `DELETE FROM admin_sessions WHERE user_id=$1`} {
+		for _, q := range []string{`DELETE FROM recovery_codes WHERE user_id=$1`, `DELETE FROM passkeys WHERE user_id=$1`, `DELETE FROM admin_sessions WHERE user_id=$1`} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err
 			}

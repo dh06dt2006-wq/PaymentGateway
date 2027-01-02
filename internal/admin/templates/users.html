@@ -7,7 +7,7 @@
 <thead><tr><th>Email</th><th>Loại</th><th>Tình trạng</th><th></th></tr></thead>
 <tbody>{{range .Data.Users}}<tr>
   <td>{{.Email}}</td><td>{{if .IsPlatformAdmin}}Quản trị nền tảng{{else}}Theo merchant{{end}}</td>
-  <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if not .HasTOTP}}<br><small>chưa thiết lập hai bước</small>{{end}}</td>
+  <td>{{if .Enabled}}Hoạt động{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if not .HasTOTP}}<br><small>chưa thiết lập hai bước</small>{{else if .Passkeys}}<br><small>dùng passkey</small>{{end}}</td>
   <td class="right">{{if ne .ID $me}}<div class="actions">
     <form method="post" action="/admin/users/{{.ID}}/reset"><input type="hidden" name="email" value="{{.Email}}"><button class="link">Đặt lại mật khẩu</button></form>
     {{if .HasTOTP}}<form method="post" action="/admin/users/{{.ID}}/reset-2fa"><button class="link">Gỡ hai bước</button></form>{{end}}

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title" .}} – PaymentGateway</title>
 {{block "head" .}}{{end}}<link rel="stylesheet" href="/admin/style.css">
-</head>
+{{block "script" .}}{{end}}</head>
 <body>
 {{if .User.ConfirmedAt}}
 <header class="top">
@@ -50,3 +50,4 @@
 </main>
 </body>
 </html>
+{{define "ceremony"}}data-site="{{.Site}}" data-challenge="{{.Challenge}}" data-user="{{.UserID}}" data-keys="{{.Keys}}"{{end}}

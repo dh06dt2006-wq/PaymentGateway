@@ -1,9 +1,8 @@
 'use strict';
-// Mua hàng qua cửa sổ bật lên trong Chromium, với core thật và cổng giả lập. Chạy bằng scripts/test-popup.sh.
+// Mua hàng qua cửa sổ bật lên trong Chromium, với core thật và cổng giả lập. Chạy bằng scripts/test-browser.sh.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT ?? 'playwright');
+const missed = require('./missed');
 
 const [first, second] = process.argv.slice(2);
 const core = new URL(first).origin;
@@ -83,17 +82,9 @@ const shop = `<!doctype html><meta name=viewport content="width=device-width"><t
   await page.evaluate((u) => window.PaymentGateway.open(u), first);
 
   // Lấy số liệu trước khi cả trang chuyển đi.
-  const entries = (await page.coverage.stopJSCoverage()).filter((e) => e.url.endsWith('/pay/checkout.js'));
-  const source = fs.readFileSync(path.join(__dirname, '../../internal/web/checkout.js'), 'utf8');
-  const run = new Uint8Array(source.length);
-  for (const e of entries) {
-    const once = new Uint8Array(source.length); // khoảng trong cùng ghi đè khoảng ngoài
-    for (const r of e.functions.flatMap((f) => f.ranges)) once.fill(r.count ? 1 : 0, r.startOffset, r.endOffset);
-    once.forEach((x, i) => (run[i] |= x));
-  }
-  const missed = [...source].filter((c, i) => !run[i] && c.trim()).join('');
+  const left = missed(await page.coverage.stopJSCoverage(), '/pay/checkout.js', 'internal/web/checkout.js');
   await Promise.all([page.waitForURL(/\/xong\?/), frame.getByRole('link', { name: 'Quay về' }).click()]);
-  assert.equal(missed, '', 'checkout.js chưa được thử hết');
+  assert.equal(left, '', 'checkout.js chưa được thử hết');
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('đạt: cửa sổ thanh toán, phủ 100% checkout.js');

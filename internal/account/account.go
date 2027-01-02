@@ -19,6 +19,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/audit"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/secret"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/webauthn"
 )
 
 const (
@@ -58,6 +59,7 @@ type User struct {
 	IsPlatformAdmin bool
 	Enabled         bool
 	HasTOTP         bool
+	Passkeys        int
 	ConfirmedAt     *time.Time // lần nhập mã gần nhất của phiên này; nil: mới qua mật khẩu
 }
 
@@ -75,7 +77,8 @@ type Service struct {
 	db       *pgxpool.Pool
 	keys     *secret.Keyring
 	dummy    []byte
-	linkBase string // rỗng: không gửi được email, mật khẩu mới hiện cho người vận hành
+	site     webauthn.Site // nơi passkey dùng được
+	linkBase string        // rỗng: không gửi được email, mật khẩu mới hiện cho người vận hành
 }
 
 func New(db *pgxpool.Pool, keys *secret.Keyring) *Service {
@@ -146,7 +149,7 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email string, 
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled, totp_enabled, NULL::timestamptz FROM admin_users ORDER BY email`)
+	rows, err := s.db.Query(ctx, `SELECT id, email, is_platform_admin, enabled, totp_enabled, (SELECT count(*) FROM passkeys WHERE user_id=u.id AND rp_id=$1), NULL::timestamptz FROM admin_users u ORDER BY email`, s.site.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -294,9 +297,9 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 
 func (s *Service) Session(ctx context.Context, token string) (User, bool, error) {
 	var u User
-	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.is_platform_admin, u.enabled, u.totp_enabled, s.confirmed_at FROM admin_sessions s
+	err := s.db.QueryRow(ctx, `SELECT u.id, u.email, u.is_platform_admin, u.enabled, u.totp_enabled, (SELECT count(*) FROM passkeys WHERE user_id=u.id AND rp_id=$2), s.confirmed_at FROM admin_sessions s
 		JOIN admin_users u ON u.id = s.user_id WHERE s.token_hash=$1 AND s.expires_at > now() AND u.enabled`,
-		hashToken(token)).Scan(&u.ID, &u.Email, &u.IsPlatformAdmin, &u.Enabled, &u.HasTOTP, &u.ConfirmedAt)
+		hashToken(token), s.site.ID).Scan(&u.ID, &u.Email, &u.IsPlatformAdmin, &u.Enabled, &u.HasTOTP, &u.Passkeys, &u.ConfirmedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, false, nil
 	}

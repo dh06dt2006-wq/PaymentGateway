@@ -195,6 +195,7 @@ erDiagram
 | `api_keys` | name, key_hash (SHA-256), revoked_at | key chỉ hiện một lần lúc tạo |
 | `admin_users` | email, mật khẩu băm (bcrypt), is_platform_admin | |
 | `merchant_users` | merchant_id, user_id, vai trò | unique `(merchant_id, user_id)` |
+| `passkeys` | user_id, rp_id, credential_id, public_key, sign_count, name | `rp_id` là tên miền lúc thêm; đổi `ADMIN_URL` thì passkey cũ không tính và mã 6 số dùng lại được |
 | `admin_sessions` | token_hash (SHA-256), user_id, expires_at | bị xoá khi khoá tài khoản hoặc đổi mật khẩu |
 | `audit_logs` | hành động, đối tượng, trường đã đổi | chỉ thêm |
 
@@ -388,6 +389,8 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 **Trang `/pay/{id}`.** Mã ngẫu nhiên 128 bit, CSP không cho script, không cho nhúng iframe trừ khi merchant bật (mục 12). Chọn cổng là POST có kiểm tra cùng nguồn.
 
 **Đăng nhập.** Phiên chỉ dùng được khi `confirmed_at` khác null, tức là đã nhập mã hai bước. Nhập mã xong thì đổi token phiên. `totp_last_step` chặn dùng lại mã. Thao tác nhạy cảm bọc bởi `sensitive()`, so tuổi của `confirmed_at`.
+
+**Passkey.** `internal/webauthn` tự kiểm tra chữ ký, không dùng thư viện ngoài: đúng loại lượt, đúng câu đố, đúng `origin` của `ADMIN_URL`, đúng băm tên miền, có người chạm và đã kiểm tra vân tay hay mã máy, số đếm phải tăng nếu thiết bị có đếm. Câu đố nằm ở `admin_sessions.challenge`, lấy ra là xoá nên sai hay đúng cũng chỉ thử được một lần. Không kiểm tra chứng thực của hãng thiết bị vì người thêm khoá đã đăng nhập xong. Passkey vẫn đi sau mật khẩu. Tài khoản có passkey thì `useCode` từ chối mã 6 số, nếu không trang giả chỉ việc xin mã 6 số thay cho passkey; mã dự phòng vẫn nhận và luôn báo qua email, đây là lối vào duy nhất trang giả còn xin được. Chỉ hai trang có passkey được chạy script (`script-src 'self'`).
 
 **Email.** `audit.Write` ghi thư vào bảng `mails` trong cùng transaction với thay đổi, nên không có thay đổi nào lọt mà không báo. Thư quá 24 giờ chưa gửi được thì bỏ.
 

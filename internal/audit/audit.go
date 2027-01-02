@@ -59,7 +59,7 @@ var notices = map[string]string{
 	"support.grant": "Người vận hành được cho vào hỗ trợ", "payment.disputed": "Khách khiếu nại một khoản thanh toán", "refund.outside": "Một khoản được hoàn ở ngoài hệ thống",
 	"review.approve":      "Duyệt giao dịch lệch tiền",
 	"user.reset_password": "Mật khẩu của bạn bị đặt lại", "user.change_password": "Mật khẩu của bạn đã đổi",
-	"user.totp_enable": "Đã bật xác thực hai bước", "user.totp_reset": "Xác thực hai bước của bạn bị gỡ", "user.recovery_code": "Mã dự phòng của bạn vừa được dùng để đăng nhập",
+	"user.totp_enable": "Đã bật xác thực hai bước", "user.totp_reset": "Xác thực hai bước của bạn bị gỡ", "user.passkey_add": "Passkey mới được thêm vào tài khoản của bạn", "user.passkey_remove": "Một passkey của bạn bị gỡ", "user.recovery_code": "Mã dự phòng của bạn vừa được dùng để đăng nhập",
 }
 
 type Entry struct {

@@ -96,11 +96,11 @@ func TestPopupScript(t *testing.T) {
 	}
 }
 
-// TestPopupBrowser mua hàng thật trong Chromium. Chạy bằng scripts/test-popup.sh.
+// TestPopupBrowser mua hàng thật trong Chromium. Chạy bằng scripts/test-browser.sh.
 func TestPopupBrowser(t *testing.T) {
 	script := os.Getenv("POPUP_TEST")
 	if script == "" {
-		t.Skip("cần scripts/test-popup.sh")
+		t.Skip("cần scripts/test-browser.sh")
 	}
 	m := popupShop(t)
 	var urls []string

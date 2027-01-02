@@ -1,4 +1,4 @@
-// Package admin là giao diện quản trị render phía máy chủ, không dùng JavaScript.
+// Package admin là giao diện quản trị render phía máy chủ. Chỉ passkey cần JavaScript, và chỉ trang có passkey mới được chạy.
 package admin
 
 import (
@@ -21,7 +21,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/store"
 )
 
-//go:embed templates/*.html templates/style.css
+//go:embed templates/*.html templates/style.css templates/passkey.js
 var files embed.FS
 
 const cookieName = "pgw_session"
@@ -45,6 +45,7 @@ type page struct {
 	Nav, Msg string
 	Err      string
 	Data     any
+	token    string // của phiên đang mở trang
 }
 
 func (p page) Can(role string) bool {
@@ -55,6 +56,7 @@ func (p page) Can(role string) bool {
 var messages = map[string]string{
 	"saved": "Đã lưu.", "erased": "Đã ẩn danh dữ liệu của khách. Thẻ đã lưu được gỡ ở phía cổng trong vài phút.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.", "refund_sent": "Đã ghi nhận lần hoàn. Kết quả ở mục Hoàn tiền bên dưới.",
 	"revoked": "Đã thu hồi API key.", "disconnected": "Đã ngắt kết nối. Key của website hết hiệu lực ngay.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "noticed": "Đã đổi thông báo. Trang trạng thái cập nhật trong vòng một phút.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
+	"passkey_added": "Đã thêm passkey. Từ giờ đăng nhập bằng passkey, mã 6 số không còn dùng được.", "passkey_removed": "Đã gỡ passkey.",
 }
 
 // Handler phục vụ mọi đường dẫn dưới /admin/. secure bật cờ Secure cho cookie.
@@ -69,10 +71,12 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /admin/style.css", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "max-age=300")
-		http.ServeFileFS(w, r, files, "templates/style.css")
-	})
+	for _, name := range []string{"style.css", "passkey.js"} {
+		mux.HandleFunc("GET /admin/"+name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "max-age=300")
+			http.ServeFileFS(w, r, files, "templates/"+name)
+		})
+	}
 	mux.HandleFunc("GET /admin/login", func(w http.ResponseWriter, r *http.Request) {
 		u.render(w, r, http.StatusOK, "login.html", page{Data: loginData{Next: localPath(r.URL.Query().Get("next"))}})
 	})
@@ -87,6 +91,8 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("POST /admin/2fa", u.twoFactor)
 	mux.HandleFunc("GET /admin/password", u.user(u.password))
 	mux.HandleFunc("POST /admin/password", u.user(u.password))
+	mux.HandleFunc("POST /admin/passkeys", u.user(u.sensitive(u.addPasskey)))
+	mux.HandleFunc("POST /admin/passkeys/{id}/remove", u.user(u.sensitive(u.removePasskey)))
 
 	mux.HandleFunc("GET /admin/connect", u.user(u.sensitive(u.connect)))
 	mux.HandleFunc("POST /admin/connect", u.user(u.sensitive(u.connect)))
@@ -108,7 +114,7 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	csrf := http.NewCrossOriginProtection() // chặn POST từ trang khác nguồn
 	return csrf.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", policy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
@@ -119,6 +125,13 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	}))
+}
+
+const policy = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// scripts cho trang đang trả lời chạy JavaScript của chính trang quản trị. Chữ do người dùng nhập vẫn không chạy được.
+func scripts(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", policy+"; script-src 'self'")
 }
 
 type merchantRoute struct {
@@ -203,7 +216,7 @@ func (u *ui) user(next pageFunc) http.HandlerFunc {
 				return
 			}
 			if ok {
-				next(w, r, page{User: usr, Msg: messages[r.URL.Query().Get("msg")]})
+				next(w, r, page{User: usr, Msg: messages[r.URL.Query().Get("msg")], token: c.Value})
 				return
 			}
 		}
@@ -354,29 +367,6 @@ func (u *ui) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
 
-func (u *ui) password(w http.ResponseWriter, r *http.Request, p page) {
-	p.Nav = "password"
-	if r.Method == http.MethodPost {
-		err := account.Error("Hai lần nhập mật khẩu mới không khớp.")
-		var got error = err
-		if r.PostFormValue("new") == r.PostFormValue("again") {
-			got = u.acc.ChangePassword(r.Context(), p.User, r.PostFormValue("old"), r.PostFormValue("new"))
-		}
-		if got == nil {
-			u.cookie(w, "", -1)
-			done(w, r, "/admin/login", "password")
-			return
-		}
-		msg, ok := userError(got)
-		if !ok {
-			u.fail(w, r, p, got)
-			return
-		}
-		p.Err = msg
-	}
-	u.render(w, r, http.StatusOK, "password.html", p)
-}
-
 // ---- Định dạng ----
 
 var vnTime = time.FixedZone("ICT", 7*3600)
@@ -437,5 +427,5 @@ var funcs = template.FuncMap{
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
 		"privacy.retention": "Đổi thời hạn giữ dữ liệu khách", "customer.export": "Tải dữ liệu của một khách", "customer.erase": "Ẩn danh một khách", "recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"system.restore": "Khôi phục từ bản sao lưu", "status.notice": "Đổi thông báo trên trang trạng thái", "system.restore_ack": "Xác nhận đã kiểm tra sau khôi phục", "user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
-		"user.totp_enable": "Bật xác thực hai bước", "user.totp_reset": "Gỡ xác thực hai bước", "user.recovery_code": "Dùng mã dự phòng", "user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
+		"user.totp_enable": "Bật xác thực hai bước", "user.totp_reset": "Gỡ xác thực hai bước", "user.passkey_add": "Thêm passkey", "user.passkey_remove": "Gỡ passkey", "user.recovery_code": "Dùng mã dự phòng", "user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

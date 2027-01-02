@@ -58,6 +58,7 @@ type twoFactorData struct {
 	QR       template.HTML
 	Recovery []string
 	Next     string
+	Key      *account.Ceremony // khác nil: tài khoản có passkey
 }
 
 func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,8 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 		var token string
 		if d.Setup {
 			token, d.Recovery, err = u.acc.EnableTOTP(ctx, c.Value, usr, r.PostFormValue("code"), remoteIP(r))
+		} else if r.PostForm.Has("passkey") {
+			token, err = u.acc.ConfirmPasskey(ctx, c.Value, usr, passkeyForm(r), remoteIP(r))
 		} else {
 			token, err = u.acc.Confirm(ctx, c.Value, usr, r.PostFormValue("code"), remoteIP(r))
 		}
@@ -113,6 +116,15 @@ func (u *ui) twoFactor(w http.ResponseWriter, r *http.Request) {
 			u.fail(w, r, page{}, err)
 			return
 		}
+	}
+	if usr.Passkeys > 0 {
+		k, err := u.acc.StartPasskey(ctx, c.Value, usr)
+		if err != nil {
+			u.fail(w, r, page{}, err)
+			return
+		}
+		d.Key = &k
+		scripts(w)
 	}
 	p.Data = d
 	status := http.StatusOK

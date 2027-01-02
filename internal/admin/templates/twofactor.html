@@ -1,4 +1,6 @@
 {{define "title"}}Xác thực hai bước{{end}}
+{{define "script"}}{{if .Data.Key}}<script src="/admin/passkey.js" defer></script>
+{{end}}{{end}}
 {{define "main"}}{{$d := .Data}}
 {{if $d.Recovery}}
 <h1>Đã bật xác thực hai bước</h1>
@@ -11,6 +13,18 @@
 {{$d.QR}}
 <details><summary>Không quét được</summary><p>Nhập khoá này vào ứng dụng:</p><code class="secret">{{$d.Secret}}</code></details>
 {{template "code" $d}}
+{{else if $d.Key}}
+<h1>{{if .User.ConfirmedAt}}Xác nhận lại{{else}}Đăng nhập bằng passkey{{end}}</h1>
+<p>{{if .User.ConfirmedAt}}Thao tác này nhạy cảm nên cần dùng lại passkey.{{else}}Dùng vân tay, khuôn mặt hoặc mã mở khoá của thiết bị đã lưu passkey.{{end}}</p>
+<form method="post" action="/admin/2fa" class="stack" data-passkey="get" {{template "ceremony" $d.Key}}>
+  <input type="hidden" name="passkey" value="1">
+  <input type="hidden" name="next" value="{{$d.Next}}">
+  <p class="note bad" role="alert" hidden></p>
+  <div><button autofocus>Dùng passkey</button></div>
+</form>
+<details{{if .Err}} open{{end}}><summary>Không có passkey ở đây</summary>
+<p>Nhập một mã dự phòng. Mỗi mã dùng được một lần. Chỉ nhập khi thanh địa chỉ đúng là <strong>{{$d.Key.Site}}</strong>.</p>
+{{template "code" $d}}</details>
 {{else}}
 <h1>{{if .User.ConfirmedAt}}Xác nhận lại{{else}}Nhập mã hai bước{{end}}</h1>
 <p>{{if .User.ConfirmedAt}}Thao tác này nhạy cảm nên cần mã mới từ ứng dụng xác thực.{{else}}Mở ứng dụng xác thực và nhập mã 6 số.{{end}}</p>
@@ -21,6 +35,6 @@
 {{end}}
 {{define "code"}}<form method="post" action="/admin/2fa" class="stack code">
   <input type="hidden" name="next" value="{{.Next}}">
-  <label>Mã xác thực <input name="code" autocomplete="one-time-code" {{if .Setup}}inputmode="numeric" {{end}}maxlength="24" required autofocus></label>
+  <label>{{if .Key}}Mã dự phòng <input name="code" autocomplete="off" maxlength="24" required>{{else}}Mã xác thực <input name="code" autocomplete="one-time-code" {{if .Setup}}inputmode="numeric" {{end}}maxlength="24" required autofocus>{{end}}</label>
   <div><button>Xác nhận</button></div>
 </form>{{end}}

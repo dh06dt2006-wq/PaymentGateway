@@ -262,6 +262,7 @@ func run() error {
 		}
 		if cfg.Role.Is(config.RoleAdmin) {
 			acc := account.New(db, cfg.UserKeys)
+			acc.UsePasskeys(cfg.AdminURL)
 			if cfg.Mail != nil {
 				acc.UseLinks(cfg.AdminURL)
 			}

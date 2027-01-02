@@ -154,8 +154,9 @@ Merchant mất hết tài khoản quản trị: người có quyền trên máy 
 ### Đăng nhập và thao tác nhạy cảm
 
 - Mọi tài khoản phải bật xác thực hai bước. Mất điện thoại thì dùng mã dự phòng, nhờ quản trị nền tảng gỡ, hoặc chạy `bin/server reset-2fa -email …`.
+- Nên thêm **passkey** (bấm vào email của bạn ở góc phải): đăng nhập bằng vân tay, khuôn mặt hoặc mã mở khoá máy. Trang giả lấy được mật khẩu và mã 6 số nhưng không lấy được passkey, nên tài khoản có passkey thì mã 6 số không đăng nhập được nữa. Mất thiết bị thì dùng mã dự phòng. Cần `ADMIN_URL` là https với tên miền; đổi tên miền thì phải thêm lại passkey.
 - Sửa key cổng, tạo API key, đổi webhook, tên miền, thành viên, duyệt lệch tiền và hoàn tiền phải nhập lại mã nếu lần nhập trước đã quá 10 phút (30 phút với form đang điền dở).
-- Có `SMTP_URL` thì người có vai trò Quản trị của merchant nhận email khi các mục trên thay đổi; chủ tài khoản nhận email khi mật khẩu hoặc xác thực hai bước thay đổi.
+- Có `SMTP_URL` thì người có vai trò Quản trị của merchant nhận email khi các mục trên thay đổi; chủ tài khoản nhận email khi mật khẩu, passkey hoặc xác thực hai bước thay đổi.
 - Sai mật khẩu hoặc sai mã 10 lần trong 15 phút thì bị chặn. Giới hạn này đếm chung cho mọi bản đang chạy.
 
 ## API key

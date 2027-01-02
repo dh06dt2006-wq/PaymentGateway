@@ -90,13 +90,13 @@ jobs:
         run: docker run --rm -v "$PWD:/w:ro" -w /w python:3.9-alpine@sha256:c99b6eb43b3ac4d750db3d6e8b22268d5ea9a99deead7218ce3deda7f2ca029c python -B -m unittest discover -s sdk/python/tests
       - name: Ứng dụng mẫu qua bộ kiểm thử chung
         run: scripts/test-sdk.sh node python
-      - name: Cửa sổ thanh toán trong trình duyệt
+      - name: Cửa sổ thanh toán và passkey trong trình duyệt
         run: |
           docker run -d --rm --name pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
           timeout 60 sh -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
           PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright-core" BROWSER_CHANNEL=chrome \
-          TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/test-popup.sh
+          TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/test-browser.sh
       - name: Đóng gói lặp lại được và cài được
         run: |
           scripts/package-sdk.sh 0.0.1 "$RUNNER_TEMP/a"
