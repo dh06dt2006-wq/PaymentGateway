@@ -22,7 +22,7 @@ flowchart LR
   A -- "2. chuyển khách" --> H[Trang thanh toán]
   subgraph Core [Core Go: private hoặc trung tâm]
     H --- C[API và quyết toán]
-    C --- G[Adapter VNPay, MoMo, ZaloPay, payOS, Stripe]
+    C --- G[Adapter VNPay, MoMo, ZaloPay, payOS, SePay, Stripe]
   end
   G -- "3. thanh toán" --> X[Cổng]
   X -- "4. webhook" --> C
@@ -245,9 +245,9 @@ WHMCS cần giấy phép nên CI chạy module trên một WHMCS giả dựng th
 
 | # | Tính năng | Ghi chú | Cỡ |
 |---|---|---|---|
-| 7.1 | SePay | Có môi trường thử, IPN và API tra đơn, nhận VietQR, Napas và thẻ. Chưa tìm thấy API hoàn tiền | Vừa |
+| 7.1 **Đã viết**, chưa trả thử bằng tài khoản riêng | SePay | VietQR, Napas và thẻ. Chỉ huỷ được trọn khoản thẻ trong ngày, không hoàn được chuyển khoản | Vừa |
 | 7.2 | Cổng tiếp theo | OnePAY, ShopeePay hoặc PayPal, tuỳ khách cần. Chỉ làm khi có tài liệu chính thức và tài khoản thử | Vừa mỗi cổng |
-| 7.3 | Tự ẩn kênh đang hỏng | Giám sát đã biết cổng nào không trả lời. Trang chọn cổng tạm xếp kênh đó xuống cuối hoặc ẩn đi, không bao giờ ẩn kênh cuối cùng | Nhỏ |
+| 7.3 **Đã làm** | Xếp kênh đang hỏng xuống cuối | Kèm ghi chú cho khách. Không ẩn hẳn, để đoán sai cũng không làm khách hết cách trả | Nhỏ |
 | 7.4 | Trừ tiền định kỳ qua ví MoMo, ZaloPay | Hiện chỉ Stripe. Cần hợp đồng riêng với từng ví | Lớn |
 
 **Xong khi:** mỗi cổng mới trả được một khoản ở môi trường thử thật, không chỉ máy chủ giả.

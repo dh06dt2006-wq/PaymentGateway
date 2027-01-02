@@ -29,5 +29,5 @@
 </body>
 </html>
 {{define "channels"}}{{if .Channels}}<h1>Chọn cách thanh toán</h1>
-<form method="post" action="/pay/{{.UID}}{{.Query}}" target="{{.Target}}" rel="noopener">{{range .Channels}}<button name="channel" value="{{.Code}}">{{.Name}}</button>{{end}}</form>
+<form method="post" action="/pay/{{.UID}}{{.Query}}" target="{{.Target}}" rel="noopener">{{range .Channels}}<button name="channel" value="{{.Code}}">{{.Name}}{{if index $.Trouble .ID}}<small>Đang gặp sự cố, có thể chưa mở được</small>{{end}}</button>{{end}}</form>
 {{else}}<p class="note bad">Hiện chưa có cách thanh toán nào dùng được cho số tiền này. Hãy liên hệ {{.MerchantName}}.</p>{{end}}{{end}}

@@ -127,7 +127,8 @@ func (s *Service) seeRefund(ctx context.Context, tx pgx.Tx, t Transaction, f gat
 	if status == "failed" {
 		reason = "provider:" + f.RawCode
 	}
-	have, err := scanRefund(tx.QueryRow(ctx, refundSelect+`WHERE f.transaction_id=$1 AND (f.ref=$2 OR (f.provider_refund_id=$3 AND $3 <> '')) ORDER BY f.ref=$2 DESC LIMIT 1`, t.ID, f.Ref, f.ID))
+	have, err := scanRefund(tx.QueryRow(ctx, refundSelect+`WHERE f.transaction_id=$1 AND (f.ref=$2 OR (f.provider_refund_id=$3 AND $3 <> '')
+		OR ($4 AND f.amount=$5 AND f.status <> 'failed' AND f.provider_refund_id='')) ORDER BY f.ref=$2 DESC, f.provider_refund_id=$3 DESC LIMIT 1`, t.ID, f.Ref, f.ID, f.Whole, f.Amount))
 	switch {
 	case err == nil && status == "pending":
 		return 0, nil

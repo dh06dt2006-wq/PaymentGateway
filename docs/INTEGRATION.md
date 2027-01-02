@@ -233,6 +233,7 @@ Khách sắp hết credit thì tự trừ thẻ đã lưu bằng `POST /api/v1/p
 | Cổng | Hoàn trên trang của cổng | Khiếu nại |
 |---|---|---|
 | Stripe | Tự ghi nhận, có webhook | Tự ghi nhận, có webhook |
+| SePay | Tự ghi nhận, có webhook | Cổng không báo qua API |
 | VNPAY, MoMo | Đối soát báo "Đã hoàn", người quản trị bấm **Ghi lại** ở trang giao dịch | Cổng không báo qua API |
 | ZaloPay, payOS | Cổng không báo; người quản trị tự **Ghi lại** | Cổng không báo qua API |
 
@@ -243,6 +244,7 @@ Khiếu nại đang mở thì không hoàn tiền được nữa: ngân hàng đ
 | VNPAY | Được. VNPAY không cho tra riêng từng lần hoàn, nên khi mất phản hồi người quản trị phải xem trên trang VNPAY rồi kết luận |
 | MoMo, ZaloPay | Được |
 | Stripe | Được. Khoá hạn chế `rk_…` cần thêm quyền ghi **Refunds** |
+| SePay | Chỉ hoàn trọn khoản trả bằng thẻ, trước giờ quyết toán của ngày. Trường hợp khác thì lần hoàn thành `failed` |
 | payOS | Không có API, hoàn trên trang của payOS |
 
 ## 8. Bộ kiểm thử chung

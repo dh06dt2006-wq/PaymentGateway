@@ -33,6 +33,7 @@ type Provider struct {
 	client  *http.Client
 	mu      sync.Mutex
 	orders  map[string]*order
+	down    map[string]error // khoá của kênh → lỗi khi tạo thanh toán
 	cards   map[string]*card
 
 	refunds    map[string]gateway.Status
@@ -49,6 +50,7 @@ func New(publicURL string) *Provider {
 		payBase: publicURL + "/mock/pay/",
 		client:  &http.Client{Timeout: 10 * time.Second},
 		orders:  map[string]*order{},
+		down:    map[string]error{},
 		cards:   map[string]*card{},
 	}
 }
@@ -63,6 +65,9 @@ func (*Provider) Info() gateway.Info {
 func (p *Provider) CreatePayment(_ context.Context, cfg gateway.Config, req gateway.PaymentRequest) (gateway.Payment, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.down[cfg.Get("secret")]; err != nil {
+		return gateway.Payment{}, err
+	}
 	p.orders[req.Ref] = &order{req: req, secret: cfg.Get("secret"), status: gateway.StatusPending, amount: req.Amount}
 	return gateway.Payment{PayURL: p.payBase + req.Ref, ProviderOrderID: "MOCK-" + req.Ref}, nil
 }
@@ -135,6 +140,13 @@ func (p *Provider) Query(_ context.Context, _ gateway.Config, q gateway.QueryReq
 	}
 	return gateway.Result{Ref: q.Ref, ProviderTxnID: "MOCKTXN-" + q.Ref, Status: o.status, Amount: o.amount,
 		Currency: o.req.Currency, RawCode: string(o.status)}, nil
+}
+
+// FailCreate làm kênh dùng khoá này không tạo được thanh toán; err nil là hết lỗi.
+func (p *Provider) FailCreate(secret string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down[secret] = err
 }
 
 // FailQuery làm các lần hỏi sau về đơn này trả lỗi.

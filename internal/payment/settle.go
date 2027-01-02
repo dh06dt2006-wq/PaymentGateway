@@ -98,13 +98,14 @@ func (s *Service) settle(ctx context.Context, channelID int64, r gateway.Result,
 	return out, nil
 }
 
-// total thay số tiền của một lần chuyển khoản bằng tổng cổng đã nhận, khi hai số có thể khác nhau.
+// total hỏi lại cổng khi webhook chưa đủ để kết luận: nội dung không có chữ ký, hoặc chỉ nói về một lần chuyển khoản
+// mà số tiền có thể khác tổng đã nhận.
 func (s *Service) total(ctx context.Context, channelID int64, r gateway.Result) (gateway.Result, error) {
-	if !r.SingleTransfer {
+	if !r.SingleTransfer && !r.Unsigned {
 		return r, nil
 	}
 	t, err := scanTx(s.db.QueryRow(ctx, txSelect+`WHERE t.channel_id=$1 AND t.ref=$2`, channelID, r.Ref))
-	if IsCode(err, CodeNotFound) || (err == nil && (t.Status == "paid" || (t.Status != "review" && t.Amount == r.Amount))) {
+	if IsCode(err, CodeNotFound) || (err == nil && (t.Status == "paid" || (!r.Unsigned && t.Status != "review" && t.Amount == r.Amount))) {
 		return r, nil
 	}
 	if err != nil {

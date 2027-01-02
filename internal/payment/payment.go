@@ -574,9 +574,10 @@ func (s *Service) Attempts(ctx context.Context, paymentID int64) ([]Transaction,
 type Checkout struct {
 	Payment
 	Channels []Channel
-	Waiting  string   // mã lần thử đang chờ cổng xác nhận, rỗng nếu không có
-	Failed   bool     // lần thử gần nhất thất bại
-	EmbedOn  []string // các tên miền được nhúng trang này, rỗng là không cho nhúng
+	Trouble  map[int64]bool // kênh đang không mở được trang thanh toán, đã xếp xuống cuối
+	Waiting  string         // mã lần thử đang chờ cổng xác nhận, rỗng nếu không có
+	Failed   bool           // lần thử gần nhất thất bại
+	EmbedOn  []string       // các tên miền được nhúng trang này, rỗng là không cho nhúng
 }
 
 func (c Checkout) Open() bool { return c.Status == "pending" && time.Now().Before(c.ExpiresAt) }
@@ -606,8 +607,35 @@ func (s *Service) Checkout(ctx context.Context, uid string) (c Checkout, err err
 		if c.Channels, err = s.payable(ctx, c.MerchantID, c.Amount, c.Currency, c.OnlyChannel); IsCode(err, CodeDisabled) || IsCode(err, CodeOutOfRange) {
 			err = nil // trang vẫn hiện, báo là chưa có cách trả
 		}
+		if c.Trouble = s.troubled(ctx, c.Channels); len(c.Trouble) > 0 {
+			slices.SortStableFunc(c.Channels, func(a, b Channel) int { return boolInt(c.Trouble[a.ID]) - boolInt(c.Trouble[b.ID]) })
+		}
 	}
 	return c, err
+}
+
+// troubled trả các kênh đang hỏng: bộ giám sát vừa thấy cổng không trả lời, hoặc ba lần gần nhất của chính kênh đều
+// không mở được. Kênh hỏng chỉ bị xếp xuống cuối chứ không ẩn, nên đoán sai không làm khách hết cách trả, và chỉ cần
+// một lần mở được là về chỗ cũ.
+func (s *Service) troubled(ctx context.Context, chs []Channel) map[int64]bool {
+	ids := make([]int64, len(chs))
+	for i, c := range chs {
+		ids[i] = c.ID
+	}
+	// Sự cố của cổng thuộc cả hệ thống nên phải đọc ngoài phạm vi một merchant. Chỉ lấy số của đúng các kênh trên.
+	rows, _ := s.db.Query(store.System(ctx), `SELECT c.id FROM channels c WHERE c.id = ANY($1) AND (
+		EXISTS (SELECT 1 FROM incidents i WHERE i.merchant_id IS NULL AND i.kind='provider' AND i.subject=c.provider AND i.ended_at IS NULL AND i.seen_at > now()-interval '10 minutes')
+		OR (SELECT count(*) = 3 AND bool_and(r.failed) FROM (SELECT t.failure_reason='create_failed' failed FROM transactions t
+			WHERE t.channel_id=c.id AND coalesce(t.paid_at, t.created_at) > now()-interval '1 hour' ORDER BY coalesce(t.paid_at, t.created_at) DESC LIMIT 3) r))`, ids)
+	bad, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil { // thứ tự kênh không đáng để làm hỏng trang thanh toán
+		s.log.Error("không xét được kênh đang hỏng", "err", err)
+	}
+	out := map[int64]bool{}
+	for _, id := range bad {
+		out[id] = true
+	}
+	return out
 }
 
 // StartPayment mở một lần thử qua kênh khách chọn và trả link của cổng. payURL rỗng: không

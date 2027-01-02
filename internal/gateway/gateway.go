@@ -104,6 +104,8 @@ type Result struct {
 	// SingleTransfer: Amount chỉ là một lần chuyển khoản, chưa chắc là tổng đã
 	// nhận. Khi khác số tiền yêu cầu, tổng được hỏi lại bằng Query.
 	SingleTransfer bool
+	// Unsigned: nội dung webhook không có chữ ký, chỉ có khoá gửi kèm. Chỉ được dùng để biết phải hỏi lại đơn nào.
+	Unsigned bool
 	// CardSession khác rỗng: webhook báo về phiên lưu thẻ của Ref, không phải một
 	// khoản thanh toán. Kết quả được hỏi lại bằng CardVault.CardResult.
 	CardSession string
@@ -262,6 +264,8 @@ type SeenRefund struct {
 	Amount  int64
 	Status  Status // paid: tiền đã được trả cho khách
 	RawCode string
+	// Whole: cổng không gắn được mã của hệ thống này vào lần hoàn, nhưng mỗi khoản chỉ có một lần như vậy và luôn hoàn trọn.
+	Whole bool
 }
 
 type DisputeStatus string
