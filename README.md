@@ -94,6 +94,7 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm và sự cố. Bỏ trống là không gửi |
 | `SIGNUP_TERMS_URL` | | Địa chỉ https của bản điều khoản. Đặt thì **người lạ tự mở được cửa hàng**, xem [Cho người lạ tự đăng ký](#cho-người-lạ-tự-đăng-ký). Cần `SMTP_URL` |
 | `SIGNUP_DAILY_MAX` | | Số cửa hàng mới nhận mỗi ngày, mặc định 20 |
+| `BILLING_MERCHANT` | | Mã merchant nhận phí dùng app, xem [Bán gói dịch vụ](#bán-gói-dịch-vụ). Bỏ trống là không thu phí |
 | `METRICS_TOKEN` | | Ít nhất 16 ký tự; đặt thì mở `/metrics`, xem [Giám sát](#giám-sát) |
 | `ROLE` | | `all` (mặc định), `public`, `admin` hoặc `worker`, xem [Chạy nhiều bản](#chạy-nhiều-bản) |
 | `REPLICAS` | | Số bản nhận khách, mặc định 1. Mỗi bản cho qua một phần tương ứng của giới hạn tốc độ |
@@ -173,6 +174,18 @@ Mặc định tắt: chỉ người vận hành tạo được merchant. Đặt 
 - Chống mở hàng loạt: một hộp thư mở được một cửa hàng (kể cả viết kiểu `ten+1@`), một người chỉ có một cửa hàng chờ duyệt, cả hệ thống nhận tối đa `SIGNUP_DAILY_MAX` cửa hàng mỗi ngày.
 
 Merchant do người vận hành tạo không có hạn mức.
+
+### Bán gói dịch vụ
+
+Phí dùng app là một khoản thanh toán bình thường vào merchant của chính bạn. App không trừ gì từ tiền khách trả cho các cửa hàng.
+
+1. Tạo một merchant cho mình, thêm kênh thanh toán như mọi merchant khác, rồi đặt `BILLING_MERCHANT=<mã merchant đó>` cho tiến trình `admin` (hoặc `all`).
+2. Ở trang **Gói dịch vụ**, tạo các gói: giá mỗi tháng, hạn mức mỗi khoản, mỗi ngày và số khoản mỗi tháng. Sửa hạn mức áp ngay cho cửa hàng đang dùng; sửa giá chỉ áp cho lần mua sau.
+3. Cửa hàng đã duyệt mua 1, 3, 6 hoặc 12 tháng ở tab **Gói**. Trả xong là gói có hiệu lực.
+
+- Gia hạn thì nối tiếp hạn cũ. Đổi gói thì phần đã trả mà chưa dùng được quy ra thời gian của gói mới theo giá.
+- App gửi email nhắc trước 7 ngày, trước 1 ngày và lúc hết hạn. Hết hạn thì hạn mức còn giữ 7 ngày, sau đó về gói Miễn phí. Hoàn tiền cho khách không bao giờ bị hạn mức chặn.
+- App không tự trừ tiền gói định kỳ và không xuất hoá đơn thuế. Hoàn phí cho cửa hàng thì hoàn ở merchant của bạn, rồi **đặt gói bằng tay** ở trang Merchant → **Xem**; app không tự rút ngắn gói. Mục đó cũng dùng để tặng gói hoặc khi thu phí ngoài app.
 
 ## API key
 

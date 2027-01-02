@@ -503,6 +503,8 @@ Chưa cổng nào được thử hoàn tiền với tài khoản thật.
 
 **Hạn mức** (`internal/payment/plan.go`). `merchants.approved_at` trống thì luôn theo gói `trial`; đã duyệt thì theo `plan_id`, hết hạn quá 7 ngày thì về `free`; `plan_id` trống là không có hạn mức (merchant do người vận hành tạo). Xét ngay sau khi chèn khoản thanh toán, dưới khoá dòng `merchants`, nên gọi cùng lúc không lọt và gửi lại cùng `request_id` không bị tính hai lần. Khoản hết hạn, đã huỷ không tính. Hoàn tiền không bao giờ bị hạn mức chặn.
 
+**Thu phí** (`internal/payment/billing.go`). Mua gói tạo một khoản thanh toán ở merchant `BILLING_MERCHANT` và một dòng `invoices` ở merchant mua, giữ giá lúc mua. Khoản đó trả xong thì gói được cộng thời gian đúng một lần, dưới khoá dòng `invoices`; trang Gói tự ghi nhận khi mở, `worker` ghi nhận phần còn lại. Khoản trả muộn sau khi hết hạn thanh toán vẫn được ghi nhận. `plan_price` là giá đã trả, bằng 0 khi người vận hành tặng, nên gói tặng không quy đổi được.
+
 **Báo lừa đảo.** Trang thanh toán của cửa hàng chưa duyệt ghi rõ điều đó kèm website đã đăng ký. Mỗi khoản nhận một lời báo; địa chỉ mạng của người báo lưu dạng băm (dò ngược được nếu cố, nên xoá sau 180 ngày). Ba người khác nhau báo trong 30 ngày thì cửa hàng tự khoá và người vận hành nhận thư.
 
 **Giám sát.** `ops.Tick` chạy mỗi phút ở `worker`, một bản làm nhờ khoá tư vấn. Dấu hiệu lấy từ dữ liệu có sẵn, không gọi thử sang cổng. Cổng chỉ bị coi là hỏng khi ít nhất ba yêu cầu và một nửa số yêu cầu trong 15 phút không tới được, ở ít nhất hai merchant nếu có từ hai merchant đang dùng. Sự cố đóng sau 10 phút không thấy lại. Tiến trình nền không tự báo được lúc đang chết: `/status` thấy mốc cuối đã cũ, còn chính nó ghi bù quãng đã mất khi chạy lại.

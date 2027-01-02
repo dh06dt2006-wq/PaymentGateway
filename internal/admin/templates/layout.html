@@ -37,6 +37,7 @@
   <a href="/admin/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Merchant</a>
   {{if .User.IsPlatformAdmin}}
   <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Tài khoản</a>
+  <a href="/admin/plans" {{if eq .Nav "plans"}}aria-current="page"{{end}}>Gói dịch vụ</a>
   <a href="/admin/system" {{if eq .Nav "system"}}aria-current="page"{{end}}>Hệ thống</a>
   <a href="/admin/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký nền tảng</a>
   {{end}}
@@ -53,9 +54,13 @@
 </html>
 {{define "ceremony"}}data-site="{{.Site}}" data-challenge="{{.Challenge}}" data-user="{{.UserID}}" data-keys="{{.Keys}}"{{end}}
 {{define "limits"}}{{with .Plan}}<dl>
-  <dt>Gói</dt><dd>{{.Name}}</dd>
+  <dt>Gói</dt><dd>{{.Name}}{{if and $.PlanUntil $.ApprovedAt}}, {{if $.Lapsed}}<strong>đã hết hạn {{date $.PlanUntil}}</strong>, hạn mức giữ thêm 7 ngày{{else if $.Live}}tới {{date $.PlanUntil}}{{end}}{{end}}</dd>
   <dt>Mỗi khoản</dt><dd>{{amounts .MaxAmount}}</dd>
   <dt>Mỗi ngày</dt><dd>{{amounts .DailyAmount}}</dd>
   <dt>Mỗi tháng</dt><dd>{{if .MonthlyPayments}}{{.MonthlyPayments}} khoản{{else}}Không giới hạn số khoản{{end}}</dd>
 </dl>{{else}}<p>Không có hạn mức.</p>{{end}}
 <p>Đã dùng: {{.Usage.Month}} khoản trong tháng này{{if .Usage.Today}}, hôm nay {{amounts .Usage.Today}}{{end}}. Khoản đang chờ khách trả cũng được tính.</p>{{end}}
+{{define "invoices"}}{{if .}}<div class="scroll"><table><thead><tr><th>Lúc</th><th>Gói</th><th class="right">Phí</th><th>Tình trạng</th><th>Người mua</th></tr></thead>
+<tbody>{{range .}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td>{{.Plan}}, {{.Months}} tháng</td><td class="right nowrap">{{money .Amount .Currency}}</td>
+  <td>{{if .PaidAt}}<span class="badge paid">Đã trả</span><br><small>gói tới {{date .PaidUntil}}</small>{{else if eq .Status "pending"}}<a href="{{.PayURL}}">Trả</a>{{else}}<span class="badge {{.Status}}">{{status .Status}}</span>{{end}}</td><td>{{.By}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">Chưa mua gói lần nào.</p>{{end}}{{end}}

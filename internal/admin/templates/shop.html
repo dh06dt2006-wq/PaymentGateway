@@ -18,4 +18,12 @@
 {{else}}<p class="empty">Chưa có lời báo nào.</p>{{end}}
 <h2>Gói và hạn mức</h2>
 {{template "limits" $d}}
+<h3>Đặt gói bằng tay</h3>
+<form method="post" action="/admin/shops/{{$d.Code}}/plan" class="row">
+  <label>Gói <select name="plan"><option value="">Không có hạn mức</option>{{range $d.Plans}}{{if ne .Code "trial"}}<option value="{{.Code}}"{{if and $d.Plan (eq .Code $d.Plan.Code)}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}</select></label>
+  <label>Dùng đến hết ngày <input type="date" name="until"></label>
+  <button>Đặt gói</button>
+</form>
+<p class="hint">Dùng khi thu phí ngoài app, tặng gói, hoặc sau khi hoàn phí. Bỏ trống ngày là không hết hạn.</p>
+<h2>Các lần mua gói</h2>{{template "invoices" $d.Invoices}}
 {{end}}

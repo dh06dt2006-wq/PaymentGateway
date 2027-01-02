@@ -33,6 +33,7 @@ type Config struct {
 	Role                 Role           // phần việc của tiến trình này
 	Limits               Limits
 	Signup               Signup
+	Billing              string        // mã merchant nhận phí dùng app, rỗng là không thu
 	MetricsToken         string        // rỗng: không mở /metrics
 	ReconAt              time.Duration // giờ đối soát hằng ngày tính từ 0 giờ Việt Nam; âm là tắt
 }
@@ -141,6 +142,7 @@ func Load() (Config, error) {
 		DatabaseURL:          secrets["DATABASE_URL"],
 		PublicURL:            strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
 		ListenAddr:           ListenAddr(),
+		Billing:              os.Getenv("BILLING_MERCHANT"),
 		EnableMock:           os.Getenv("ENABLE_MOCK") == "true",
 		Production:           os.Getenv("APP_ENV") == "production",
 		AllowPrivateWebhooks: os.Getenv("WEBHOOK_ALLOW_PRIVATE") == "true",

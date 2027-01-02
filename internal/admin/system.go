@@ -20,6 +20,7 @@ import (
 // System là phần của trang quản trị nói về chính bản cài này.
 type System struct {
 	Version, PublicURL string
+	AdminURL           string
 	Check              func(context.Context) []ops.Result
 	Signup             account.SignupPolicy // TermsURL rỗng: không cho tự mở cửa hàng
 }

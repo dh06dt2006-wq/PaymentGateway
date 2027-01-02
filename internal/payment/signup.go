@@ -25,8 +25,8 @@ func CheckShop(name, website string) (origin string, err error) {
 		return "", err
 	}
 	u, err := url.Parse(strings.TrimSpace(website))
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !strings.Contains(u.Host, ".") || len(u.Host) > 200 {
-		return "", errf(CodeInvalid, "website phải có dạng https://tenmien.vn")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !strings.Contains(u.Host, ".") || len(u.Host) > 200 || !plainHost.MatchString(strings.ToLower(u.Host)) {
+		return "", errf(CodeInvalid, "website phải có dạng https://tenmien.vn; tên miền tiếng Việt viết ở dạng xn--")
 	}
 	return "https://" + strings.ToLower(u.Host), nil
 }

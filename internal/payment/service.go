@@ -57,6 +57,7 @@ type Service struct {
 	providers gateway.Registry
 	box       *secret.Box
 	publicURL string
+	billing   string // mã merchant nhận phí dùng app
 	log       *slog.Logger
 }
 

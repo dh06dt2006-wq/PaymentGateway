@@ -157,6 +157,7 @@ type PaymentRequest struct {
 	ClientIP string `json:"client_ip,omitempty"` // IP của khách, chỉ dùng với direct vì khách không mở trang của core
 
 	autopayID, linkID int64
+	invoice           bool // tiền gói: quay về trang quản trị của app, không phải trang của merchant
 }
 
 // CreditRequest: để trống cả hai thì tính theo quy tắc; merchant tự tính thì điền cả hai.
@@ -297,8 +298,10 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 	if direct {
 		ttl = paymentTTL
 	}
-	if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL); err != nil {
-		return p, false, err
+	if !r.invoice {
+		if err := s.checkReturnOrigin(ctx, caller.MerchantID, r.ReturnURL); err != nil {
+			return p, false, err
+		}
 	}
 	flow := cmp.Or(r.Flow, FlowHosted)
 	var card Card

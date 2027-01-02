@@ -80,6 +80,9 @@ func (c Checker) config(r *report) {
 	if len(c.Cfg.TrustedProxies) == 0 && strings.HasPrefix(c.Cfg.PublicURL, "https://") {
 		r.add(Warn, "Reverse proxy", "Chưa đặt TRUSTED_PROXIES: mọi khách trông như cùng một IP và sẽ chặn lẫn nhau.")
 	}
+	if c.Cfg.Signup.TermsURL != "" {
+		r.add(Warn, "Tự đăng ký", "Đang mở: người lạ tự tạo được cửa hàng. Chỉ nên mở khi đã có ý kiến pháp lý và kết quả kiểm thử xâm nhập. Điều khoản: %s", c.Cfg.Signup.TermsURL)
+	}
 	if c.Cfg.Mail == nil {
 		r.add(Warn, "Email", "Chưa đặt SMTP_URL: có người đổi key cổng hay tạo API key thì không ai được báo, sự cố cũng không báo được, và mật khẩu của tài khoản mới hiện cho người vận hành thấy.")
 	} else {

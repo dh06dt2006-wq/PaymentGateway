@@ -57,6 +57,7 @@ var messages = map[string]string{
 	"saved": "Đã lưu.", "erased": "Đã ẩn danh dữ liệu của khách. Thẻ đã lưu được gỡ ở phía cổng trong vài phút.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.", "refund_sent": "Đã ghi nhận lần hoàn. Kết quả ở mục Hoàn tiền bên dưới.",
 	"revoked": "Đã thu hồi API key.", "disconnected": "Đã ngắt kết nối. Key của website hết hiệu lực ngay.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "noticed": "Đã đổi thông báo. Trang trạng thái cập nhật trong vòng một phút.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 	"passkey_added": "Đã thêm passkey. Từ giờ đăng nhập bằng passkey, mã 6 số không còn dùng được.", "passkey_removed": "Đã gỡ passkey.",
+	"plan_bought": "Đã ghi lần mua gói. Bấm Trả để mở trang thanh toán; trả xong gói có hiệu lực ngay.",
 	"shop_opened": "Đã mở cửa hàng. Việc đầu tiên: thêm kênh thanh toán.", "shop_approved": "Đã duyệt. Hạn mức của cửa hàng giờ theo gói.", "review_asked": "Đã gửi. Người vận hành sẽ xem và báo lại.",
 }
 
@@ -110,6 +111,9 @@ func Handler(db *pgxpool.Pool, svc *payment.Service, acc *account.Service, rec *
 	mux.HandleFunc("POST /admin/merchants", u.platform(u.sensitive(u.createMerchant)))
 	mux.HandleFunc("POST /admin/m/{m}/enabled", u.platform(u.merchantEnabled))
 	mux.HandleFunc("GET /admin/shops/{m}", u.platform(u.shop))
+	mux.HandleFunc("POST /admin/shops/{m}/plan", u.platform(u.sensitive(u.setPlan)))
+	mux.HandleFunc("GET /admin/plans", u.platform(u.plans))
+	mux.HandleFunc("POST /admin/plans", u.platform(u.sensitive(u.savePlan)))
 	mux.HandleFunc("POST /admin/shops/{m}/approve", u.platform(u.sensitive(u.approveShop)))
 	mux.HandleFunc("GET /admin/users", u.platform(u.users))
 	mux.HandleFunc("POST /admin/users", u.platform(u.sensitive(u.users)))
@@ -175,6 +179,7 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"POST /admin/m/{m}/links/{id}", account.Operator, u.setLink},
 		{"GET /admin/m/{m}/plan", account.Viewer, u.plan},
 		{"POST /admin/m/{m}/plan/review", account.Admin, u.askReview},
+		{"POST /admin/m/{m}/plan/buy", account.Admin, u.buyPlan},
 		{"GET /admin/m/{m}/integration", account.Admin, u.sensitive(u.integration)},
 		{"POST /admin/m/{m}/integration/{part}", account.Admin, u.sensitive(u.setIntegration)},
 		{"POST /admin/m/{m}/connections/{id}/remove", account.Admin, u.sensitive(u.disconnect)},
@@ -418,6 +423,8 @@ var scopeNames = map[string]string{payment.ScopeCheckout: "Tạo thanh toán", p
 var funcs = template.FuncMap{
 	"money":        payment.FormatMoney,
 	"amounts":      amounts,
+	"planform":     newPlanForm,
+	"amount":       func(n int64, cur string) string { return strings.TrimSuffix(payment.FormatMoney(n, cur), " "+cur) },
 	"deref":        func(p *int64) int64 { return *p },
 	"deref_s":      func(p *string) string { return *p },
 	"time":         func(t time.Time) string { return t.In(vnTime).Format("02/01/2006 15:04:05") },
@@ -442,7 +449,7 @@ var funcs = template.FuncMap{
 	"join":     strings.Join,
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
-		"merchant.approve": "Duyệt merchant", "merchant.ask_review": "Xin duyệt merchant", "merchant.hold": "Tự khoá merchant vì bị báo lừa đảo", "user.forgot": "Xin link đặt lại mật khẩu",
+		"merchant.approve": "Duyệt merchant", "merchant.ask_review": "Xin duyệt merchant", "plan.buy": "Mua gói", "plan.paid": "Nhận phí gói", "plan.set": "Đặt gói bằng tay", "plan.save": "Sửa gói", "merchant.hold": "Tự khoá merchant vì bị báo lừa đảo", "user.forgot": "Xin link đặt lại mật khẩu",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key", "connection.approve": "Đồng ý kết nối", "connection.create": "Kết nối website", "connection.remove": "Ngắt kết nối website",
 		"member.set": "Đặt thành viên", "member.login_reset": "Đặt lại cách đăng nhập của thành viên", "support.grant": "Cho người vận hành vào hỗ trợ", "support.revoke": "Đóng quyền hỗ trợ", "support.access": "Người hỗ trợ mở trang", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.refund": "Hoàn tiền qua cổng", "payment.refund_closed": "Kết luận lần hoàn tiền", "refund.outside": "Hoàn tiền ở nơi khác", "payment.disputed": "Khách khiếu nại", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",

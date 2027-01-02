@@ -25,6 +25,9 @@ type Plan struct {
 	Active          bool
 }
 
+// Builtin: gói áp tự động, không bán.
+func (p Plan) Builtin() bool { return p.Code == PlanTrial || p.Code == PlanFree }
+
 const (
 	PlanTrial = "trial" // áp cho merchant chưa duyệt
 	PlanFree  = "free"  // áp khi gói đã trả tiền hết hạn
@@ -107,6 +110,8 @@ type Shop struct {
 	Enabled           bool
 	Plan              *Plan // gói đang áp; nil là không có hạn mức
 	Usage             Usage
+
+	planPrice int64
 }
 
 // Lapsed: gói đã qua hạn nhưng còn trong thời gian chờ.
@@ -114,9 +119,12 @@ func (s Shop) Lapsed() bool {
 	return s.PlanUntil != nil && time.Now().After(*s.PlanUntil) && time.Now().Before(s.PlanUntil.Add(PlanGrace))
 }
 
+// Live: gói có ngày hết hạn và còn hạn.
+func (s Shop) Live() bool { return s.PlanUntil != nil && time.Now().Before(*s.PlanUntil) }
+
 func (s *Service) Shop(ctx context.Context, merchantID int64) (o Shop, err error) {
-	err = s.db.QueryRow(ctx, `SELECT id, code, name, website, terms_url, created_at, approved_at, terms_accepted_at, review_note, review_requested_at, plan_until, enabled FROM merchants WHERE id=$1`, merchantID).
-		Scan(&o.ID, &o.Code, &o.Name, &o.Website, &o.TermsURL, &o.CreatedAt, &o.ApprovedAt, &o.TermsAcceptedAt, &o.ReviewNote, &o.ReviewRequestedAt, &o.PlanUntil, &o.Enabled)
+	err = s.db.QueryRow(ctx, `SELECT id, code, name, website, terms_url, created_at, approved_at, terms_accepted_at, review_note, review_requested_at, plan_until, enabled, plan_price FROM merchants WHERE id=$1`, merchantID).
+		Scan(&o.ID, &o.Code, &o.Name, &o.Website, &o.TermsURL, &o.CreatedAt, &o.ApprovedAt, &o.TermsAcceptedAt, &o.ReviewNote, &o.ReviewRequestedAt, &o.PlanUntil, &o.Enabled, &o.planPrice)
 	if err != nil {
 		return o, err
 	}
