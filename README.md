@@ -15,6 +15,8 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
 - [x] **P3 SDK và plugin đầu tiên**: SDK PHP, plugin WooCommerce; mua trọn vẹn một đơn trên WordPress thật qua cổng giả lập, trên bản cũ nhất và mới nhất được hỗ trợ (chưa phát hành)
+- [x] **P4 Bản trung tâm**, phần mềm: nút Kết nối, khoá riêng cho từng merchant, tách tiến trình, lớp ngăn cách trong database, người vận hành không vào được merchant, hoàn tiền qua cổng, giám sát và trang trạng thái
+- [ ] **P4 Bản trung tâm**, việc cần người ngoài: kiểm thử xâm nhập, ý kiến pháp lý, chạy thử với vài bên quen
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng
 
 **Chưa có cổng nào được kiểm chứng với tiền thật.** Hãy thử một khoản nhỏ trước khi dùng.
@@ -77,34 +79,52 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | Biến | Bắt buộc | Ý nghĩa |
 |---|:-:|---|
 | `DATABASE_URL` | ✓ | PostgreSQL |
-| `MASTER_KEYS` | ✓ | `id:base64(32 byte)`, cách nhau bằng dấu phẩy; khoá đầu dùng để mã hoá |
+| `MASTER_KEYS` | ✓ | `id:base64(32 byte)`, cách nhau bằng dấu phẩy; khoá đầu dùng để mã hoá. Không đặt cho `ROLE=admin`. Bỏ được nếu dùng `KMS_URL` |
+| `MASTER_PUBLIC_KEY`, `ADMIN_KEYS` | `ROLE=admin` | Xem [Chạy nhiều bản](#chạy-nhiều-bản) |
+| `KMS_URL`, `KMS_TOKEN` | | Giữ khoá chính trong HashiCorp Vault hoặc OpenBao thay cho `MASTER_KEYS`: `https://vault.example/v1/transit/keys/<tên>`, loại khoá `aes256-gcm96`. Dùng `KMS_TOKEN_FILE` thì file được đọc lại mỗi lần gọi |
 | `PUBLIC_URL` | ✓ | URL công khai để cổng gọi webhook |
+| `ADMIN_URL` | | Tên miền riêng cho trang quản trị, ví dụ `https://admin.example.com`. Mặc định trùng `PUBLIC_URL` |
 | `LISTEN_ADDR` | | Mặc định `:8080` |
 | `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ thử của VNPAY, MoMo, ZaloPay và khoá thử của Stripe |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `TRUSTED_PROXIES` | | Dải IP của reverse proxy, ví dụ `10.0.0.0/8`. **Cần đặt khi chạy sau proxy**, nếu không mọi khách trông như cùng một IP |
-| `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm. Bỏ trống là không gửi |
+| `SMTP_URL`, `MAIL_FROM` | | `smtps://user:pass@host:465` để gửi email báo thay đổi nhạy cảm và sự cố. Bỏ trống là không gửi |
+| `METRICS_TOKEN` | | Ít nhất 16 ký tự; đặt thì mở `/metrics`, xem [Giám sát](#giám-sát) |
 | `ROLE` | | `all` (mặc định), `public`, `admin` hoặc `worker`, xem [Chạy nhiều bản](#chạy-nhiều-bản) |
 | `REPLICAS` | | Số bản nhận khách, mặc định 1. Mỗi bản cho qua một phần tương ứng của giới hạn tốc độ |
 | `RATE_PER_IP`, `RATE_PER_KEY`, `RATE_PER_MERCHANT` | | Số yêu cầu mỗi giây của cả hệ thống, mặc định 30, 20, 50 |
 | `ENABLE_MOCK` | | `true` để bật cổng giả lập, chỉ dùng được khi chạy một bản |
 
-`DATABASE_URL`, `MASTER_KEYS` và `SMTP_URL` đọc được từ file: đặt `MASTER_KEYS_FILE=/đường/dẫn` thay cho `MASTER_KEYS`.
+Tài khoản trong `DATABASE_URL` phải sở hữu database nhưng **không được là superuser**, nếu không lớp ngăn cách merchant trong database mất tác dụng. Không dùng được PgBouncer ở chế độ transaction.
+
+`DATABASE_URL`, `MASTER_KEYS`, `ADMIN_KEYS`, `KMS_TOKEN`, `SMTP_URL` và `METRICS_TOKEN` đọc được từ file: đặt `MASTER_KEYS_FILE=/đường/dẫn` thay cho `MASTER_KEYS`.
 
 **Tự kiểm tra**: `bin/server check` soi cấu hình, database, khoá chính, đường ra các cổng và lịch sao lưu mà không sửa gì; mã thoát khác 0 khi có mục hỏng. Trang **Hệ thống** hiện cùng kết quả.
 
-**Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`.
+**Đổi khoá chính**: đặt `MASTER_KEYS="k2:<mới>,k1:<cũ>"` cho **mọi** bản đang chạy, khởi động lại, chạy `bin/server rotate-keys`, sau đó mới bỏ `k1`. Có tiến trình `admin` thì cập nhật cả `MASTER_PUBLIC_KEY`. Chuyển sang KMS cũng vậy: đặt `KMS_URL` cạnh `MASTER_KEYS`, chạy `rotate-keys`, rồi bỏ `MASTER_KEYS`.
+
+**Nghi lộ key của một merchant**: `bin/server replace-key -merchant shop-a` đổi khoá riêng của merchant đó. Sau đó vẫn phải đổi key ở phía cổng, vì key cũ có thể đã bị đọc.
 
 ## Chạy nhiều bản
 
-Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tải hoặc không muốn ngừng lúc một máy hỏng, chạy cùng image với vai trò khác nhau, chung database và chung `MASTER_KEYS`:
+Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tải hoặc không muốn ngừng lúc một máy hỏng, chạy cùng image với vai trò khác nhau, chung database:
 
-| `ROLE` | Làm gì | Số bản | Mở ra ngoài |
-|---|---|---|---|
-| `public` | API, trang khách trả tiền, webhook từ cổng | Hai trở lên, sau bộ cân bằng tải | `/api`, `/pay`, `/l`, `/webhooks`, `/return` |
-| `admin` | Trang quản trị | Một là đủ | `/admin`, nên chỉ cho mạng nội bộ hoặc VPN |
-| `worker` | Hỏi lại cổng, gửi webhook, trừ thẻ theo lịch, đối soát hằng ngày, gửi email | Một hoặc hai | Không |
+| `ROLE` | Làm gì | Khoá được giao | Số bản | Mở ra ngoài |
+|---|---|---|---|---|
+| `public` | API, trang khách trả tiền, webhook từ cổng, trang trạng thái | `MASTER_KEYS` | Hai trở lên, sau bộ cân bằng tải | `/api`, `/connect`, `/pay`, `/l`, `/webhooks`, `/return`, `/status` |
+| `admin` | Trang quản trị | `MASTER_PUBLIC_KEY` và `ADMIN_KEYS` | Một là đủ | `/admin`, nên ở tên miền riêng (`ADMIN_URL`) |
+| `worker` | Hỏi lại cổng, gửi webhook, trừ thẻ theo lịch, hoàn tiền, đối soát hằng ngày, gửi email, giám sát | `MASTER_KEYS` | Một hoặc hai | Không |
+
+Tiến trình `admin` nhập được key cổng nhưng **không đọc lại được**, nên chiếm được trang quản trị chưa phải là lấy được key của mọi merchant. Cấp khoá cho nó:
+
+```sh
+bin/server public-key                                    # chạy ở nơi có MASTER_KEYS, in MASTER_PUBLIC_KEY
+export ADMIN_KEYS="a1:$(openssl rand -base64 32)"        # khoá riêng cho xác thực hai bước, id khác các id trong MASTER_KEYS
+```
+
+Đang chạy một tiến trình với tài khoản đã có thì đặt `ADMIN_KEYS` cạnh `MASTER_KEYS`, chạy `rotate-keys`, rồi mới tách. Nút cần gọi cổng (đồng bộ, đối soát) khi đó do `worker` làm hộ, kết quả hiện sau vài giây.
+
 
 - Không cần phiên dính: khách và quản trị viên có thể rơi vào bản nào cũng được.
 - Bộ cân bằng tải hỏi `/readyz` (mất database thì trả 503). `/healthz` chỉ báo tiến trình còn sống.
@@ -120,10 +140,14 @@ Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tả
 
 | Vai trò | Được làm |
 |---|---|
-| Quản trị nền tảng | Tạo, khoá merchant và tài khoản; toàn quyền mọi merchant |
+| Quản trị nền tảng | Tạo, khoá merchant và tài khoản, trang Hệ thống. **Không vào được merchant** nếu không phải thành viên, trừ khi được cho vào hỗ trợ |
 | Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn lần trừ số dư, xem nhật ký |
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
 | Người xem | Xem và xuất giao dịch, xem và xuất lịch sử số dư, xem kết quả đối soát |
+
+Cần người vận hành giúp thì quản trị của merchant mở quyền hỗ trợ ở tab **Thành viên**: chỉ xem hoặc vận hành, tối đa 7 ngày, gỡ được bất cứ lúc nào, và mỗi trang họ mở đều vào nhật ký của merchant. Quyền này không chạm được tới key cổng, API key, webhook hay thành viên.
+
+Merchant mất hết tài khoản quản trị: người có quyền trên máy chủ chạy `bin/server add-member -merchant shop-a -email …`.
 
 ### Đăng nhập và thao tác nhạy cảm
 
@@ -137,8 +161,11 @@ Một bản với `ROLE=all` là đủ để bắt đầu. Khi cần chịu tả
 | Quyền | Được làm |
 |---|---|
 | `checkout:create`, `payment:read` | Mặc định, dùng cho plugin: tạo và xem thanh toán, tính credit |
+| `payment:refund` | Hoàn tiền cho khách qua cổng đã thu. Bắt buộc có hạn mức mỗi ngày (`-refund-limit VND=…`) |
 | `card:charge` | Lưu thẻ, trừ thẻ, đặt lịch. Bắt buộc có hạn mức mỗi ngày; một lịch chỉ tính vào hạn mức của ngày đặt lịch. Đừng đặt trong plugin |
 | `wallet` | Chỉ khi bật chế độ giữ số dư |
+
+Website kết nối bằng [nút Kết nối](docs/INTEGRATION.md#nút-kết-nối) có key riêng, chỉ thấy đơn của mình, và được quản lý ở tab **Tích hợp**.
 
 Key tạo trước bản này vẫn dùng được với đủ quyền như cũ. Hãy tạo key mới đúng quyền rồi thu hồi key cũ.
 
@@ -188,7 +215,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 
 ## Nối Stripe
 
-1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions. Nếu dùng lưu thẻ và tự nạp thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
+1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions, thêm quyền ghi Refunds nếu muốn hoàn tiền từ app. Nếu dùng lưu thẻ và tự nạp thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
 2. Trong app: **Kênh thanh toán** → chọn Stripe, chọn tiền tệ (VND hoặc USD), nhập khoá, để trống **Webhook signing secret** rồi lưu. Kênh sẽ hiện **URL webhook**.
 3. Trong Stripe Workbench → **Webhooks**, thêm URL đó với bốn sự kiện: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`.
 4. Chép khoá `whsec_…` Stripe vừa cấp vào kênh. Trước bước này kênh từ chối mọi topup.
@@ -197,7 +224,7 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 - Khoá thử chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
 - Số tiền của kênh USD tính bằng cent: `1000` là 10 USD. Stripe đòi tối thiểu tương đương khoảng 0,50 USD.
 - Trang thanh toán Stripe có hạn tối thiểu 30 phút, dài hơn hạn 15 phút của giao dịch trong app. Tiền trả sau khi giao dịch hết hạn vẫn được cộng.
-- Hoàn tiền và khiếu nại (chargeback) làm trong Stripe **không** tự trừ số dư. Nếu đã hoàn tiền cho một giao dịch chưa được cộng thì đừng bấm đồng bộ, vì Stripe vẫn báo phiên đó là đã trả.
+- Hoàn tiền và khiếu nại (chargeback) làm trong trang của Stripe **không** được app biết, nên không trừ vào số còn hoàn được hay số dư. Nếu đã hoàn tiền cho một giao dịch chưa được cộng thì đừng bấm đồng bộ, vì Stripe vẫn báo phiên đó là đã trả.
 
 ## Lưu thẻ và trừ thẻ định kỳ
 
@@ -224,10 +251,33 @@ curl $A/autopays -H "$H" -d '{"request_id":"auto-1","account_ref":"user-42","car
 
 ## Webhook về hệ thống của bạn
 
-Đặt URL ở tab **Webhook**; khoá ký hiện ra một lần. Cách kiểm tra chữ ký và các điều phải làm khi nhận tin nằm ở [docs/INTEGRATION.md](docs/INTEGRATION.md#4-nhận-webhook), code mẫu ở [examples/python/paymentgateway.py](examples/python/paymentgateway.py).
+Đặt URL ở tab **Webhook**; khoá ký hiện ra một lần. Cách kiểm tra chữ ký và các điều phải làm khi nhận tin nằm ở [docs/INTEGRATION.md](docs/INTEGRATION.md#5-nhận-webhook), code mẫu ở [examples/python/paymentgateway.py](examples/python/paymentgateway.py).
 
 - Tin lỗi được gửi lại tối đa 10 lần trong khoảng 11 giờ, sau đó nằm ở mục "không gửi được" để gửi lại bằng tay.
 - Bấm **Đổi khoá ký** thì trong 48 giờ mỗi tin được ký bằng cả hai khoá. Nếu khoá cũ đã lộ, bấm **Ngừng khoá cũ ngay**.
+
+## Hoàn tiền
+
+Hoàn toàn bộ hoặc một phần ở trang giao dịch, trong WooCommerce, hoặc qua [API](docs/INTEGRATION.md#7-hoàn-tiền). Tiền về lại đúng người đã trả, lấy từ tài khoản của bạn ở cổng.
+
+- Mỗi lần hoàn chỉ gửi sang cổng **một lần**. Mất phản hồi thì app hỏi lại cổng chứ không gửi lại.
+- VNPAY không cho tra riêng từng lần hoàn. Mất phản hồi thì xem trên trang của VNPAY rồi bấm kết luận ở trang giao dịch.
+- payOS không có API hoàn tiền.
+- Stripe có thể báo thành công rồi vài ngày sau ngân hàng của khách trả lại tiền. App **chưa** nhận biết trường hợp này.
+- Phần hoàn tiền của MoMo dựa vào một thư viện bên thứ ba, chưa đối chiếu được với tài liệu chính thức. Hãy thử với một khoản nhỏ trước.
+
+## Giám sát
+
+Tiến trình nền tự xem hệ thống mỗi phút. Sự cố mới thì gửi email, hết thì báo hết; cùng một chuyện không báo lại trong 6 giờ.
+
+| Sự cố | Ai nhận |
+|---|---|
+| Tác vụ nền bị dừng, webhook ứ quá 10 phút, cổng không trả lời, sao lưu ngừng, email không gửi được | Quản trị nền tảng, ở trang **Hệ thống** |
+| Website không nhận được tin, cổng từ chối liên tiếp mọi yêu cầu của một kênh (thường do sai key) | Quản trị của merchant đó, ở trang **Thanh toán** |
+
+- **`/status`** là trang trạng thái cho mọi người xem, kèm lịch sử 14 ngày, không có tên hay chuyện riêng của merchant nào. Đặt thông báo bảo trì ở trang **Hệ thống**.
+- **Phải có thêm một dịch vụ theo dõi từ bên ngoài** gọi `/status.json` mỗi phút và báo khi không thấy `"ok":true`. Tiến trình nền chết thì không tự gửi được email về chính nó.
+- **`/metrics`** cho Prometheus, mở khi có `METRICS_TOKEN`, đọc bằng `Authorization: Bearer …`. Số `pgw_http_*` là của riêng từng tiến trình, còn lại là của cả hệ thống nên chỉ lấy từ một tiến trình. Nên cảnh báo khi `pgw_database_up` bằng 0, `pgw_worker_seen_seconds` trên 300, hoặc tỉ lệ `5xx` tăng.
 
 ## Chế độ giữ số dư (tắt mặc định)
 
@@ -245,7 +295,7 @@ Bản đầu của dịch vụ có ví: nạp số dư, trừ, hoàn, sổ cái 
 TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' go test -race ./...
 ```
 
-Bộ kiểm thử cho plugin viết bằng ngôn ngữ khác: xem [docs/INTEGRATION.md](docs/INTEGRATION.md#6-bộ-kiểm-thử-chung).
+Bộ kiểm thử cho plugin viết bằng ngôn ngữ khác: xem [docs/INTEGRATION.md](docs/INTEGRATION.md#8-bộ-kiểm-thử-chung).
 
 Test tạo và xoá database riêng (`pgw_test_*`). Không đặt biến này thì test tích hợp bị bỏ qua.
 

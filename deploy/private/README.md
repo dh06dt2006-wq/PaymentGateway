@@ -90,10 +90,12 @@ Lệnh này tự sao lưu trước. Bản mới không chạy được thì nó 
 
 ## Cấu hình
 
-Sửa `.env` hoặc `secrets/` rồi chạy `./pgw restart`. Trong đó có chú thích cho từng mục. Hai việc nên làm:
+Sửa `.env` hoặc `secrets/` rồi chạy `./pgw restart`. Trong đó có chú thích cho từng mục. Ba việc nên làm:
 
 - **Giới hạn trang quản trị theo IP** bằng `ADMIN_IPS`, nếu dùng Caddy có sẵn. Dùng proxy riêng thì tự chặn `/admin`.
-- **Nhận email khi có thay đổi nhạy cảm**, như đổi key cổng hay tạo API key: đặt `MAIL_FROM` trong `.env`, và ghi vào `secrets/smtp_url` một dòng dạng `smtps://user:mat-khau@smtp.example.com:465`.
+- **Nhận email khi có sự cố hoặc thay đổi nhạy cảm**, như cổng không trả lời, website không nhận được tin, đổi key cổng: đặt `MAIL_FROM` trong `.env`, và ghi vào `secrets/smtp_url` một dòng dạng `smtps://user:mat-khau@smtp.example.com:465`.
+
+- **Theo dõi từ bên ngoài**: cho một dịch vụ theo dõi gọi `https://pay.example.com/status.json` mỗi phút và báo khi không thấy `"ok":true`. Máy chủ chết thì không tự gửi được email. Trang `/status` cho người xem.
 
 Ứng dụng của bạn chạy cùng máy, webhook cần gửi tới địa chỉ nội bộ, thì đặt `WEBHOOK_ALLOW_PRIVATE=true`.
 

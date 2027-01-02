@@ -72,7 +72,8 @@ need(substr_count(implode($state($id)['notes']), 'Cổng đã hoàn') === 3, 'm�
 
 // Sửa trạng thái trên URL khách quay về không được tính là đã trả.
 [$id, $url, $order] = $place();
-$url2 = str_replace([$first['order_key'], (string) $first['order_id']], [$order['order_key'], (string) $id], explode('&payment_id', $back)[0]);
+// strtr chứ không phải str_replace: khoá đơn ngẫu nhiên có thể chứa đúng dãy số của mã đơn cũ.
+$url2 = strtr(explode('&payment_id', $back)[0], [$first['order_key'] => $order['order_key'], (string) $first['order_id'] => (string) $id]);
 $fake = http('GET', $url2 . '&status=paid&payment_id=pay_x');
 need(strpos($fake['body'], 'Chưa nhận được xác nhận') !== false, 'trang quay về nói đang chờ', $url2 . ' ' . $fake['status']);
 need($state($id)['paid'] === false, 'sửa URL quay về không làm đơn thành đã trả');

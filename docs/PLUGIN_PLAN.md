@@ -111,7 +111,7 @@ Key cổng mã hoá AES-256-GCM có gắn ngữ cảnh và đổi được khoá
 
 ### 4.3 Danh sách gia cố
 
-S1 đến S6 đã làm. S8 làm được một phần: tách tiến trình bằng `ROLE`, nhưng mỗi tiến trình vẫn cầm đủ khoá. S7, S9 đến S11 chưa làm.
+S1 đến S11 đã làm. Riêng S10 chưa được chạy thật vì chưa phát hành bản nào. Cách làm S7, S8, S9, S11: [TECHNICAL_DESIGN.md, mục 15](TECHNICAL_DESIGN.md#15-bản-trung-tâm).
 
 | # | Lỗ hổng ban đầu | Hậu quả | Cách làm | Cần cho |
 |---|---|---|---|---|
@@ -167,20 +167,24 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | **P1 Hợp đồng và bảo mật nền** | Thanh toán không qua ví, phiên thanh toán, trang chọn cổng, quy đổi credit, OpenAPI; S1 đến S6 | Trả một đơn mà không sinh ví; credit khoá đúng tỉ lệ; khoá plugin không trừ được thẻ; bộ kiểm thử chung chạy qua |
 | **P2 Bản private** (đã làm; còn thiếu người ngoài cài thử và bản phát hành đầu tiên) | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
 | **P3 SDK và plugin đầu tiên** (đã làm, với cổng giả lập) | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
-| **P4 Bản trung tâm** | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
+| **P4 Bản trung tâm** (phần mềm đã xong; ba tiêu chí bên phải cần người ngoài, chưa làm) | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
 | **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
 
-**Tình trạng P1:** bốn tiêu chí đều có test tự động. Bộ kiểm thử chung đã chạy qua với ứng dụng mẫu viết bằng Python, chỉ dùng HTTP. Những điểm còn lại của P1:
-
-- Passkey chưa có, mới có mã TOTP.
-- Khoản lệch tiền đang chờ duyệt (`review`) chưa được báo cho merchant bằng webhook.
+**Tình trạng P1:** bốn tiêu chí đều có test tự động. Bộ kiểm thử chung đã chạy qua với ứng dụng mẫu viết bằng Python, chỉ dùng HTTP. Còn lại: passkey chưa có, mới có mã TOTP.
 
 **Làm thêm sau P1:** chạy nhiều bản và tách vai trò; bốn cách để khách trả tiền (trang của core, giao diện của ứng dụng, iframe, link thanh toán). Cách dùng: [INTEGRATION.md](INTEGRATION.md#2-chọn-cách-tích-hợp).
 
 **Tình trạng P3:** SDK PHP (`sdk/php`), plugin WooCommerce (`plugins/woocommerce`), ứng dụng mẫu chỉ dùng HTTP (`examples/python`) và ứng dụng mẫu dùng SDK (`examples/php`). Cả ba đều qua đủ bộ kiểm thử chung. CI dựng WordPress thật, đặt một đơn, trả tiền qua cổng giả lập rồi kiểm tra đơn. Còn lại:
 
-- Plugin chưa hoàn tiền được từ WooCommerce, vì core chưa có hoàn tiền về cổng (P4).
 - Chọn giấy phép. Plugin đưa lên WordPress.org phải có giấy phép tương thích GPL.
+
+**Tình trạng P4:** đã có nút Kết nối (thử trọn vẹn từ WordPress thật), S7, S8, S9, S11, hoàn tiền qua cổng, giám sát và trang trạng thái. Còn lại, đều cần người ngoài:
+
+- **Kiểm thử xâm nhập** bởi bên độc lập. Test tự động có quét mọi đường dẫn bằng tài khoản và key của merchant khác, nhưng không thay được việc này.
+- **Ý kiến pháp lý** theo mục 5.
+- **Chạy thử với vài bên quen**, sau khi P0 xong.
+
+Giới hạn đã biết: người có quyền trên máy chủ chạy `worker` hoặc `public` vẫn đọc được key của merchant, dù dùng KMS; KMS chỉ chặn được kẻ lấy bản sao database hay file khoá, và cho biết ai đã mở. Kịch bản ứng cứu ở mục 4.5 chưa được diễn tập.
 
 **P0 phải xong trước khi giao bản nào cho bên thứ ba.** Hiện chưa cổng nào được thử với tài khoản thật. Phát hành plugin lúc này là nhân lỗi, nếu có, ra mọi nơi cài đặt.
 
@@ -191,7 +195,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | Hosting dùng chung không chạy được bản private | Hướng họ sang bản trung tâm; không làm bản rút gọn kém an toàn |
 | Bên cài private không cập nhật bản vá | Báo có bản mới trong trang quản trị (chưa làm, cần nơi phát hành công khai trước), công bố lỗi bảo mật, hỗ trợ bản cũ có thời hạn |
 | Bên cài private làm mất khoá chính | Trang thiết lập bắt xác nhận đã sao lưu khoá; lệnh kiểm tra bản sao lưu |
-| Bản trung tâm ngừng làm mọi bên ngừng | Chạy nhiều bản, database dự phòng, webhook xếp hàng gửi lại |
+| Bản trung tâm ngừng làm mọi bên ngừng | Chạy nhiều bản, database dự phòng, webhook xếp hàng gửi lại, giám sát và trang trạng thái |
 | Thay đổi API làm hỏng plugin cũ | API có phiên bản, chỉ thêm không bớt trong `v1`, bộ kiểm thử chạy với plugin cũ |
 
 ## 7. Quyết định

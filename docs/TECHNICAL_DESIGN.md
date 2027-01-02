@@ -299,15 +299,15 @@ POST /api/v1/topups
 
 Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400 sai dữ liệu, 401 sai key, 404 không có, 409 trùng `request_id` khác nội dung, 502 cổng lỗi.
 
-**Webhook gửi đi** mang header `X-Signature: t=<unix>,v1=<HMAC-SHA256(t + "." + body)>` và `X-Event-Id`. Có thể gửi lặp, nên phía nhận cần bỏ qua `X-Event-Id` đã xử lý. Mỗi tin được gửi tối đa 10 lần với khoảng chờ tăng dần từ 30 giây đến 6 giờ (tổng khoảng 11 giờ), rồi chờ người bấm gửi lại. Giao dịch vào `review` chưa được báo cho tới khi duyệt xong.
+**Webhook gửi đi** mang header `X-Signature: t=<unix>,v1=<HMAC-SHA256(t + "." + body)>` và `X-Event-Id`. Có thể gửi lặp, nên phía nhận cần bỏ qua `X-Event-Id` đã xử lý. Mỗi tin được gửi tối đa 10 lần với khoảng chờ tăng dần từ 30 giây đến 6 giờ (tổng khoảng 11 giờ), rồi chờ người bấm gửi lại. Tiền về lệch thì gửi `payment.review` ngay, rồi `payment.paid` hoặc `payment.failed` khi có người duyệt.
 
 ## 6. Bảo mật
 
 **Mã hoá key**
 
-- AES-256-GCM, nonce ngẫu nhiên cho mỗi lần ghi. Bản mã dạng `v1:<key_id>:<base64>`.
-- Dữ liệu xác thực kèm (AAD) là `channel_uid + field`; chép bản mã sang kênh hoặc trường khác sẽ giải mã lỗi.
-- `MASTER_KEYS="k2:<base64>,k1:<base64>"`: khoá đầu để mã hoá, các khoá sau chỉ để giải mã.
+- Mỗi merchant có một cặp khoá riêng; bí mật được niêm phong bằng khoá công khai (HPKE: X25519, HKDF-SHA256, AES-256-GCM). Khoá bí mật nằm trong `merchant_keys`, được bọc bằng `MASTER_KEYS` hoặc KMS. Chi tiết ở mục 15.
+- Bản mã gắn với merchant, kênh và tên trường; chép sang chỗ khác sẽ mở không được. Dữ liệu cũ dạng `v1:<key_id>:<base64>` vẫn đọc được và được đổi khi chạy `rotate-keys`.
+- `MASTER_KEYS="k2:<base64>,k1:<base64>"`: khoá đầu để bọc, các khoá sau chỉ để mở.
 - Đổi khoá: thêm khoá mới lên đầu, khởi động lại, chạy `server rotate-keys`, rồi bỏ khoá cũ.
 - **Mất khoá chính là mất toàn bộ key đã lưu**; phải sao lưu khoá tách biệt với bản sao lưu database.
 
@@ -317,6 +317,7 @@ Lỗi có dạng `{"error":{"code":"amount_out_of_range","message":"…"}}`: 400
 | Phát lại webhook | Quyết toán idempotent |
 | Lộ key qua log | Kiểu dữ liệu bí mật tự che khi in; không log cấu hình |
 | Chiếm phiên quản trị | Cookie `HttpOnly`, `Secure`, `SameSite`; chống CSRF; giới hạn số lần đăng nhập |
+| Quên điều kiện `merchant_id` trong câu truy vấn | Row-Level Security trong PostgreSQL, mục 15 |
 | SSRF qua `webhook_url` và URL API trong cấu hình kênh | Chỉ HTTPS, chặn IP nội bộ lúc kết nối, không theo redirect |
 | Cổng Mock lọt vào production | Chỉ đăng ký khi `ENABLE_MOCK=true`; từ chối khởi động nếu `APP_ENV=production` |
 | CSV chứa công thức | Vô hiệu hoá ô bắt đầu bằng `= + - @` khi xuất |
@@ -336,7 +337,10 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 | Biến | Ý nghĩa |
 |---|---|
 | `DATABASE_URL` | Kết nối PostgreSQL |
-| `MASTER_KEYS` | Khoá mã hoá chính |
+| `MASTER_KEYS`, hoặc `KMS_URL` cùng `KMS_TOKEN(_FILE)` | Khoá mã hoá chính |
+| `MASTER_PUBLIC_KEY`, `ADMIN_KEYS` | Thay cho `MASTER_KEYS` ở `ROLE=admin` |
+| `ADMIN_URL` | Tên miền riêng của trang quản trị |
+| `METRICS_TOKEN` | Mở `/metrics` |
 | `PUBLIC_URL` | URL công khai, dùng tạo webhook và return URL |
 | `LISTEN_ADDR`, `APP_ENV`, `ENABLE_MOCK` | Vận hành |
 | `RECON_DAILY_AT` | Giờ đối soát tự động, mặc định `01:00`; `off` là tắt |
@@ -383,7 +387,7 @@ Mỗi lượt chạy ở nền, có trạng thái `draft / running / done / fail
 
 **Email.** `audit.Write` ghi thư vào bảng `mails` trong cùng transaction với thay đổi, nên không có thay đổi nào lọt mà không báo. Thư quá 24 giờ chưa gửi được thì bỏ.
 
-**Hợp đồng.** Test so `docs/api/openapi.json` với route, quyền và các trường JSON trong code. `internal/conformance` đóng vai core giả; test của nó chạy một ứng dụng mẫu đúng và 13 ứng dụng cố tình sai để chắc rằng mỗi lỗi đều bị bắt.
+**Hợp đồng.** Test so `docs/api/openapi.json` với route, quyền và các trường JSON trong code. `internal/conformance` đóng vai core giả; test của nó chạy một ứng dụng mẫu đúng và 14 ứng dụng cố tình sai để chắc rằng mỗi lỗi đều bị bắt.
 
 ## 12. Nhiều bản và nhiều cách tích hợp
 
@@ -413,8 +417,10 @@ Gói cài ở `deploy/private`: một file Compose, một kịch bản `pgw`, kh
 |---|---|
 | Lịch trừ thẻ đã chạy kỳ này rồi, chạy lại là trừ khách hai lần | Tạm dừng mọi lịch, lý do `restored`; người quản trị đối chiếu rồi mới bật |
 | Phiên của người đã bị khoá sống lại | Xoá mọi phiên |
-| API key, thẻ, tài khoản đã gỡ sống lại | Không tự biết được cái nào; nhắc ở trang Hệ thống cho tới khi xác nhận |
+| API key, website đã ngắt, thẻ, tài khoản đã gỡ sống lại | Không tự biết được cái nào; nhắc ở trang Hệ thống cho tới khi xác nhận |
 | Khoản khách đã trả mà hệ thống không có | Hướng dẫn đối soát từ ngày sao lưu |
+| Lần hoàn tiền đang xếp hàng có thể đã gửi rồi | Coi như đã gửi, chỉ hỏi lại cổng |
+| Lần hoàn tiền tạo sau lúc sao lưu biến mất, số còn hoàn được hiện cao hơn thực tế | **Không tự biết được.** So với trang của cổng trước khi hoàn các đơn trong khoảng đó |
 
 **Nâng cấp.** `.deployed.env` ghi bản đang chạy, `image.env` là bản trong gói. `upgrade` sao lưu bằng bản cũ, chạy bản mới, không lên được thì quay lại bản cũ. Nếu bản mới đã đổi cấu trúc database thì bản cũ từ chối khởi động thay vì ghi sai, và kịch bản in lệnh khôi phục.
 
@@ -436,4 +442,40 @@ SDK không phụ thuộc thư viện nào và dùng chung mẫu chữ ký `docs/
 | Lộ khoá | Không in lại ở trang cài đặt; đặt được trong `wp-config.php` thay vì database. Key mặc định không trừ được thẻ |
 | Core qua HTTP thường | Từ chối, trừ localhost hoặc khi đặt `PAYMENTGATEWAY_ALLOW_HTTP` |
 
-**Khoản lệch tiền** (`review`) chưa có webhook, nên cửa hàng biết khi khách quay về hoặc tới lượt hỏi lại theo lịch. Trong lúc đó đơn vẫn ở trạng thái chờ thanh toán, không bị giao nhầm.
+**Nút Kết nối.** `state` và `verifier` nằm ở transient gắn với người đang đăng nhập, nên người khác mở địa chỉ quay về cũng không nối được. Bản sao của website mang theo key thật: plugin so địa chỉ hiện tại với địa chỉ lúc kết nối, cảnh báo, và khi ngắt ở bản sao thì chỉ xoá tại chỗ.
+
+## 15. Bản trung tâm
+
+**Khoá riêng từng merchant (S7).** Niêm phong chỉ cần khoá công khai, mở cần khoá bí mật của merchant, mà khoá đó được bọc. Tiến trình mở xong nhớ trong 10 phút và mỗi lần mở ghi một dòng vào `key_opens`; không ghi được thì không mở. Lớp bọc là cặp khoá suy ra từ `MASTER_KEYS`, hoặc transit engine của Vault/OpenBao với ngữ cảnh của merchant.
+
+**Chia quyền theo tiến trình (S8).** `ROLE=admin` chỉ có phần công khai của lớp bọc: nhập key được, đọc lại thì không. Việc cần gọi cổng thì ghi yêu cầu vào database để `worker` làm (`sync_requested_at`, đối soát `queued`). Khoá TOTP dùng `ADMIN_KEYS` riêng. Trang quản trị ở tên miền khác thì tên miền đó không phục vụ gì khác, và ngược lại.
+
+**Ngăn cách trong database (S9).** Mọi bảng có `merchant_id` bật và ép Row-Level Security theo biến phiên `pgw.merchant`. Biến này lấy từ `context` lúc mượn kết nối: `store.Merchant(ctx, id)` cho một merchant, `store.System(ctx)` cho việc của cả hệ thống, không đặt là không thấy dòng nào. Bảng mới có `merchant_id` mà thiếu chính sách thì test hỏng. Superuser bỏ qua mọi chính sách, nên `check` báo hỏng khi chạy production bằng superuser. Biến phiên theo kết nối nên không dùng được PgBouncer chế độ transaction.
+
+**Người vận hành (S11).** Quản trị nền tảng không có quyền ở merchant nào nếu không phải thành viên. `support_grants` do merchant cấp, tối đa 7 ngày, chỉ tới vai trò vận hành, mỗi trang mở ra đều ghi nhật ký. Khi có `SMTP_URL`, mật khẩu mới do chính chủ đặt qua link trong email nên người vận hành không biết.
+
+**Nút Kết nối.**
+
+| Rủi ro | Xử lý |
+|---|---|
+| Gửi link kết nối cho người khác bấm, để lấy key của họ | Trang ghi rõ tên miền, bắt đánh dấu "là website của tôi"; `return_url` và `webhook_url` buộc cùng tên miền với `site` |
+| Nối website của nạn nhân vào tài khoản kẻ gian để nhận tiền thay | Plugin so `state` gắn với phiên của người đang bấm |
+| Lộ mã trên URL | Mã sống 5 phút, dùng một lần, gắn PKCE; thử sai cũng mất mã |
+| Website bị chiếm | Key không có quyền trừ thẻ; hoàn tiền tắt mặc định và có hạn mức; chỉ thấy đơn của mình |
+| Người đồng ý vừa bị gỡ quyền | Kiểm tra lại lúc đổi mã |
+
+`connections` giữ một dòng cho mỗi website. Kết nối lại thì dùng tiếp dòng cũ và thu hồi key cũ, nên đơn cũ vẫn thuộc website đó. Mỗi tin webhook được xếp hàng riêng cho địa chỉ chung của merchant và cho website sở hữu đơn, mỗi nơi một khoá ký.
+
+**Hoàn tiền.** `refunds` được ghi trước khi gọi cổng, dưới khoá của giao dịch, nên tổng các lần hoàn không vượt số đã thu. `worker` đặt `sent_at` rồi mới gửi, và không bao giờ gửi lần hai; không rõ kết quả thì hỏi lại cổng.
+
+| Cổng | Nguồn và phần chưa kiểm chứng |
+|---|---|
+| VNPAY | Tài liệu chính thức "truy-van-hoan-tien". Không có lệnh tra từng lần hoàn, nên mất phản hồi thì người phải kết luận |
+| ZaloPay | Tài liệu chính thức; đường dẫn tra kết quả hoàn chưa đối chiếu lại được |
+| MoMo | **Chưa đối chiếu tài liệu chính thức** (trang không mở được từ môi trường soạn thảo). Trường và chữ ký theo gói `momo-payment` (npm, bên thứ ba); mã kết quả chưa có nguồn xác nhận, mã lạ thì để chờ |
+| Stripe | Tài liệu chính thức. Lần hoàn đã `succeeded` rồi mới hỏng thì chưa nhận biết được |
+| payOS | Không có API |
+
+Chưa cổng nào được thử hoàn tiền với tài khoản thật.
+
+**Giám sát.** `ops.Tick` chạy mỗi phút ở `worker`, một bản làm nhờ khoá tư vấn. Dấu hiệu lấy từ dữ liệu có sẵn, không gọi thử sang cổng. Cổng chỉ bị coi là hỏng khi ít nhất ba yêu cầu và một nửa số yêu cầu trong 15 phút không tới được, ở ít nhất hai merchant nếu có từ hai merchant đang dùng. Sự cố đóng sau 10 phút không thấy lại. Tiến trình nền không tự báo được lúc đang chết: `/status` thấy mốc cuối đã cũ, còn chính nó ghi bù quãng đã mất khi chạy lại.
