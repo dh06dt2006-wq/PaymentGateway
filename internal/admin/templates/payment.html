@@ -15,6 +15,7 @@
 <dl>
   <dt>Mã thanh toán</dt><dd><code>{{$p.UID}}</code></dd>
   <dt>Mã yêu cầu</dt><dd>{{$p.RequestID}}</dd>
+  {{with $p.AnonymizedAt}}<dt>Khách</dt><dd>Đã ẩn danh lúc {{time .}}</dd>{{end}}
   {{if $p.AccountRef}}<dt>Khách</dt><dd><a href="{{$m}}/payments?q={{$p.AccountRef}}">{{$p.AccountRef}}</a></dd>{{end}}
   {{if $p.Description}}<dt>Nội dung</dt><dd>{{$p.Description}}</dd>{{end}}
   {{if $p.PaidAmount}}{{if ne (deref $p.PaidAmount) $p.Amount}}<dt>Đã nhận</dt><dd><strong>{{money (deref $p.PaidAmount) $p.Currency}}</strong> (khác số yêu cầu)</dd>{{end}}{{end}}

@@ -96,6 +96,15 @@ func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt 
 				break
 			}
 		}
+		for {
+			n, err := svc.Anonymize(ctx)
+			if err != nil && ctx.Err() == nil {
+				log.Error("ẩn danh dữ liệu quá hạn lỗi", "err", err)
+			}
+			if err != nil || n < payment.AnonymizeBatch {
+				break
+			}
+		}
 		if err := svc.Clean(ctx); err != nil && ctx.Err() == nil {
 			log.Error("dọn dữ liệu tạm lỗi", "err", err)
 		}

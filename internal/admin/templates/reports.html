@@ -1,0 +1,20 @@
+{{define "title"}}Báo cáo{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$d := .Data}}
+<h1>Báo cáo</h1>
+<form method="get" action="{{$b}}/reports" class="row filter">
+  <label>Từ ngày <input type="date" name="from" value="{{$d.From}}"></label>
+  <label>Đến ngày <input type="date" name="to" value="{{$d.To}}"></label>
+  <label>Gộp theo <select name="by"><option value="day" {{if eq $d.By "day"}}selected{{end}}>Ngày</option><option value="channel" {{if eq $d.By "channel"}}selected{{end}}>Kênh</option><option value="site" {{if eq $d.By "site"}}selected{{end}}>Website</option></select></label>
+  <button>Xem</button>
+</form>
+{{if $d.Lines}}<div class="scroll"><table>
+<thead><tr><th>{{$d.Title}}</th><th class="right">Tiền thu</th><th class="right">Hoàn lại</th><th class="right">Mất vì khiếu nại</th><th class="right">Còn lại</th><th class="right">Lần trả thành công</th></tr></thead>
+<tbody>{{range $d.Totals}}<tr><th scope="row">Cả kỳ, {{.Currency}}</th>{{template "line" .}}</tr>{{end}}
+{{range $d.Lines}}<tr><td class="nowrap">{{$d.Name .Key}}</td>{{template "line" .}}</tr>{{end}}</tbody>
+</table></div>
+<p class="pager"><a href="{{$d.CSVURL}}">Xuất CSV</a></p>
+{{else}}<p class="empty">Không có khoản nào trong khoảng ngày này.</p>{{end}}
+<p class="hint">Tiền thu tính theo ngày tiền về, gồm cả khoản khách trả trùng. Tiền hoàn tính theo ngày hoàn xong, nên một ngày có thể âm. Phí của cổng không nằm ở đây. Tỉ lệ thành công tính trên từng lần khách chọn cổng, theo ngày chọn, không gồm lần đang chờ; khách bỏ giữa chừng cũng là không thành công.</p>
+{{end}}
+{{define "line"}}<td class="right">{{money .Revenue .Currency}}<br><small>{{.Paid}} khoản</small></td><td class="right">{{if .Refunds}}{{money .Refunded .Currency}}<br><small>{{.Refunds}} lần</small>{{end}}</td><td class="right">{{if .Lost}}{{money .Lost .Currency}}{{end}}</td><td class="right"><strong>{{money .Net .Currency}}</strong></td><td class="right">{{if .Tried}}{{.SuccessRate}}%<br><small>{{.Won}}/{{.Tried}}</small>{{end}}</td>{{end}}

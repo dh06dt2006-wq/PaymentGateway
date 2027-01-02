@@ -427,7 +427,7 @@ SDK không phụ thuộc thư viện nào và dùng chung mẫu chữ ký `docs/
 
 ## 15. Bản trung tâm
 
-**Khoá riêng từng merchant (S7).** Niêm phong chỉ cần khoá công khai, mở cần khoá bí mật của merchant, mà khoá đó được bọc. Tiến trình mở xong nhớ trong 10 phút và mỗi lần mở ghi một dòng vào `key_opens`; không ghi được thì không mở. Lớp bọc là cặp khoá suy ra từ `MASTER_KEYS`, hoặc transit engine của Vault/OpenBao với ngữ cảnh của merchant.
+**Khoá riêng từng merchant (S7).** Niêm phong chỉ cần khoá công khai, mở cần khoá bí mật của merchant, mà khoá đó được bọc. Tiến trình mở xong nhớ trong 10 phút và mỗi lần mở ghi một dòng vào `key_opens`; không ghi được thì không mở. Merchant xem được các lần mở này, gộp theo ngày, ở trang Nhật ký. Lớp bọc là cặp khoá suy ra từ `MASTER_KEYS`, hoặc transit engine của Vault/OpenBao với ngữ cảnh của merchant.
 
 **Chia quyền theo tiến trình (S8).** `ROLE=admin` chỉ có phần công khai của lớp bọc: nhập key được, đọc lại thì không. Việc cần gọi cổng thì ghi yêu cầu vào database để `worker` làm (`sync_requested_at`, đối soát `queued`). Khoá TOTP dùng `ADMIN_KEYS` riêng. Trang quản trị ở tên miền khác thì tên miền đó không phục vụ gì khác, và ngược lại.
 
@@ -454,6 +454,8 @@ SDK không phụ thuộc thư viện nào và dùng chung mẫu chữ ký `docs/
 Kết quả lần hoàn đã chốt chỉ đổi trong hai trường hợp: `succeeded` thành `failed` khi ngân hàng trả tiền về, và `failed` thành `succeeded` khi trước đó kết luận là cổng không nhận được mà nay cổng cho thấy đã hoàn.
 
 **Credit khi tiền trả lại.** `returnCredit` tính lại từ đầu mỗi lần có thay đổi, dưới khoá dòng `payments`: số tiền còn lại = đã thu trừ các lần hoàn thành công trừ khiếu nại đã thua; credit được giữ = quy tắc đã khoá áp vào số còn lại, không vượt số đã khoá; không có quy tắc hoặc không khớp gói nào thì chia theo tỉ lệ. Hiệu với lần trước là `credit_change`.
+
+**Ẩn danh** (`internal/payment/privacy.go`). Khoản đã xong hẳn mới được ẩn danh: không còn lần trả, lần hoàn, khiếu nại hay webhook nào đang chờ. Khoá giao dịch trước, thanh toán sau, rồi xét lại điều kiện. Bài thử tìm mã khách ở mọi cột của mọi bảng, nên bảng thêm sau này cũng bị xét.
 
 | Cổng | Nguồn và phần chưa kiểm chứng |
 |---|---|

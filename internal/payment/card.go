@@ -265,6 +265,6 @@ func (s *Service) detach(ctx context.Context, uid string) error {
 	if err := v.RemoveCard(ctx, cfg, k.ref); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, `UPDATE cards SET detach_at=NULL WHERE id=$1`, k.ID)
+	_, err = s.db.Exec(ctx, `UPDATE cards SET detach_at=NULL, customer_id='', method_id='' WHERE id=$1`, k.ID)
 	return err
 }

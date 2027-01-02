@@ -53,7 +53,7 @@ func (p page) Can(role string) bool {
 
 // messages: chỉ hiện thông báo theo mã cố định, không in chữ tuỳ ý từ URL.
 var messages = map[string]string{
-	"saved": "Đã lưu.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.", "refund_sent": "Đã ghi nhận lần hoàn. Kết quả ở mục Hoàn tiền bên dưới.",
+	"saved": "Đã lưu.", "erased": "Đã ẩn danh dữ liệu của khách. Thẻ đã lưu được gỡ ở phía cổng trong vài phút.", "synced": "Đã hỏi lại cổng.", "asked": "Đã xếp hàng hỏi lại cổng. Tải lại trang sau khoảng một phút.", "approved": "Đã duyệt giao dịch.", "rejected": "Đã từ chối giao dịch.", "refunded": "Đã hoàn vào số dư.", "refund_sent": "Đã ghi nhận lần hoàn. Kết quả ở mục Hoàn tiền bên dưới.",
 	"revoked": "Đã thu hồi API key.", "disconnected": "Đã ngắt kết nối. Key của website hết hiệu lực ngay.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "noticed": "Đã đổi thông báo. Trang trạng thái cập nhật trong vòng một phút.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 }
 
@@ -142,6 +142,8 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"GET /admin/m/{m}/payments", account.Viewer, u.payments},
 		{"GET /admin/m/{m}/payments/{id}", account.Viewer, u.payment},
 		{"POST /admin/m/{m}/payments/{id}/{action}", account.Operator, u.closePayment},
+		{"GET /admin/m/{m}/reports", account.Viewer, u.report},
+		{"GET /admin/m/{m}/reports.csv", account.Viewer, u.reportCSV},
 		{"GET /admin/m/{m}/links", account.Viewer, u.links},
 		{"POST /admin/m/{m}/links", account.Operator, u.links},
 		{"GET /admin/m/{m}/links/{id}", account.Viewer, u.linkPage},
@@ -178,6 +180,11 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"POST /admin/m/{m}/members/{id}/remove", account.Admin, u.sensitive(u.removeMember)},
 		{"POST /admin/m/{m}/support/{action}", account.Admin, u.sensitive(u.support)},
 		{"GET /admin/m/{m}/audit", account.Admin, u.audit},
+		{"GET /admin/m/{m}/audit/keys", account.Admin, u.keyOpens},
+		{"GET /admin/m/{m}/privacy", account.Admin, u.sensitive(u.privacy)},
+		{"POST /admin/m/{m}/privacy/retention", account.Admin, u.sensitive(u.setRetention)},
+		{"POST /admin/m/{m}/privacy/export", account.Admin, u.sensitive(u.exportCustomer)},
+		{"POST /admin/m/{m}/privacy/erase", account.Admin, u.sensitive(u.eraseCustomer)},
 	}
 }
 
@@ -407,6 +414,7 @@ var funcs = template.FuncMap{
 	"reason":       label(map[string]string{payment.CodeNotFound: "Thẻ không còn dùng được", payment.CodeDisabled: "Kênh đang tắt", payment.CodeInvalid: "Yêu cầu không còn hợp lệ", "create_failed": "Cổng không tạo được thanh toán", "amount_mismatch": "Cổng báo khác số tiền yêu cầu", "rejected": "Người duyệt từ chối"}),
 	"refundstatus": label(map[string]string{"pending": "Đang chờ cổng", "succeeded": "Đã hoàn", "failed": "Không hoàn được"}),
 	"refundreason": label(map[string]string{"not_received": "Cổng không nhận được yêu cầu", "closed_by_admin": "Người quản trị kết luận là không hoàn"}),
+	"clock":        func(t time.Time) string { return t.In(vnTime).Format("15:04:05") },
 	"date":         func(t time.Time) string { return t.In(vnTime).Format("02/01/2006") },
 	"runstatus":    label(map[string]string{"draft": "Chờ chọn cột", "queued": "Chờ tới lượt", "running": "Đang chạy", "done": "Hoàn tất", "failed": "Lỗi"}),
 	"kind": label(map[string]string{recon.KindAmount: "Lệch số tiền", recon.KindStatus: "Lệch trạng thái", recon.KindMissingProvider: "Thiếu phía cổng",
@@ -427,7 +435,7 @@ var funcs = template.FuncMap{
 		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.refund": "Hoàn tiền qua cổng", "payment.refund_closed": "Kết luận lần hoàn tiền", "refund.outside": "Hoàn tiền ở nơi khác", "payment.disputed": "Khách khiếu nại", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",
 		"credit_rule.set": "Đặt quy tắc credit", "credit_rule.remove": "Bỏ quy tắc credit", "return_origins.set": "Đổi tên miền quay về", "merchant.wallet": "Đổi chế độ giữ số dư", "review.reject": "Từ chối giao dịch", "keys.rotate": "Đổi khoá mã hoá", "keys.replace": "Đổi khoá riêng của merchant", "webhook.update": "Đổi URL webhook", "webhook.replace_secret": "Đổi khoá ký webhook", "webhook.drop_old_secret": "Ngừng khoá ký webhook cũ", "webhook.ping": "Gửi thử webhook", "webhook.retry": "Gửi lại webhook",
 		"autopay.create": "Tạo lịch trừ thẻ", "autopay.pause": "Tạm dừng lịch trừ thẻ", "autopay.resume": "Chạy tiếp lịch trừ thẻ", "autopay.cancel": "Huỷ lịch trừ thẻ", "card.remove": "Gỡ thẻ đã lưu", "debit.refund": "Hoàn lại lần trừ",
-		"recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
+		"privacy.retention": "Đổi thời hạn giữ dữ liệu khách", "customer.export": "Tải dữ liệu của một khách", "customer.erase": "Ẩn danh một khách", "recon.start": "Chạy đối soát", "recon.resolve": "Xử lý chênh lệch",
 		"system.restore": "Khôi phục từ bản sao lưu", "status.notice": "Đổi thông báo trên trang trạng thái", "system.restore_ack": "Xác nhận đã kiểm tra sau khôi phục", "user.create": "Tạo tài khoản", "user.login": "Đăng nhập", "user.enable": "Mở tài khoản", "user.disable": "Khoá tài khoản",
 		"user.totp_enable": "Bật xác thực hai bước", "user.totp_reset": "Gỡ xác thực hai bước", "user.recovery_code": "Dùng mã dự phòng", "user.reset_password": "Đặt lại mật khẩu", "user.change_password": "Đổi mật khẩu"}),
 }

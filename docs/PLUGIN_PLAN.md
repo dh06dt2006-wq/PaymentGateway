@@ -221,12 +221,12 @@ Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc s
 |---|---|---|---|---|
 | 5.1 | Khiếu nại thẻ và hoàn tiền làm ngoài app | **Đã làm.** Trước đó người bán hoàn trên trang của cổng, hoặc khách khiếu nại với ngân hàng, thì app không biết: đơn vẫn hiện đã trả đủ và vẫn cho hoàn tiếp | Nhận sự kiện của Stripe về khiếu nại, hoàn tiền và hoàn tiền bị trả lại; với cổng khác, đối soát phát hiện trạng thái đã hoàn. Tin mới `payment.disputed`, và `refund.succeeded` cho lần hoàn làm bên ngoài; email cho người bán; WooCommerce ghi vào đơn | Vừa |
 | 5.2 | Thu hồi credit khi hoàn tiền | **Đã làm.** Trước đó tin hoàn tiền không nói phải thu lại bao nhiêu credit, mỗi bên tự tính | Tính theo đúng quy tắc đã khoá và gửi kèm trong tin hoàn tiền. App vẫn không giữ số dư | Nhỏ |
-| 5.3 | Báo cáo | Chỉ có danh sách và file CSV | Doanh thu, tỉ lệ thành công, số hoàn theo ngày, kênh và website | Vừa |
-| 5.4 | Dữ liệu cá nhân | Thanh toán được giữ mãi, chưa có cách xoá hay xuất | Thời hạn lưu theo merchant; ẩn danh thông tin khách nhưng giữ số liệu kế toán; xuất dữ liệu theo mã khách | Vừa |
-| 5.5 | Nhật ký mở khoá | Đã ghi vào database nhưng không hiện ở đâu | Cho merchant xem tiến trình nào đã mở khoá của họ, lúc nào | Nhỏ |
+| 5.3 | Báo cáo | **Đã làm.** Trước đó chỉ có danh sách và file CSV | Doanh thu, tỉ lệ thành công, số hoàn theo ngày, kênh và website | Vừa |
+| 5.4 | Dữ liệu cá nhân | **Đã làm.** Trước đó thanh toán được giữ mãi, chưa có cách xoá hay xuất | Thời hạn lưu theo merchant; ẩn danh thông tin khách nhưng giữ số liệu kế toán; xuất dữ liệu theo mã khách | Vừa |
+| 5.5 | Nhật ký mở khoá | **Đã làm.** Trước đó đã ghi vào database nhưng không hiện ở đâu | Cho merchant xem tiến trình nào đã mở khoá của họ, lúc nào | Nhỏ |
 | 5.6 | Xoá phần ví cũ | **Đã làm.** Cách nâng cấp và tra dữ liệu cũ: [README](../README.md#nâng-cấp-từ-bản-có-ví) | Xoá code, giữ bảng để tra lịch sử | Vừa |
 
-**Xong khi:** hoàn tiền hay khiếu nại ở phía cổng giả lập và Stripe giả đều hiện trong app và tới được website; không hoàn được quá số còn lại.
+**Xong** ngày 02/01/2027: hoàn tiền hay khiếu nại ở phía cổng giả lập và Stripe giả đều hiện trong app và tới được website; không hoàn được quá số còn lại.
 
 ### P6. Nhiều ứng dụng nối được hơn
 

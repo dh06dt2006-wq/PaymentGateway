@@ -156,7 +156,7 @@ func (s *Service) CreateAutopay(ctx context.Context, by audit.Actor, caller Call
 			VALUES ($1,$2,$3,$4,$5,$6,'schedule',$7,$8,$9,$10,nullif($11::bigint,0),$9)`, merchantID, k.ID, uid, r.RequestID, r.AccountRef, ch.Currency, r.Amount, r.Every, start, r.Credit, caller.APIKeyID); err != nil {
 			return err
 		}
-		return audit.Write(ctx, tx, by, merchantID, "autopay.create", uid, fmt.Sprintf("%s, %s, %d %s", r.AccountRef, r.Every, r.Amount, ch.Currency))
+		return audit.Write(ctx, tx, by, merchantID, "autopay.create", uid, fmt.Sprintf("%s, %d %s", r.Every, r.Amount, ch.Currency))
 	})
 	switch {
 	case uniqueViolation(err, "autopays_request_key"):

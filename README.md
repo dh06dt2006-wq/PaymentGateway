@@ -141,7 +141,7 @@ export ADMIN_KEYS="a1:$(openssl rand -base64 32)"        # khoá riêng cho xác
 | Vai trò | Được làm |
 |---|---|
 | Quản trị nền tảng | Tạo, khoá merchant và tài khoản, trang Hệ thống. **Không vào được merchant** nếu không phải thành viên, trừ khi được cho vào hỗ trợ |
-| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn tiền, xem nhật ký |
+| Quản trị | Cấu hình kênh, API key, webhook, thành viên, duyệt lệch tiền, hoàn tiền, xem nhật ký, xem ai mở khoá cổng, dữ liệu khách |
 | Vận hành | Xem giao dịch, đồng bộ với cổng, chạy và xử lý đối soát, gửi lại webhook |
 | Người xem | Xem và xuất giao dịch, xem kết quả đối soát |
 
@@ -266,6 +266,19 @@ Hoàn toàn bộ hoặc một phần ở trang giao dịch, trong WooCommerce, h
 - **Khách khiếu nại với ngân hàng (chargeback)** qua Stripe thì hiện ngay ở trang **Thanh toán**, kèm hạn trả lời, và gửi email. Bạn trả lời trên trang của Stripe. Kênh Stripe tạo trước bản này phải thêm các sự kiện `refund.…` và `charge.dispute.…` ở trên vào webhook, và thêm quyền đọc Disputes cho khoá `rk_`.
 - Webhook mất thì nút **Hỏi cổng về hoàn tiền và khiếu nại** ở trang giao dịch, hoặc một lượt đối soát cho kỳ đó, lấy lại được.
 - Phần hoàn tiền của MoMo dựa vào một thư viện bên thứ ba, chưa đối chiếu được với tài liệu chính thức. Hãy thử với một khoản nhỏ trước.
+
+## Báo cáo
+
+Tab **Báo cáo** của mỗi merchant cộng tiền thu, tiền hoàn, tiền mất vì khiếu nại và tỉ lệ trả thành công theo ngày, kênh hoặc website, tối đa 366 ngày một lần, tải được CSV. Tiền thu tính theo ngày tiền về; phí của cổng không nằm ở đây.
+
+## Dữ liệu của người trả tiền
+
+Tab **Dữ liệu khách** (cần quyền Quản trị):
+
+- **Thời hạn giữ.** Mặc định giữ mãi. Đặt từ 90 ngày trở lên thì khoản quá hạn được ẩn danh: xoá mã khách, nội dung, URL quay về, lý do hoàn và tin gốc; giữ số tiền, trạng thái, mã yêu cầu, mã giao dịch. Khoản đang chờ, đang hoàn hoặc đang bị khiếu nại thì để lại. Webhook đã gửi cũng bị xoá theo.
+- **Tải về hoặc ẩn danh một khách** theo đúng mã khách mà ứng dụng của bạn gửi lên (`account_ref`). Ẩn danh thì gỡ luôn thẻ đã lưu ở phía cổng và dừng lịch trừ thẻ.
+
+Còn lại ngoài tầm của app: bản sao lưu cũ (cho tới khi bạn xoá), dữ liệu ở cổng thanh toán, lý do hoàn tiền mà người quản trị gõ vào và nằm trong Nhật ký. Đừng đặt tên hay số điện thoại của khách vào `request_id`, vì mã này được giữ lại.
 
 ## Giám sát
 

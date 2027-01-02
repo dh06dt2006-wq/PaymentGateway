@@ -55,6 +55,7 @@ var notices = map[string]string{
 	"webhook.update": "URL webhook bị đổi", "webhook.replace_secret": "Khoá ký webhook bị đổi",
 	"return_origins.set": "Tên miền quay về bị đổi", "credit_rule.set": "Quy tắc credit bị đổi", "credit_rule.remove": "Quy tắc credit ngừng dùng",
 	"merchant.embed": "Quyền nhúng trang thanh toán bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ", "member.login_reset": "Cách đăng nhập của một thành viên bị đặt lại",
+	"customer.erase": "Dữ liệu của một khách đã bị ẩn danh", "privacy.retention": "Thời hạn giữ dữ liệu khách bị đổi",
 	"support.grant": "Người vận hành được cho vào hỗ trợ", "payment.disputed": "Khách khiếu nại một khoản thanh toán", "refund.outside": "Một khoản được hoàn ở ngoài hệ thống",
 	"review.approve":      "Duyệt giao dịch lệch tiền",
 	"user.reset_password": "Mật khẩu của bạn bị đặt lại", "user.change_password": "Mật khẩu của bạn đã đổi",

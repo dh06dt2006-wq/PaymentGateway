@@ -57,6 +57,7 @@ type Payment struct {
 	Refunded                int64 // đã trả lại cho khách qua cổng, gồm cả khoản trả trùng
 	Credit                  *Credit
 	CreditReturned          int64 // phần credit phải thu lại vì tiền đã trả lại khách
+	AnonymizedAt            *time.Time
 	Disputes                []Dispute
 	CreditAckedAt           *time.Time
 	DuplicateResolvedAt     *time.Time
@@ -72,7 +73,7 @@ type Payment struct {
 const paymentSelect = `SELECT p.id, p.merchant_id, p.uid, p.request_id, p.account_ref, p.amount, p.currency, p.description, p.return_url, p.channel,
 	p.status, p.failure_reason, coalesce(k.uid,''), coalesce(a.uid,''), p.paid_at, p.duplicate_amount, p.credit_amount, p.credit_unit, coalesce(r.uid,''),
 	p.credit_acked_at, p.duplicate_resolved_at, p.expires_at, p.created_at, t.paid_amount, coalesce(c.code,''), coalesce(t.ref,''), coalesce(t.provider_txn_id,''), m.name, CASE WHEN p.card_id IS NOT NULL THEN 'card' ELSE p.flow END, coalesce(l.uid,''),
-	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded'), coalesce(p.connection_id,0), p.credit_returned,
+	(SELECT coalesce(sum(f.amount),0)::bigint FROM refunds f WHERE f.payment_id = p.id AND f.status = 'succeeded'), coalesce(p.connection_id,0), p.credit_returned, p.anonymized_at,
 	(SELECT jsonb_agg(jsonb_build_object('id', d.provider_dispute_id, 'transaction_ref', dt.ref, 'status', d.status, 'amount', d.amount, 'currency', d.currency, 'reason', d.reason,
 		'respond_by', d.respond_by, 'credit_change', d.credit_change, 'created_at', d.created_at) ORDER BY d.id) FROM disputes d JOIN transactions dt ON dt.id = d.transaction_id WHERE d.payment_id = p.id)
 	FROM payments p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN cards k ON k.id = p.card_id LEFT JOIN autopays a ON a.id = p.autopay_id
@@ -83,7 +84,7 @@ func (s *Service) scanPayment(row pgx.Row) (p Payment, err error) {
 	var c Credit
 	err = row.Scan(&p.ID, &p.MerchantID, &p.UID, &p.RequestID, &p.AccountRef, &p.Amount, &p.Currency, &p.Description, &p.ReturnURL, &p.OnlyChannel,
 		&p.Status, &p.FailureReason, &p.CardUID, &p.AutopayUID, &p.PaidAt, &p.DuplicateAmount, &c.Amount, &c.Unit, &c.RuleID,
-		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded, &p.connectionID, &p.CreditReturned, &p.Disputes)
+		&p.CreditAckedAt, &p.DuplicateResolvedAt, &p.ExpiresAt, &p.CreatedAt, &p.PaidAmount, &p.PaidChannel, &p.PaidRef, &p.PaidTxnID, &p.MerchantName, &p.Flow, &p.LinkUID, &p.Refunded, &p.connectionID, &p.CreditReturned, &p.AnonymizedAt, &p.Disputes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errf(CodeNotFound, "không có thanh toán này")
 	}

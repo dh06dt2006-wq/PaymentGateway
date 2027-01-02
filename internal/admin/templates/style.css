@@ -72,7 +72,9 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   .top, main { padding-left: 1rem; padding-right: 1rem; } .tabs { padding: 0 1rem; }
   .row label { flex: 1 1 100%; } .filter label { flex: 1 1 40%; }
 }
+@media (min-width: 40rem) { .tabs { flex-wrap: wrap; row-gap: 0; } }
 #tools { margin-top: 1rem; }
+form + form { margin-top: 1.2rem; }
 small { overflow-wrap: anywhere; }
 fieldset { min-width: 0; }
 .qr { display: block; width: 13rem; margin: 1rem 0; border-radius: 6px; } .code { margin: 1.2rem 0; }

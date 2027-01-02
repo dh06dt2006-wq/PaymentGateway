@@ -376,3 +376,20 @@ func NewKeyring(id string) *Keyring {
 	}
 	return k
 }
+
+// Opening là các lần một tiến trình mở khoá của merchant trong một ngày.
+type Opening struct {
+	Day, Process string
+	Times        int
+	First, Last  time.Time
+}
+
+// Openings trả nhật ký mở khoá, mới nhất trước. Chỉ giữ 90 ngày.
+func Openings(ctx context.Context, db DB, merchantID int64) ([]Opening, error) {
+	rows, err := db.Query(ctx, `SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY'), process, count(*), min(created_at), max(created_at)
+		FROM key_opens WHERE merchant_id=$1 GROUP BY 1, 2, (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date ORDER BY (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date DESC, 2 LIMIT 500`, merchantID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Opening])
+}

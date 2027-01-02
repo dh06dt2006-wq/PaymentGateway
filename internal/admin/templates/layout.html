@@ -18,6 +18,7 @@
 <nav class="tabs" aria-label="Điều hướng">
 {{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
   <a href="{{$b}}/payments" {{if eq .Nav "payments"}}aria-current="page"{{end}}>Thanh toán</a>
+  <a href="{{$b}}/reports" {{if eq .Nav "reports"}}aria-current="page"{{end}}>Báo cáo</a>
   <a href="{{$b}}/links" {{if eq .Nav "links"}}aria-current="page"{{end}}>Link</a>
   <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
   <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Thẻ và định kỳ</a>
@@ -29,6 +30,7 @@
   <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>
   <a href="{{$b}}/members" {{if eq .Nav "members"}}aria-current="page"{{end}}>Thành viên</a>
   <a href="{{$b}}/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký</a>
+  <a href="{{$b}}/privacy" {{if eq .Nav "privacy"}}aria-current="page"{{end}}>Dữ liệu khách</a>
   {{end}}
 {{else}}
   <a href="/admin/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Merchant</a>
