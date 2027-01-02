@@ -24,5 +24,7 @@
   <div class="actions"><button>Ẩn danh khách này</button></div>
 </form>
 {{else}}<p class="empty">Không có dữ liệu nào với mã khách này.</p>{{end}}{{end}}
+<h2>Toàn bộ dữ liệu</h2>
+<p><a href="/admin/m/{{.Merchant.Code}}/leave">Tải toàn bộ dữ liệu hoặc đóng cửa hàng</a></p>
 <p class="hint">Bản sao lưu cũ vẫn còn dữ liệu cho tới khi hết hạn giữ bản sao lưu. Dữ liệu ở phía cổng thanh toán do cổng quản lý, hãy yêu cầu họ riêng.</p>
 {{end}}

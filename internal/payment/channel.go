@@ -88,7 +88,9 @@ func (s *Service) SetMerchantEnabled(ctx context.Context, by audit.Actor, mercha
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var code string
-		if err := tx.QueryRow(ctx, `UPDATE merchants SET enabled=$2 WHERE id=$1 RETURNING code`, merchantID, on).Scan(&code); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE merchants SET enabled=$2 WHERE id=$1 AND closed_at IS NULL RETURNING code`, merchantID, on).Scan(&code); errors.Is(err, pgx.ErrNoRows) {
+			return errf(CodeInvalid, "merchant này đã đóng")
+		} else if err != nil {
 			return err
 		}
 		return audit.Write(ctx, tx, by, merchantID, action, code, "")
@@ -140,6 +142,11 @@ func (s *Service) CreateChannel(ctx context.Context, by audit.Actor, merchantID 
 	return c, err
 }
 
+// closedUID đánh dấu kênh đã xoá key. Chữ ký kiểm bằng khoá rỗng thì ai cũng làm giả được, nên kênh này không mở nữa.
+const closedUID = "closed-"
+
+func (c Channel) closed() bool { return strings.HasPrefix(c.UID, closedUID) }
+
 const channelCols = `id, merchant_id, uid, code, provider, name, currency, enabled, min_amount, max_amount, settings, secrets`
 
 func scanChannel(row pgx.Row) (c Channel, err error) {
@@ -171,6 +178,9 @@ func (s *Service) WebhookURL(c Channel) string { return s.publicURL + "/webhooks
 
 // open trả adapter và cấu hình đã giải mã của kênh.
 func (s *Service) open(ctx context.Context, c Channel) (gateway.Provider, gateway.Config, error) {
+	if c.closed() {
+		return nil, gateway.Config{}, errf(CodeDisabled, "kênh đã đóng")
+	}
 	p, ok := s.providers[c.Provider]
 	if !ok {
 		return nil, gateway.Config{}, fmt.Errorf("cổng %q chưa được đăng ký", c.Provider)

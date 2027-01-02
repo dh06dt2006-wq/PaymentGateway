@@ -2,6 +2,7 @@
 {{define "main"}}
 {{$m := printf "/admin/m/%s" .Merchant.Code}}{{$b := printf "%s/payments" $m}}{{$d := .Data}}
 <h1>Thanh toán</h1>
+{{if .Merchant.ClosingAt}}<p class="note warn">Cửa hàng đang chờ đóng nên không nhận khoản mới. <a href="{{$m}}/leave">Xem hoặc đổi ý</a>.</p>{{end}}
 {{if .Merchant.Pending}}<p class="note">Cửa hàng chưa được duyệt nên hạn mức còn thấp và khách thấy lời nhắc trên trang thanh toán. <a href="{{$m}}/plan">Xem hạn mức và xin duyệt</a>.</p>{{end}}
 {{range $d.Incidents}}<p class="note bad"><strong>{{.Title}}.</strong> {{.Detail}}</p>{{end}}
 {{if $d.Summary.Review}}<p class="note warn"><a href="{{$m}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}

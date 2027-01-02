@@ -118,7 +118,7 @@ func (s *Service) total(ctx context.Context, channelID int64, r gateway.Result) 
 func (s *Service) HandleWebhook(ctx context.Context, channelUID string, req gateway.WebhookRequest) gateway.Reply {
 	ch, err := s.channel(store.System(ctx), `uid=$1`, channelUID)
 	ctx = store.Merchant(ctx, ch.MerchantID)
-	if IsCode(err, CodeNotFound) {
+	if IsCode(err, CodeNotFound) || ch.closed() {
 		return gateway.Reply{Status: http.StatusNotFound, ContentType: "text/plain", Body: "not found"}
 	}
 	var p gateway.Provider

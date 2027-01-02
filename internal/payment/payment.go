@@ -351,6 +351,9 @@ func (s *Service) CreatePayment(ctx context.Context, caller Caller, r PaymentReq
 			r.ReturnURL, r.Channel, card.ID, r.autopayID, credit.Amount, credit.Unit, ruleID, now.Add(ttl), now, flow, r.linkID, caller.ConnectionID).Scan(&id); err != nil {
 			return err
 		}
+		if err := notClosing(ctx, tx, caller.MerchantID); err != nil {
+			return err
+		}
 		return planLimit(ctx, tx, caller.MerchantID, r.Currency, r.Amount)
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // yêu cầu cùng request_id vừa thắng

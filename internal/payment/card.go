@@ -104,6 +104,9 @@ func (s *Service) SetupCard(ctx context.Context, caller Caller, r CardRequest) (
 	if err != nil {
 		return Card{}, err
 	}
+	if err := notClosing(ctx, s.db, caller.MerchantID); err != nil {
+		return Card{}, err
+	}
 	uid := "card_" + rand.Text()
 	if _, err := s.db.Exec(ctx, `INSERT INTO cards (merchant_id, channel_id, uid, account_ref, return_url) VALUES ($1,$2,$3,$4,$5)`,
 		caller.MerchantID, ch.ID, uid, r.AccountRef, r.ReturnURL); err != nil {

@@ -58,6 +58,7 @@ var messages = map[string]string{
 	"revoked": "Đã thu hồi API key.", "disconnected": "Đã ngắt kết nối. Key của website hết hiệu lực ngay.", "removed": "Đã gỡ thành viên.", "linked": "Đã gửi link đặt mật khẩu cho chính chủ qua email.", "queued": "Đã xếp hàng gửi. Tải lại trang sau vài giây để xem kết quả.", "resolved": "Đã ghi nhận xử lý.", "noticed": "Đã đổi thông báo. Trang trạng thái cập nhật trong vòng một phút.", "confirmed": "Đã xác nhận. Hãy thực hiện lại thao tác vừa rồi.", "password": "Đã đổi mật khẩu. Hãy đăng nhập lại.",
 	"passkey_added": "Đã thêm passkey. Từ giờ đăng nhập bằng passkey, mã 6 số không còn dùng được.", "passkey_removed": "Đã gỡ passkey.",
 	"plan_bought": "Đã ghi lần mua gói. Bấm Trả để mở trang thanh toán; trả xong gói có hiệu lực ngay.",
+	"closing":     "Cửa hàng đã ngừng nhận tiền và sẽ bị xoá dữ liệu sau 7 ngày.", "close_cancelled": "Cửa hàng không đóng nữa, nhận tiền lại bình thường.",
 	"shop_opened": "Đã mở cửa hàng. Việc đầu tiên: thêm kênh thanh toán.", "shop_approved": "Đã duyệt. Hạn mức của cửa hàng giờ theo gói.", "review_asked": "Đã gửi. Người vận hành sẽ xem và báo lại.",
 }
 
@@ -177,6 +178,10 @@ func (u *ui) merchantRoutes() []merchantRoute {
 		{"POST /admin/m/{m}/links", account.Operator, u.links},
 		{"GET /admin/m/{m}/links/{id}", account.Viewer, u.linkPage},
 		{"POST /admin/m/{m}/links/{id}", account.Operator, u.setLink},
+		{"GET /admin/m/{m}/leave", account.Admin, u.leave},
+		{"POST /admin/m/{m}/leave/export", account.Admin, u.sensitive(u.exportAll)},
+		{"POST /admin/m/{m}/leave/close", account.Admin, u.sensitive(u.closeShop)},
+		{"POST /admin/m/{m}/leave/cancel", account.Admin, u.sensitive(u.cancelClose)},
 		{"GET /admin/m/{m}/plan", account.Viewer, u.plan},
 		{"POST /admin/m/{m}/plan/review", account.Admin, u.askReview},
 		{"POST /admin/m/{m}/plan/buy", account.Admin, u.buyPlan},
@@ -449,7 +454,7 @@ var funcs = template.FuncMap{
 	"join":     strings.Join,
 	"delivery": label(map[string]string{"delivered": "Đã nhận", "dead": "Không gửi được", "waiting": "Đang chờ gửi"}),
 	"action": label(map[string]string{"merchant.create": "Tạo merchant", "merchant.enable": "Mở merchant", "merchant.disable": "Khoá merchant",
-		"merchant.approve": "Duyệt merchant", "merchant.ask_review": "Xin duyệt merchant", "plan.buy": "Mua gói", "plan.paid": "Nhận phí gói", "plan.set": "Đặt gói bằng tay", "plan.save": "Sửa gói", "merchant.hold": "Tự khoá merchant vì bị báo lừa đảo", "user.forgot": "Xin link đặt lại mật khẩu",
+		"merchant.approve": "Duyệt merchant", "merchant.ask_review": "Xin duyệt merchant", "merchant.export": "Tải toàn bộ dữ liệu", "merchant.close": "Đóng cửa hàng", "merchant.close_cancel": "Thôi đóng cửa hàng", "merchant.close_waiting": "Chưa đóng được vì còn việc dở", "merchant.closed": "Đã đóng cửa hàng và xoá key cổng", "plan.buy": "Mua gói", "plan.paid": "Nhận phí gói", "plan.set": "Đặt gói bằng tay", "plan.save": "Sửa gói", "merchant.hold": "Tự khoá merchant vì bị báo lừa đảo", "user.forgot": "Xin link đặt lại mật khẩu",
 		"channel.create": "Tạo kênh", "channel.update": "Sửa kênh", "api_key.create": "Tạo API key", "api_key.revoke": "Thu hồi API key", "connection.approve": "Đồng ý kết nối", "connection.create": "Kết nối website", "connection.remove": "Ngắt kết nối website",
 		"member.set": "Đặt thành viên", "member.login_reset": "Đặt lại cách đăng nhập của thành viên", "support.grant": "Cho người vận hành vào hỗ trợ", "support.revoke": "Đóng quyền hỗ trợ", "support.access": "Người hỗ trợ mở trang", "member.remove": "Gỡ thành viên", "transaction.sync": "Đồng bộ giao dịch",
 		"review.approve": "Duyệt giao dịch lệch tiền", "link.create": "Tạo link thanh toán", "link.enabled": "Bật hoặc tắt link thanh toán", "merchant.embed": "Đổi quyền nhúng trang thanh toán", "payment.credit_ack": "Ghi nhận đã cộng credit", "payment.refund": "Hoàn tiền qua cổng", "payment.refund_closed": "Kết luận lần hoàn tiền", "refund.outside": "Hoàn tiền ở nơi khác", "payment.disputed": "Khách khiếu nại", "payment.duplicate_resolved": "Ghi nhận đã hoàn khoản trả trùng",

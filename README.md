@@ -339,6 +339,16 @@ Tab **Dữ liệu khách** (cần quyền Quản trị):
 
 Còn lại ngoài tầm của app: bản sao lưu cũ (cho tới khi bạn xoá), dữ liệu ở cổng thanh toán, lý do hoàn tiền mà người quản trị gõ vào và nằm trong Nhật ký. Đừng đặt tên hay số điện thoại của khách vào `request_id`, vì mã này được giữ lại.
 
+### Tải toàn bộ dữ liệu, đóng cửa hàng
+
+Tab **Dữ liệu khách** → **Tải toàn bộ dữ liệu hoặc đóng cửa hàng**, cho người có quyền Quản trị.
+
+- **Tải dữ liệu**: một file ZIP, mỗi bảng là một file JSON theo dòng, lấy tại cùng một thời điểm. Không có key cổng, API key và khoá ký.
+- **Đóng**: ngừng nhận khoản mới ngay. Trong 7 ngày vẫn xem, hoàn tiền và đổi ý được. Sau đó app gỡ thẻ ở phía cổng, rồi xoá key cổng, API key, khoá ký, khoá mã hoá riêng của cửa hàng và mọi thông tin về khách. Thành viên không còn cửa hàng nào khác thì tài khoản cũng bị xoá.
+- Còn khoản chờ trả, giao dịch lệch tiền chưa duyệt, hay lần hoàn tiền chưa có kết quả thì app chờ xong mới xoá và gửi email báo.
+- Ở lại: tên và mã cửa hàng, số tiền, trạng thái, mã giao dịch và nhật ký thao tác (có email người thao tác). Bản sao lưu cũ vẫn còn dữ liệu cho tới khi hết hạn giữ.
+- Cửa hàng đang bị khoá không tự đóng được.
+
 ## Giám sát
 
 Tiến trình nền tự xem hệ thống mỗi phút. Sự cố mới thì gửi email, hết thì báo hết; cùng một chuyện không báo lại trong 6 giờ.

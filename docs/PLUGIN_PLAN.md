@@ -261,7 +261,9 @@ Chỉ bắt đầu khi đã có kết quả kiểm thử xâm nhập và ý ki�
 | 8.1 **Đã làm** | Passkey | Đăng nhập không bị lừa bằng trang giả như mã 6 số. Làm đầu tiên trong P8 | Vừa |
 | 8.2 **Đã làm**, tắt sẵn | Tự đăng ký | Xác minh email, chấp nhận điều khoản, chống tạo hàng loạt; merchant mới có hạn mức thấp cho tới khi được duyệt | Lớn |
 | 8.3 **Đã làm**, tắt sẵn | Gói dịch vụ | Hạn mức theo gói, thu phí dùng app bằng chính cổng của app. Phí thu riêng, không trích từ tiền của khách nên app vẫn không chạm vào tiền | Lớn |
-| 8.4 | Rời đi | Tải toàn bộ dữ liệu, đóng merchant, xoá key cổng | Vừa |
+| 8.4 **Đã làm** | Rời đi | Tải toàn bộ dữ liệu, đóng merchant, xoá key cổng | Vừa |
+
+Phần mềm đã xong, nhưng 8.2 và 8.3 tắt sẵn: chưa có kết quả kiểm thử xâm nhập và ý kiến pháp lý thì chưa mở.
 
 **Xong khi:** người lạ tự đăng ký, nối website và nhận khoản đầu tiên mà không cần ai giúp; merchant mới không dùng được để lừa đảo hàng loạt.
 

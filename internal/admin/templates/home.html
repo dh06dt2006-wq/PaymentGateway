@@ -10,8 +10,8 @@
 <tbody>{{range .Data.Merchants}}<tr>
   <td>{{if .Role}}<a href="/admin/m/{{.Code}}/payments">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><code>{{.Code}}</code></td>
   <td>{{if .SupportEnds}}Hỗ trợ đến {{time .SupportEnds}}{{else if .Role}}{{role .Role}}{{else}}<small>Không vào được</small>{{end}}</td>
-  <td>{{if .Enabled}}{{if .Pending}}<span class="badge review">{{if .Asked}}Xin duyệt{{else}}Chưa duyệt{{end}}</span>{{else}}Hoạt động{{end}}{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if $platform}} <a href="/admin/shops/{{.Code}}">Xem</a>{{end}}</td>
-  {{if $platform}}<td class="right"><form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form></td>{{end}}
+  <td>{{if .ClosedAt}}Đã đóng {{date .ClosedAt}}{{else if .Enabled}}{{if .ClosingAt}}<span class="badge review">Chờ đóng</span>{{else if .Pending}}<span class="badge review">{{if .Asked}}Xin duyệt{{else}}Chưa duyệt{{end}}</span>{{else}}Hoạt động{{end}}{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if $platform}} <a href="/admin/shops/{{.Code}}">Xem</a>{{end}}</td>
+  {{if $platform}}<td class="right">{{if not .ClosedAt}}<form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form>{{end}}</td>{{end}}
 </tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">{{if $platform}}Chưa có merchant nào. Tạo merchant đầu tiên bên dưới.{{else if .Data.TermsURL}}Bạn chưa có cửa hàng nào.{{else}}Bạn chưa được thêm vào merchant nào. Nhờ quản trị viên cấp quyền.{{end}}</p>{{end}}
 {{if $platform}}

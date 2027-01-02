@@ -57,6 +57,8 @@ var notices = map[string]string{
 	"merchant.embed": "Quyền nhúng trang thanh toán bị đổi", "member.set": "Thành viên được thêm hoặc đổi quyền", "member.remove": "Thành viên bị gỡ", "member.login_reset": "Cách đăng nhập của một thành viên bị đặt lại",
 	"customer.erase": "Dữ liệu của một khách đã bị ẩn danh", "privacy.retention": "Thời hạn giữ dữ liệu khách bị đổi",
 	"support.grant": "Người vận hành được cho vào hỗ trợ", "payment.disputed": "Khách khiếu nại một khoản thanh toán", "refund.outside": "Một khoản được hoàn ở ngoài hệ thống",
+	"merchant.export": "Toàn bộ dữ liệu của cửa hàng được tải về", "merchant.close": "Cửa hàng đang chờ đóng", "merchant.close_cancel": "Cửa hàng không đóng nữa",
+	"merchant.close_waiting": "Cửa hàng chưa đóng được vì còn việc dở", "merchant.closed": "Cửa hàng đã đóng, key cổng đã xoá",
 	"plan.paid": "Đã nhận phí, gói được cộng thêm thời gian", "plan.set": "Gói của cửa hàng được đổi",
 	"merchant.approve": "Cửa hàng đã được duyệt", "merchant.hold": "Cửa hàng bị tạm khoá vì nhiều khách báo lừa đảo",
 	"review.approve":      "Duyệt giao dịch lệch tiền",

@@ -108,6 +108,9 @@ func Run(ctx context.Context, svc *payment.Service, rec *recon.Service, reconAt 
 		if err := svc.RunBilling(ctx); err != nil && ctx.Err() == nil {
 			log.Error("ghi nhận phí lỗi", "err", err)
 		}
+		if err := svc.RunClosing(ctx); err != nil && ctx.Err() == nil {
+			log.Error("đóng cửa hàng lỗi", "err", err)
+		}
 		if err := svc.Clean(ctx); err != nil && ctx.Err() == nil {
 			log.Error("dọn dữ liệu tạm lỗi", "err", err)
 		}

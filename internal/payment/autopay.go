@@ -239,7 +239,7 @@ func (s *Service) RunAutopays(ctx context.Context) (int, error) {
 	// Tăng seq và đánh dấu đang chạy TRƯỚC khi gọi cổng: máy dừng giữa chừng thì
 	// lượt này được chạy lại với cùng request_id chứ không thành một lượt mới.
 	if _, err := s.db.Exec(store.System(ctx), `UPDATE autopays SET seq=seq+1, running=true, check_at=now() WHERE id IN (
-		SELECT a.id FROM autopays a JOIN merchants m ON m.id = a.merchant_id AND m.enabled
+		SELECT a.id FROM autopays a JOIN merchants m ON m.id = a.merchant_id AND m.enabled AND m.closing_at IS NULL
 		WHERE a.status='active' AND NOT a.running AND a.next_run_at <= now()
 		ORDER BY a.next_run_at LIMIT $1 FOR UPDATE OF a SKIP LOCKED)`, autopayBatch); err != nil {
 		return 0, err

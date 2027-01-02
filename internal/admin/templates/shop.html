@@ -1,6 +1,6 @@
 {{define "title"}}{{.Data.Name}}{{end}}
 {{define "main"}}{{$d := .Data}}
-<h1>{{$d.Name}} {{if not $d.Enabled}}<span class="badge failed">Đã khoá</span>{{else if not $d.ApprovedAt}}<span class="badge review">Chưa duyệt</span>{{end}}</h1>
+<h1>{{$d.Name}} {{if $d.ClosedAt}}<span class="badge">Đã đóng</span>{{else if not $d.Enabled}}<span class="badge failed">Đã khoá</span>{{else if $d.ClosingAt}}<span class="badge review">Chờ đóng</span>{{else if not $d.ApprovedAt}}<span class="badge review">Chưa duyệt</span>{{end}}</h1>
 <dl>
   <dt>Mã</dt><dd><code>{{$d.Code}}</code></dd>
   {{if $d.Website}}<dt>Website</dt><dd><a href="{{$d.Website}}" target="_blank" rel="noopener noreferrer">{{$d.Website}}</a></dd>{{end}}

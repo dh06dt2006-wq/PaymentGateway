@@ -63,6 +63,8 @@ func (s *Service) BuyPlan(ctx context.Context, by audit.Actor, merchantID int64,
 		return errf(CodeInvalid, "gói này hiện không bán")
 	case !slices.Contains(PlanMonths, months):
 		return errf(CodeInvalid, "chọn số tháng trong danh sách")
+	case o.ClosingAt != nil:
+		return errf(CodeInvalid, "cửa hàng đang đóng")
 	case o.ApprovedAt == nil:
 		return errf(CodeInvalid, "cửa hàng cần được duyệt trước khi mua gói")
 	case o.Plan == nil:
@@ -163,7 +165,7 @@ func settleInvoice(ctx context.Context, tx pgx.Tx, id int64) error {
 	if _, err := tx.Exec(ctx, `UPDATE invoices SET paid_until=$2 WHERE id=$1`, id, next); err != nil {
 		return err
 	}
-	return audit.Write(ctx, tx, audit.Actor{Name: "hệ thống"}, merchantID, "plan.paid", plan, "tới "+next.In(vnTime).Format("02/01/2006"))
+	return audit.Write(ctx, tx, system, merchantID, "plan.paid", plan, "tới "+next.In(vnTime).Format("02/01/2006"))
 }
 
 // planUntil tính hạn mới. Cùng gói thì nối tiếp hạn cũ, kể cả khi trả muộn trong thời gian chờ. Đổi gói thì phần chưa
@@ -194,7 +196,7 @@ func (s *Service) remindPlans(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		rows, _ := tx.Query(ctx, `SELECT m.id, m.name, l.name, m.plan_until, t.step FROM merchants m JOIN plans l ON l.id=m.plan_id, LATERAL (SELECT
 				CASE WHEN m.plan_until <= now() - interval '7 days' THEN 4 WHEN m.plan_until <= now() THEN 3 WHEN m.plan_until <= now() + interval '1 day' THEN 2 WHEN m.plan_until <= now() + interval '7 days' THEN 1 ELSE 0 END step) t
-			WHERE m.enabled AND m.plan_until IS NOT NULL AND t.step > m.plan_notice ORDER BY m.id LIMIT 100 FOR UPDATE OF m SKIP LOCKED`)
+			WHERE m.enabled AND m.closing_at IS NULL AND m.plan_until IS NOT NULL AND t.step > m.plan_notice ORDER BY m.id LIMIT 100 FOR UPDATE OF m SKIP LOCKED`)
 		type due struct {
 			ID         int64
 			Shop, Plan string

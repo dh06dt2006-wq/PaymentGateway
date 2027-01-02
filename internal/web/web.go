@@ -233,7 +233,7 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, err error) {
 	case payment.CodeRate:
 		w.Header().Set("Retry-After", "1")
 		status = http.StatusTooManyRequests
-	case payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit, payment.CodePlan:
+	case payment.CodeScope, payment.CodeIP, payment.CodeKeyLimit, payment.CodePlan, payment.CodeClosing:
 		status = http.StatusForbidden
 	case payment.CodeProvider:
 		status = http.StatusBadGateway

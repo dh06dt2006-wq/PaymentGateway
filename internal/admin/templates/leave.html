@@ -1,0 +1,30 @@
+{{define "title"}}Rời đi{{end}}
+{{define "main"}}{{$b := printf "/admin/m/%s/leave" .Merchant.Code}}{{$d := .Data}}
+<h1>Tải dữ liệu và đóng cửa hàng</h1>
+<h2>Tải toàn bộ dữ liệu</h2>
+<p>Một file ZIP gồm mọi khoản thanh toán, giao dịch, lần hoàn tiền, khiếu nại, thẻ đã lưu, lịch trừ thẻ, link, đối soát, cấu hình kênh và nhật ký. Mỗi bảng là một file JSON theo dòng. Không có key cổng, API key hay khoá ký.</p>
+<form method="post" action="{{$b}}/export"><button class="plain">Tải file ZIP</button></form>
+<p class="hint">File có dữ liệu cá nhân của khách. Hãy cất ở nơi an toàn.</p>
+{{if $d.At}}
+<h2>Đang chờ đóng</h2>
+<p class="note warn">Cửa hàng đã ngừng nhận khoản mới. Dữ liệu bị xoá từ <strong>{{time $d.At}}</strong>{{if $d.Left}}, sau khi xong {{join $d.Left ", "}}{{end}}.</p>
+<p>Trong lúc chờ bạn vẫn xem được, hoàn tiền được và duyệt được giao dịch lệch tiền.</p>
+<form method="post" action="{{$b}}/cancel"><button>Không đóng nữa</button></form>
+{{else}}
+<h2>Đóng cửa hàng</h2>
+<p>Đóng xong thì:</p>
+<ul>
+  <li>Website và link thanh toán ngừng nhận tiền <strong>ngay</strong>. Lịch trừ thẻ ngừng chạy.</li>
+  <li>Sau 7 ngày, app xoá key cổng, API key, khoá ký webhook, thẻ đã lưu và mọi thông tin về khách. <strong>Không lấy lại được.</strong></li>
+  <li>Mọi thành viên bị gỡ. Ai không còn cửa hàng nào khác thì tài khoản bị xoá theo.</li>
+  <li>Số tiền, trạng thái, mã giao dịch và nhật ký thao tác ở lại, không gắn với khách nào.</li>
+</ul>
+<p>Tiền đã thu nằm ở tài khoản của bạn tại cổng nên không bị ảnh hưởng. Muốn hoàn tiền sau khi đóng thì làm ở trang của cổng.</p>
+{{if $d.Disputes}}<p class="note warn">Còn {{$d.Disputes}} khiếu nại đang mở. Sau khi đóng, bạn phải tự theo dõi ở trang của cổng.</p>{{end}}
+<form method="post" action="{{$b}}/close" class="stack">
+  <label><span>Gõ mã cửa hàng <code>{{.Merchant.Code}}</code> để xác nhận</span> <input name="confirm" autocomplete="off" required></label>
+  <div><button>Đóng cửa hàng</button></div>
+</form>
+<p class="hint">Nên tải dữ liệu trước khi đóng, và thu hồi key ở trang của cổng sau khi đóng.</p>
+{{end}}
+{{end}}

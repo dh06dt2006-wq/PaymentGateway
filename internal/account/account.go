@@ -74,6 +74,8 @@ type Merchant struct {
 	Pending     bool       // tự đăng ký, chưa được duyệt
 	Asked       bool       // đang chờ duyệt và đã gửi lời xin
 	Planned     bool       // có hạn mức theo gói
+	ClosingAt   *time.Time // đang chờ đóng
+	ClosedAt    *time.Time
 }
 
 type Service struct {
@@ -332,7 +334,7 @@ func (s *Service) Access(ctx context.Context, u User, code string) (Merchant, bo
 	return ms[0], true, nil
 }
 
-const merchantFlags = `m.approved_at IS NULL, m.approved_at IS NULL AND m.review_requested_at IS NOT NULL, m.approved_at IS NULL OR m.plan_id IS NOT NULL`
+const merchantFlags = `m.approved_at IS NULL, m.approved_at IS NULL AND m.review_requested_at IS NOT NULL, m.approved_at IS NULL OR m.plan_id IS NOT NULL, m.closing_at, m.closed_at`
 
 func (s *Service) merchants(ctx context.Context, u User, code string) ([]Merchant, error) {
 	rows, err := s.db.Query(store.System(ctx), `SELECT m.id, m.code, m.name, m.enabled, coalesce(mu.role, g.role), CASE WHEN mu.role IS NULL THEN g.expires_at END, `+merchantFlags+`

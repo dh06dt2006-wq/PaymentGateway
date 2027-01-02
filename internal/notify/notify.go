@@ -217,7 +217,7 @@ func Reseal(ctx context.Context, tx pgx.Tx, box *secret.Box, merchantID int64, d
 		ID, MerchantID int64
 		Secret         string
 	}
-	rows, _ = tx.Query(ctx, `SELECT id, merchant_id, webhook_secret FROM connections WHERE $1::bigint = 0 OR merchant_id=$1 ORDER BY id FOR UPDATE`, merchantID)
+	rows, _ = tx.Query(ctx, `SELECT id, merchant_id, webhook_secret FROM connections WHERE webhook_secret <> '' AND ($1::bigint = 0 OR merchant_id=$1) ORDER BY id FOR UPDATE`, merchantID)
 	sites, err := pgx.CollectRows(rows, pgx.RowToStructByPos[site])
 	if err != nil {
 		return 0, err
