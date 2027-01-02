@@ -81,7 +81,7 @@ Bản đầu dùng chuyển trang. Cửa sổ bật lên hay iframe để sau: c
 | Ví, trừ và hoàn số dư, trang Lịch sử số dư | Đã tắt mặc định. Chưa xoá cho tới khi được đồng ý |
 | Tự nạp khi số dư dưới ngưỡng | App không còn biết số dư. Bên thứ ba tự phát hiện sắp hết credit rồi gọi API trừ thẻ đã lưu |
 
-Cần thêm **hoàn tiền về cổng**, hiện chưa có. Bản đầu có thể để bên thứ ba hoàn trên trang của cổng, nhưng phải có trước khi mở rộng.
+**Hoàn tiền về cổng** đã có từ P4.
 
 ### Quy đổi tiền thành credit
 
@@ -150,7 +150,7 @@ Trong plugin, chủ website chỉ chỉnh thứ vô hại: tên hiển thị, tr
 
 Đây là điều tôi tìm được, không phải tư vấn pháp lý.
 
-- **Vai trò cầu nối:** app không chạm vào tiền và không giữ số dư, nên không đi theo hướng ví điện tử hay thu hộ, chi hộ. Tuy vậy, Nghị định 52/2024/NĐ-CP còn xếp **cổng thanh toán** vào dịch vụ trung gian thanh toán cần giấy phép. Theo tôi nhớ, định nghĩa của dịch vụ này nói về *cung ứng hạ tầng kỹ thuật để kết nối*, tức là không giữ tiền chưa chắc đã được miễn. **Tôi chưa mở được nguyên văn để đối chiếu.** Nghị định 436/2026/NĐ-CP (05/12/2026) cũng vừa sửa đổi nghị định này. Cần hỏi luật sư đúng câu: "phần mềm kết nối tới cổng đã có giấy phép, bằng tài khoản đứng tên khách hàng, có phải là dịch vụ cổng thanh toán không". Bản private là bán phần mềm để bên thứ ba tự chạy nên có vẻ ít rủi ro hơn, nhưng cũng nên hỏi cùng lúc.
+- **Vai trò cầu nối:** app không chạm vào tiền và không giữ số dư, nên không đi theo hướng ví điện tử hay thu hộ, chi hộ. Tuy vậy, Nghị định 52/2024/NĐ-CP còn xếp **cổng thanh toán** vào dịch vụ trung gian thanh toán cần giấy phép. Theo tôi nhớ, định nghĩa của dịch vụ này nói về *cung ứng hạ tầng kỹ thuật để kết nối*, tức là không giữ tiền chưa chắc đã được miễn. **Tôi chưa mở được nguyên văn để đối chiếu.** Nghị định 436/2026/NĐ-CP (05/12/2026) cũng vừa sửa đổi nghị định này. Theo trích đoạn trên công cụ tìm kiếm, Nghị định 436/2026 có hiệu lực từ **01/03/2027**, và định nghĩa nói trên nằm ở Thông tư 39/2014 (văn bản cũ); cả hai điều này cũng chưa đọc được nguyên văn. Cần hỏi luật sư đúng câu: "phần mềm kết nối tới cổng đã có giấy phép, bằng tài khoản đứng tên khách hàng, có phải là dịch vụ cổng thanh toán không". Bản private là bán phần mềm để bên thứ ba tự chạy nên có vẻ ít rủi ro hơn, nhưng cũng nên hỏi cùng lúc.
 - **Credit:** credit do bên thứ ba phát hành và quản lý. Đổi credit ngược lại thành tiền hoặc dùng chung giữa nhiều bên là chuyện khác hẳn về pháp lý, nên app không hỗ trợ.
 - **Dữ liệu cá nhân:** Luật 91/2025/QH15 có hiệu lực từ 01/01/2026. Bản trung tâm xử lý dữ liệu thay các bên, nên cần hợp đồng xử lý dữ liệu, thời hạn lưu, và quy trình báo vi phạm (các nguồn nêu mốc 72 giờ).
 - **PCI DSS:** khách luôn nhập thẻ trên trang của cổng. Website dùng iframe chịu thêm điều kiện về script; với chuyển trang, các nguồn chưa thống nhất. Cần đơn vị đánh giá xác nhận phạm vi cho cả bạn và bên thứ ba.
@@ -168,7 +168,7 @@ P0 và P1 làm song song được. Từ P2 trở đi, mỗi giai đoạn chỉ b
 | **P2 Bản private** (đã làm; còn thiếu người ngoài cài thử và bản phát hành đầu tiên) | Gói cài Docker có trang thiết lập lần đầu, lệnh tự kiểm tra cấu hình, sao lưu và khôi phục, nâng cấp; S10 | Người ngoài cài được chỉ bằng tài liệu; khôi phục được từ bản sao lưu |
 | **P3 SDK và plugin đầu tiên** (đã làm, với cổng giả lập) | Một SDK, một plugin nền tảng, một ứng dụng mẫu gọi HTTP thuần không dùng SDK | Mua một đơn trọn vẹn; qua bộ kiểm thử chung |
 | **P4 Bản trung tâm** (phần mềm đã xong; ba tiêu chí bên phải cần người ngoài, chưa làm) | Kết nối bằng một nút, S7 đến S9 và S11, giám sát, trang trạng thái, hoàn tiền về cổng | Kiểm thử xâm nhập không còn lỗi nghiêm trọng; có ý kiến pháp lý; chạy thử với vài bên quen |
-| **P5 Mở rộng** | Thêm plugin, SDK, cửa sổ bật lên, tự đăng ký | Theo nhu cầu thật |
+| **P5 đến P8** | Xem [mục 8](#8-kế-hoạch-tiếp-theo) | |
 
 **Tình trạng P1:** bốn tiêu chí đều có test tự động. Bộ kiểm thử chung đã chạy qua với ứng dụng mẫu viết bằng Python, chỉ dùng HTTP. Còn lại: passkey chưa có, mới có mã TOTP.
 
@@ -208,3 +208,68 @@ Giới hạn đã biết: người có quyền trên máy chủ chạy `worker` 
 | D4 | Số dư credit do bên thứ ba giữ; app chỉ tính, khoá và báo | Đã chốt |
 | D5 | Private trước, trung tâm sau | Đề xuất |
 | D6 | Plugin đầu tiên là WooCommerce, nếu chưa có khách cụ thể | Đã làm |
+
+## 8. Kế hoạch tiếp theo
+
+Viết ngày 02/01/2027, **đang chờ duyệt**. Cỡ việc so với các phần đã làm: nhỏ cỡ trang trạng thái, vừa cỡ hoàn tiền, lớn cỡ plugin WooCommerce.
+
+Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc sai sổ trước, rồi mới mở rộng. P0 (thử cổng thật) không phụ thuộc đợt nào và vẫn là điều kiện để giao cho người dùng thật.
+
+### P5. Không bỏ sót đồng nào
+
+| # | Tính năng | Hiện nay | Làm gì | Cỡ |
+|---|---|---|---|---|
+| 5.1 | Khiếu nại thẻ và hoàn tiền làm ngoài app | Người bán hoàn trên trang của cổng, hoặc khách khiếu nại với ngân hàng, thì app không biết: đơn vẫn hiện đã trả đủ và vẫn cho hoàn tiếp | Nhận sự kiện của Stripe về khiếu nại, hoàn tiền và hoàn tiền bị trả lại; với cổng khác, đối soát phát hiện trạng thái đã hoàn. Tin mới `payment.disputed`, và `refund.succeeded` cho lần hoàn làm bên ngoài; email cho người bán; WooCommerce ghi vào đơn | Vừa |
+| 5.2 | Thu hồi credit khi hoàn tiền | Tin hoàn tiền không nói phải thu lại bao nhiêu credit, mỗi bên tự tính | Tính theo đúng quy tắc đã khoá và gửi kèm trong tin hoàn tiền. App vẫn không giữ số dư | Nhỏ |
+| 5.3 | Báo cáo | Chỉ có danh sách và file CSV | Doanh thu, tỉ lệ thành công, số hoàn theo ngày, kênh và website | Vừa |
+| 5.4 | Dữ liệu cá nhân | Thanh toán được giữ mãi, chưa có cách xoá hay xuất | Thời hạn lưu theo merchant; ẩn danh thông tin khách nhưng giữ số liệu kế toán; xuất dữ liệu theo mã khách | Vừa |
+| 5.5 | Nhật ký mở khoá | Đã ghi vào database nhưng không hiện ở đâu | Cho merchant xem tiến trình nào đã mở khoá của họ, lúc nào | Nhỏ |
+| 5.6 | Xoá phần ví cũ | Tắt với merchant mới, code vẫn còn | Xoá code; giữ bảng để tra lịch sử. **Chỉ làm khi bạn đồng ý** | Vừa |
+
+**Xong khi:** hoàn tiền hay khiếu nại ở phía cổng giả lập và Stripe giả đều hiện trong app và tới được website; không hoàn được quá số còn lại.
+
+### P6. Nhiều ứng dụng nối được hơn
+
+| # | Tính năng | Vì sao | Cỡ |
+|---|---|---|---|
+| 6.1 | SDK JavaScript/TypeScript cho máy chủ (Node), kèm ứng dụng mẫu | Nhóm ứng dụng tự viết chưa có SDK. Dùng chung mẫu chữ ký và bộ kiểm thử sẵn có | Vừa |
+| 6.2 | SDK Python | Đã có ứng dụng mẫu chạy được, chỉ cần tách thành thư viện | Nhỏ |
+| 6.3 | Cửa sổ thanh toán bật lên | Khách trả tiền mà không rời trang. Dựa trên iframe đã có; đoạn script chỉ mở cửa sổ, không cầm khoá và không quyết định đơn đã trả | Vừa |
+| 6.4 | Plugin thứ hai | Theo khách đầu tiên của bạn. Nếu chưa có ai: WHMCS, vì bán hosting và dịch vụ số hợp với credit và trừ thẻ định kỳ | Lớn |
+
+**Xong khi:** mỗi SDK và plugin qua đủ bộ kiểm thử chung trong CI, như PHP và WooCommerce.
+
+### P7. Thêm cổng và chọn cổng thông minh
+
+| # | Tính năng | Ghi chú | Cỡ |
+|---|---|---|---|
+| 7.1 | SePay | Có môi trường thử, IPN và API tra đơn, nhận VietQR, Napas và thẻ. Chưa tìm thấy API hoàn tiền | Vừa |
+| 7.2 | Cổng tiếp theo | OnePAY, ShopeePay hoặc PayPal, tuỳ khách cần. Chỉ làm khi có tài liệu chính thức và tài khoản thử | Vừa mỗi cổng |
+| 7.3 | Tự ẩn kênh đang hỏng | Giám sát đã biết cổng nào không trả lời. Trang chọn cổng tạm xếp kênh đó xuống cuối hoặc ẩn đi, không bao giờ ẩn kênh cuối cùng | Nhỏ |
+| 7.4 | Trừ tiền định kỳ qua ví MoMo, ZaloPay | Hiện chỉ Stripe. Cần hợp đồng riêng với từng ví | Lớn |
+
+**Xong khi:** mỗi cổng mới trả được một khoản ở môi trường thử thật, không chỉ máy chủ giả.
+
+### P8. Bản trung tâm tự phục vụ
+
+Chỉ bắt đầu khi đã có kết quả kiểm thử xâm nhập và ý kiến pháp lý, vì từ đây người lạ tự vào được.
+
+| # | Tính năng | Làm gì | Cỡ |
+|---|---|---|---|
+| 8.1 | Passkey | Đăng nhập không bị lừa bằng trang giả như mã 6 số. Làm đầu tiên trong P8 | Vừa |
+| 8.2 | Tự đăng ký | Xác minh email, chấp nhận điều khoản, chống tạo hàng loạt; merchant mới có hạn mức thấp cho tới khi được duyệt | Lớn |
+| 8.3 | Gói dịch vụ | Hạn mức theo gói, thu phí dùng app bằng chính cổng của app. Phí thu riêng, không trích từ tiền của khách nên app vẫn không chạm vào tiền | Lớn |
+| 8.4 | Rời đi | Tải toàn bộ dữ liệu, đóng merchant, xoá key cổng | Vừa |
+
+**Xong khi:** người lạ tự đăng ký, nối website và nhận khoản đầu tiên mà không cần ai giúp; merchant mới không dùng được để lừa đảo hàng loạt.
+
+### Chưa đưa vào
+
+| Nội dung | Lý do |
+|---|---|
+| Shopify | Shopify phải xét duyệt ứng dụng thanh toán. Cần biết họ có nhận một bên cầu nối không có giấy phép thanh toán hay không trước khi viết code |
+| Haravan, Sapo | Chưa biết họ có cho bên ngoài thêm cổng thanh toán hay không. Cần hỏi trực tiếp |
+| WooCommerce Subscriptions | Tiện ích trả phí, cần bản quyền để thử |
+| Rút gọn bản private cho hosting dùng chung | Kém an toàn, đã quyết định không làm |
+
+Nguồn cho P7 và Shopify: [SePay: cổng thanh toán](https://developer.sepay.vn/en/cong-thanh-toan/gioi-thieu) · [SePay: API](https://developer.sepay.vn/en/cong-thanh-toan/API/tong-quan) · [Shopify: yêu cầu với tiện ích thanh toán](https://shopify.dev/docs/apps/build/payments/requirements). Mới đọc qua trích đoạn của công cụ tìm kiếm, phải đọc nguyên trang trước khi viết code.
