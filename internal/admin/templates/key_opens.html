@@ -1,0 +1,12 @@
+{{define "title"}}Nhật ký mở khoá{{end}}
+{{define "main"}}
+<p><a href="/admin/m/{{.Merchant.Code}}/audit">Nhật ký thao tác</a></p>
+<h1>Khoá của bạn được mở lúc nào</h1>
+<p>Thông tin cổng của bạn được mã hoá bằng khoá riêng. Mỗi khi một tiến trình của dịch vụ cần dùng, ví dụ để tạo thanh toán hay kiểm tra webhook, nó mở khoá và nhớ tối đa 10 phút. Mỗi lần mở đều ghi lại ở đây, giữ 90 ngày.</p>
+{{if .Data}}<div class="scroll"><table>
+<thead><tr><th>Ngày</th><th>Phần của dịch vụ</th><th>Máy</th><th class="right">Số lần mở</th><th>Lần đầu</th><th>Lần cuối</th></tr></thead>
+<tbody>{{range .Data}}<tr><td class="nowrap">{{.Day}}</td><td>{{.Part}}</td><td><code>{{.Host}}</code></td><td class="right">{{.Times}}</td><td class="nowrap">{{clock .First}}</td><td class="nowrap">{{clock .Last}}</td></tr>{{end}}</tbody>
+</table></div>
+<p class="hint">Khoá bị mở vào lúc bạn không có giao dịch, website hay lịch nào chạy là điều đáng hỏi người vận hành.</p>
+{{else}}<p class="empty">Chưa có tiến trình nào mở khoá của bạn trong 90 ngày qua.</p>{{end}}
+{{end}}

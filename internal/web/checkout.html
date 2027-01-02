@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Thanh toán cho {{.MerchantName}}</title>
+<link rel="stylesheet" href="/pay/style.css">
+</head>
+<body{{if .Embed}} class="embed"{{end}}>
+<main>
+<header>
+  <p class="payee">Thanh toán cho <strong>{{.MerchantName}}</strong></p>
+  <p class="amount">{{money .Amount .Currency}}</p>
+  {{if .Credit}}<p>Nhận {{.Credit.Amount}} {{.Credit.Unit}}</p>{{end}}
+  {{if .Description}}<p class="desc">{{.Description}}</p>{{end}}
+</header>
+{{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
+{{if .Reported}}<p class="note ok" role="status"><strong>Đã nhận lời báo.</strong> Đừng trả khoản này nếu bạn nghi ngờ. Cảm ơn bạn.</p>
+{{else if and .NewShop .Open}}<div class="note warn"><strong>Cửa hàng mới, chưa được xác minh.</strong> Chỉ trả nếu bạn đang mua hàng ở <strong>{{.NewShop}}</strong>.
+<details><summary>Báo lừa đảo</summary><form method="post" action="/pay/{{.UID}}/report{{.Query}}"><label>Chuyện gì đã xảy ra? <textarea name="note" maxlength="500" rows="3"></textarea></label><button class="plain">Gửi lời báo</button></form></details></div>{{end}}
+{{if eq .Status "paid"}}<p class="note ok" role="status"><strong>Đã thanh toán.</strong> Bạn có thể đóng trang này hoặc quay về {{.MerchantName}}.</p>
+{{else if eq .Status "review"}}<p class="note" role="status"><strong>Đang kiểm tra.</strong> Số tiền nhận được khác số tiền cần trả. {{.MerchantName}} sẽ xem lại, bạn không cần trả thêm.</p>
+{{else if not .Open}}<p class="note bad" role="status"><strong>Không thanh toán được nữa.</strong> Yêu cầu này đã hết hạn hoặc bị từ chối. Hãy quay về {{.MerchantName}} để tạo lại.</p>
+{{else if .Wait}}<p class="note" role="status"><strong>Đang chờ xác nhận.</strong> {{if .Popup}}Hãy trả tiền ở tab vừa mở, rồi quay lại đây; kết quả sẽ tự hiện.{{else}}Nếu bạn đã trả tiền, hãy giữ trang này, kết quả sẽ tự hiện.{{end}} Đừng trả thêm lần nữa.</p>
+<details><summary>Tôi chưa trả, chọn lại</summary>{{template "channels" .}}</details>
+{{else}}{{if and .Failed (not .Err)}}<p class="note bad" role="status">Lần thanh toán trước không thành công. Bạn có thể thử lại.</p>{{end}}{{template "channels" .}}
+{{end}}
+{{if .Back}}<p class="back"><a href="{{.Back}}" target="{{.BackTarget}}">Quay về {{.MerchantName}}</a></p>{{end}}
+<footer>Mã {{.UID}}</footer>
+</main>
+</body>
+</html>
+{{define "channels"}}{{if .Channels}}<h1>Chọn cách thanh toán</h1>
+<form method="post" action="/pay/{{.UID}}{{.Query}}" target="{{.Target}}" rel="noopener">{{range .Channels}}<button name="channel" value="{{.Code}}">{{.Name}}{{if index $.Trouble .ID}}<small>Đang gặp sự cố, có thể chưa mở được</small>{{end}}</button>{{end}}</form>
+{{else}}<p class="note bad">Hiện chưa có cách thanh toán nào dùng được cho số tiền này. Hãy liên hệ {{.MerchantName}}.</p>{{end}}{{end}}

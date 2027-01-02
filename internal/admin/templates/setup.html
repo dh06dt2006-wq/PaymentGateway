@@ -1,0 +1,23 @@
+{{define "title"}}Thiết lập lần đầu{{end}}
+{{define "main"}}
+<h1>Thiết lập lần đầu</h1>
+{{if .Data.Token}}
+<form method="post" action="/admin/setup" class="stack">
+  <input type="hidden" name="token" value="{{.Data.Token}}">
+  <fieldset><legend>Khoá chính</legend>
+    <p class="hint">Khoá này mở mọi key cổng và mọi bản sao lưu. Mất nó là phải nhập lại tất cả. Hãy cất một bản ở nơi khác máy chủ, ví dụ trình quản lý mật khẩu.</p>
+    <label>8 ký tự cuối, đọc từ bản sao vừa cất <input name="key_tail" value="{{.Data.Tail}}" autocomplete="off" spellcheck="false" maxlength="10" required></label></fieldset>
+  <fieldset><legend>Tài khoản quản trị của bạn</legend>
+    <label>Email <input type="email" name="email" value="{{.Data.Email}}" autocomplete="username" required></label>
+    <label>Mật khẩu <input type="password" name="password" autocomplete="new-password" minlength="12" required><small>Ít nhất 12 ký tự.</small></label>
+    <label>Nhập lại mật khẩu <input type="password" name="again" autocomplete="new-password" minlength="12" required></label></fieldset>
+  <fieldset><legend>Cửa hàng đầu tiên</legend>
+    <label>Tên khách thấy trên trang thanh toán <input name="name" value="{{.Data.Name}}" required></label>
+    <label>Mã <input name="code" value="{{.Data.Code}}" pattern="[a-z0-9][a-z0-9\-]*" maxlength="50" autocapitalize="none" required><small>Chữ thường, số và dấu gạch ngang, ví dụ shop-hoa.</small></label></fieldset>
+  <div><button>Tiếp tục</button></div>
+</form>
+<p class="hint">Bước sau: bật xác thực hai bước bằng ứng dụng trên điện thoại.</p>
+{{else}}
+<p>Trên máy chủ, chạy <code>./pgw setup-link</code> để lấy link mới. Nếu dịch vụ đã có tài khoản, hãy <a href="/admin/login">đăng nhập</a>.</p>
+{{end}}
+{{end}}

@@ -1,0 +1,50 @@
+{{define "title"}}Thanh toán{{end}}
+{{define "main"}}
+{{$m := printf "/admin/m/%s" .Merchant.Code}}{{$b := printf "%s/payments" $m}}{{$d := .Data}}
+<h1>Thanh toán</h1>
+{{if .Merchant.ClosingAt}}<p class="note warn">Cửa hàng đang chờ đóng nên không nhận khoản mới. <a href="{{$m}}/leave">Xem hoặc đổi ý</a>.</p>{{end}}
+{{if .Merchant.Pending}}<p class="note">Cửa hàng chưa được duyệt nên hạn mức còn thấp và khách thấy lời nhắc trên trang thanh toán. <a href="{{$m}}/plan">Xem hạn mức và xin duyệt</a>.</p>{{end}}
+{{range $d.Incidents}}<p class="note bad"><strong>{{.Title}}.</strong> {{.Detail}}</p>{{end}}
+{{if $d.Summary.Review}}<p class="note warn"><a href="{{$m}}?status=review">{{$d.Summary.Review}} giao dịch cần kiểm tra</a> vì cổng báo khác số tiền yêu cầu.</p>{{end}}
+{{if $d.Attention.Disputes}}<p class="note bad"><a href="{{$b}}?issue=dispute">{{$d.Attention.Disputes}} khoản bị khách khiếu nại</a>. Trả lời trên trang của cổng trước hạn, nếu không bạn mất tiền.</p>{{end}}
+{{if $d.Attention.Duplicate}}<p class="note bad"><a href="{{$b}}?issue=duplicate">{{$d.Attention.Duplicate}} khoản khách trả trùng</a>, cần hoàn lại cho khách.</p>{{end}}
+{{if $d.Attention.Refunds}}<p class="note warn"><a href="{{$b}}?issue=refund">{{$d.Attention.Refunds}} lần hoàn tiền chưa có kết quả sau một ngày</a>. Xem trên trang của cổng rồi kết luận ở trang giao dịch.</p>{{end}}
+{{if $d.Attention.Unacked}}<p class="note warn"><a href="{{$b}}?issue=credit">{{$d.Attention.Unacked}} khoản đã trả tiền nhưng hệ thống của bạn chưa báo đã cộng credit</a> sau 15 phút.</p>{{end}}
+{{if $d.DeadHooks}}<p class="note bad"><a href="{{$m}}/webhook?dead=1">{{$d.DeadHooks}} webhook không gửi được</a> về hệ thống của bạn sau nhiều lần thử.</p>{{end}}
+{{with $d.Setup}}
+<p>Chưa có khoản thanh toán nào. Ba bước để nhận khoản đầu tiên:</p>
+<ol class="steps">
+  <li>{{if .Channel}}<span class="badge paid">Xong</span> {{end}}<a href="{{$m}}/channels">Thêm kênh thanh toán</a>: nhập khoá mà cổng (VNPAY, MoMo, Stripe…) cấp cho bạn.</li>
+  <li>{{if .Connected}}<span class="badge paid">Xong</span> {{end}}<a href="{{$m}}/integration">Nối website</a>: cài plugin WooCommerce hoặc WHMCS rồi bấm Kết nối. Chưa có website thì <a href="{{$m}}/links">tạo link thanh toán</a> gửi cho khách.</li>
+  <li>Tự trả thử một khoản nhỏ. Khoản đó hiện ở trang này.</li>
+</ol>
+{{else}}
+<p>Hôm nay: {{$d.Summary.PaidToday}} giao dịch thành công{{range $d.Summary.Amounts}}, <strong>{{money .Amount .Currency}}</strong>{{end}}.</p>
+<form method="get" action="{{$b}}" class="row filter">
+  <label>Tìm mã hoặc khách <input name="q" value="{{$d.Q}}"></label>
+  <label>Trạng thái <select name="status"><option value="">Tất cả</option>
+    <option value="pending" {{if eq $d.Status "pending"}}selected{{end}}>Chờ thanh toán</option>
+    <option value="paid" {{if eq $d.Status "paid"}}selected{{end}}>Thành công</option>
+    <option value="review" {{if eq $d.Status "review"}}selected{{end}}>Cần kiểm tra</option>
+    <option value="failed" {{if eq $d.Status "failed"}}selected{{end}}>Thất bại</option>
+    <option value="expired" {{if eq $d.Status "expired"}}selected{{end}}>Hết hạn</option></select></label>
+  <label>Cần xử lý <select name="issue"><option value="">Không lọc</option>
+    <option value="credit" {{if eq $d.Issue "credit"}}selected{{end}}>Chưa báo cộng credit</option>
+    <option value="duplicate" {{if eq $d.Issue "duplicate"}}selected{{end}}>Khách trả trùng</option>
+    <option value="refund" {{if eq $d.Issue "refund"}}selected{{end}}>Hoàn tiền chưa rõ kết quả</option>
+    <option value="dispute" {{if eq $d.Issue "dispute"}}selected{{end}}>Bị khiếu nại</option></select></label>
+  <button>Lọc</button>
+</form>
+{{if $d.Items}}<div class="scroll"><table>
+<thead><tr><th>Mã yêu cầu</th><th class="right">Số tiền</th><th>Trạng thái</th><th class="right">Credit</th><th>Khách</th><th>Kênh</th><th>Tạo lúc</th></tr></thead>
+<tbody>{{range $d.Items}}<tr>
+  <td><a href="{{$b}}/{{.UID}}">{{.RequestID}}</a></td>
+  <td class="right nowrap">{{money .Amount .Currency}}{{if .PaidAmount}}{{if ne (deref .PaidAmount) .Amount}}<br><small>nhận {{money (deref .PaidAmount) .Currency}}</small>{{end}}{{end}}</td>
+  <td><span class="badge {{.Status}}">{{status .Status}}</span>{{range .Disputes}}<br><small>{{dispute .Status}}</small>{{end}}{{if .Refunded}}<br><small>đã hoàn {{money .Refunded .Currency}}</small>{{end}}{{if and .DuplicateAmount (not .DuplicateResolvedAt)}}<br><small>trả trùng {{money .DuplicateAmount .Currency}}</small>{{end}}</td>
+  <td class="right">{{if .Credit}}{{.Credit.Amount}} {{.Credit.Unit}}{{if and (eq .Status "paid") (not .CreditAckedAt)}}<br><small>chưa báo cộng</small>{{end}}{{end}}</td>
+  <td>{{.AccountRef}}</td><td>{{.PaidChannel}}</td><td class="nowrap">{{time .CreatedAt}}</td>
+</tr>{{end}}</tbody></table></div>
+<p class="pager">{{if $d.First}}<a href="{{$d.First}}">Về trang đầu</a>{{end}}{{if $d.NextURL}}<a href="{{$d.NextURL}}">Trang sau</a>{{end}}</p>
+{{else}}<p class="empty">Không có khoản thanh toán nào khớp bộ lọc. Hệ thống của bạn tạo khoản thanh toán qua API <code>POST /api/v1/payments</code>.</p>{{end}}
+{{end}}
+{{end}}

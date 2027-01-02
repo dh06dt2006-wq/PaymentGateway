@@ -1,0 +1,28 @@
+{{define "title"}}Link thanh toán{{end}}
+{{define "main"}}{{$b := printf "/admin/m/%s/links" .Merchant.Code}}{{$d := .Data}}{{$f := $d.Form}}
+<h1>Link thanh toán</h1>
+<p>Thu tiền không cần viết code: gửi link cho khách hoặc in mã QR.</p>
+{{if $d.Links}}<div class="scroll"><table>
+<thead><tr><th>Nội dung</th><th class="right">Số tiền</th><th>Tình trạng</th><th class="right">Đã thu</th><th>Tạo lúc</th></tr></thead>
+<tbody>{{range $d.Links}}<tr>
+  <td><a href="{{$b}}/{{.UID}}">{{.Title}}</a>{{if .AccountRef}}<br><small>{{.AccountRef}}</small>{{end}}</td>
+  <td class="right nowrap">{{if .Amount}}{{money .Amount .Currency}}{{else}}Khách nhập{{end}}</td>
+  <td>{{template "linkstate" .}}</td>
+  <td class="right nowrap">{{if .Paid}}{{money .PaidAmount .Currency}}<br><small>{{.Paid}} lần</small>{{else}}0{{end}}</td>
+  <td class="nowrap">{{time .CreatedAt}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">Chưa có link nào.</p>{{end}}
+{{if .Can "operator"}}<h2>Tạo link</h2>
+<form method="post" action="{{$b}}" class="stack">
+  <label>Nội dung khách thấy <input name="title" value="{{$f.Title}}" maxlength="200" placeholder="Đặt cọc áo dài" required></label>
+  <div class="pair"><label>Số tiền <input name="amount" value="{{$f.Amount}}" inputmode="decimal" placeholder="250.000"><small>Để trống thì khách tự nhập.</small></label>
+  <label>Tiền tệ <select name="currency"><option {{if eq $f.Currency "VND"}}selected{{end}}>VND</option><option {{if eq $f.Currency "USD"}}selected{{end}}>USD</option></select></label></div>
+  <label class="check"><input type="checkbox" name="once" value="1" {{if $f.Once}}checked{{end}}> Chỉ thu một lần, trả xong thì đóng</label>
+  <label>Hạn dùng <select name="days"><option value="1" {{if eq $f.Days "1"}}selected{{end}}>1 ngày</option><option value="7" {{if eq $f.Days "7"}}selected{{end}}>7 ngày</option><option value="30" {{if eq $f.Days "30"}}selected{{end}}>30 ngày</option><option value="0" {{if eq $f.Days "0"}}selected{{end}}>Không hết hạn</option></select></label>
+  <fieldset><legend>Ghi nhận cho ai</legend>
+    <label>Gắn sẵn mã khách hoặc mã đơn <input name="account_ref" value="{{$f.AccountRef}}" maxlength="100"></label>
+    <label>Hoặc hỏi khách <input name="ref_label" value="{{$f.RefLabel}}" maxlength="60" placeholder="Mã học viên"><small>Khách phải điền trước khi trả. Đừng hỏi mật khẩu hay số thẻ.</small></label>
+    <label class="check"><input type="checkbox" name="credit" value="1" {{if $f.Credit}}checked{{end}}> Đổi ra credit theo quy tắc ở tab Tích hợp</label></fieldset>
+  <div><button>Tạo link</button></div>
+</form>{{end}}
+{{end}}
+{{define "linkstate"}}{{if .Open}}Đang nhận{{else if and .Once .Paid}}<span class="badge paid">Đã trả</span>{{else if not .Enabled}}<span class="badge failed">Đã tắt</span>{{else}}<span class="badge expired">Hết hạn</span>{{end}}{{end}}

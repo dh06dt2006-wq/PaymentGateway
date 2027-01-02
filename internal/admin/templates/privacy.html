@@ -1,0 +1,30 @@
+{{define "title"}}Dữ liệu khách{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/privacy" .Merchant.Code}}{{$d := .Data}}
+<h1>Dữ liệu của người trả tiền</h1>
+<p>Hệ thống giữ những gì ứng dụng của bạn gửi lên về khách: mã khách, nội dung thanh toán, lý do hoàn tiền, thẻ đã lưu (chỉ loại thẻ và 4 số cuối) và tin gốc từ cổng. Bạn quyết định giữ bao lâu.</p>
+<h2>Thời hạn giữ</h2>
+<form method="post" action="{{$b}}/retention" class="stack">
+  <label>Ẩn danh sau bao nhiêu ngày <input name="days" value="{{$d.Days}}" inputmode="numeric" pattern="[0-9]+" required><small>0 là giữ mãi. Ít nhất {{$d.Min}} ngày, vì trong thời gian đó khách còn có thể đòi hoàn tiền hoặc khiếu nại.</small></label>
+  <p class="note warn">Quá hạn thì mã khách, nội dung và tin gốc bị xoá hẳn, không lấy lại được. Số tiền, trạng thái, mã yêu cầu và mã giao dịch giữ nguyên để làm sổ sách và đối soát.</p>
+  <div class="actions"><button>Lưu thời hạn</button></div>
+</form>
+<h2>Dữ liệu của một khách</h2>
+<form method="get" action="{{$b}}" class="row">
+  <label>Mã khách <input name="account" value="{{$d.Account}}" maxlength="100" required></label>
+  <button>Tìm</button>
+</form>
+{{with $d.Found}}{{if or .Payments .Cards .Autopays}}
+<p>Có {{len .Payments}} thanh toán, {{len .Cards}} thẻ và {{len .Autopays}} lịch trừ thẻ.</p>
+<form method="post" action="{{$b}}/export"><input type="hidden" name="account" value="{{.AccountRef}}"><button class="plain">Tải về dạng JSON</button></form>
+<form method="post" action="{{$b}}/erase" class="stack">
+  <input type="hidden" name="account" value="{{.AccountRef}}">
+  <p class="note warn">Ẩn danh sẽ gỡ thẻ đã lưu, dừng lịch trừ thẻ và xoá mã khách khỏi mọi khoản cũ. Không lấy lại được.</p>
+  <label>Gõ lại mã khách để xác nhận <input name="confirm" autocomplete="off" required></label>
+  <div class="actions"><button>Ẩn danh khách này</button></div>
+</form>
+{{else}}<p class="empty">Không có dữ liệu nào với mã khách này.</p>{{end}}{{end}}
+<h2>Toàn bộ dữ liệu</h2>
+<p><a href="/admin/m/{{.Merchant.Code}}/leave">Tải toàn bộ dữ liệu hoặc đóng cửa hàng</a></p>
+<p class="hint">Bản sao lưu cũ vẫn còn dữ liệu cho tới khi hết hạn giữ bản sao lưu. Dữ liệu ở phía cổng thanh toán do cổng quản lý, hãy yêu cầu họ riêng.</p>
+{{end}}

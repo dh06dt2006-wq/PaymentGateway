@@ -1,0 +1,8 @@
+{
+  "name": "paymentgateway/sdk",
+  "description": "Nối ứng dụng PHP với PaymentGateway",
+  "type": "library",
+  "require": { "php": ">=7.4", "ext-json": "*", "ext-hash": "*" },
+  "suggest": { "ext-curl": "Cần khi không tự truyền hàm gửi HTTP" },
+  "autoload": { "psr-4": { "PaymentGateway\\": "src/" } }
+}

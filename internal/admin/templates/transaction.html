@@ -1,0 +1,67 @@
+{{define "title"}}Giao dịch {{.Data.T.Ref}}{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s" .Merchant.Code}}{{$t := .Data.T}}
+<p><a href="{{$b}}">Tất cả giao dịch</a></p>
+<h1>{{money $t.Amount $t.Currency}} <span class="badge {{$t.Status}}">{{status $t.Status}}</span></h1>
+
+{{if eq $t.Status "review"}}
+<section class="note warn">
+  <p><strong>Yêu cầu {{money $t.Amount $t.Currency}}, cổng báo đã nhận {{if $t.PaidAmount}}{{money (deref $t.PaidAmount) $t.PaidCurrency}}{{end}}.</strong> {{if $t.PaymentUID}}Hệ thống của bạn chưa được báo.{{else}}Số dư chưa được cộng.{{end}}</p>
+  <p>Trước khi duyệt, hãy kiểm tra tiền còn trong tài khoản nhận: ngân hàng hoặc cổng có thể đã hoàn lại cho khách khi sai số tiền.</p>
+  {{if .Can "admin"}}
+  <form method="post" action="{{$b}}/t/{{$t.Ref}}/review" class="stack">
+    <label>Lý do <textarea name="note" rows="2" maxlength="1000" required>{{.Data.Note}}</textarea></label>
+    <div class="actions">
+      {{if $t.CanApprove}}<button name="action" value="approve">Duyệt với số tiền {{money (deref $t.PaidAmount) $t.PaidCurrency}}</button>{{end}}
+      <button name="action" value="reject" class="plain">Từ chối</button>
+    </div>
+  </form>
+  {{if not $t.CanApprove}}<p>Không thể duyệt vì cổng báo sai tiền tệ hoặc số tiền không hợp lệ.</p>{{end}}
+  {{else}}<p>Cần người có quyền Quản trị duyệt.</p>{{end}}
+</section>
+{{end}}
+
+<dl>
+  {{if and $t.PaidAmount (or (ne (deref $t.PaidAmount) $t.Amount) (ne $t.PaidCurrency $t.Currency))}}<dt>Cổng báo đã nhận</dt><dd><strong>{{money (deref $t.PaidAmount) $t.PaidCurrency}}</strong> (khác số yêu cầu)</dd>{{end}}
+  <dt>Mã giao dịch</dt><dd><code>{{$t.Ref}}</code></dd>
+  <dt>Mã yêu cầu</dt><dd>{{$t.RequestID}}</dd>
+  {{if $t.PaymentUID}}<dt>Thanh toán</dt><dd><a href="{{$b}}/payments/{{$t.PaymentUID}}"><code>{{$t.PaymentUID}}</code></a></dd>{{end}}
+  {{if $t.AccountRef}}<dt>{{if $t.PaymentUID}}Khách{{else}}Tài khoản nhận{{end}}</dt><dd><a href="{{$b}}?q={{$t.AccountRef}}">{{$t.AccountRef}}</a></dd>{{end}}
+  <dt>Kênh</dt><dd>{{$t.ChannelCode}}</dd>
+  {{if $t.CardUID}}<dt>Cách trả</dt><dd>{{if $t.AutopayUID}}Tự động trừ thẻ đã lưu{{else}}Trừ thẻ đã lưu theo yêu cầu của hệ thống{{end}}</dd>{{end}}
+  {{if $t.ProviderTxnID}}<dt>Mã phía cổng</dt><dd><code>{{$t.ProviderTxnID}}</code></dd>{{end}}
+  {{if $t.Description}}<dt>Nội dung</dt><dd>{{$t.Description}}</dd>{{end}}
+  {{if $t.FailureReason}}<dt>Lý do</dt><dd>{{reason $t.FailureReason}}</dd>{{end}}
+  <dt>Tạo lúc</dt><dd>{{time $t.CreatedAt}}</dd>
+  {{if $t.PaidAt}}<dt>Thành công lúc</dt><dd>{{time $t.PaidAt}}</dd>{{else}}<dt>Hạn thanh toán</dt><dd>{{time $t.ExpiresAt}}</dd>{{end}}
+</dl>
+{{if and $t.CanSync (.Can "operator")}}<form method="post" action="{{$b}}/t/{{$t.Ref}}/sync"><button class="plain">{{if eq $t.Status "paid"}}Hỏi cổng về hoàn tiền và khiếu nại{{else}}Đồng bộ với cổng{{end}}</button></form>{{end}}
+
+{{if and $t.PaymentUID (or .Data.Refund.Refunds .Data.Refund.Remaining (eq $t.Status "paid"))}}<h2 id="refund">Hoàn tiền</h2>
+{{range .Data.Refund.Refunds}}<section class="card">
+  <p><strong>{{money .Amount .Currency}}</strong> <span class="badge {{.Status}}">{{refundstatus .Status}}</span>{{if ne .Origin "app"}} {{origin .Origin}}{{end}}{{if .FailureReason}} {{refundreason .FailureReason}}{{end}}</p>
+  <p class="hint">Mã <code>{{.ID}}</code>{{if .ProviderRefundID}}, phía cổng <code>{{.ProviderRefundID}}</code>{{end}}. Tạo lúc {{time .CreatedAt}} bởi {{.CreatedBy}}{{if .FinishedAt}}, xong lúc {{time .FinishedAt}}{{end}}.{{if .Reason}} Lý do: {{.Reason}}.{{end}}{{if .Note}} {{.Note}}.{{end}}</p>
+  {{if and .CanClose ($.Can "admin")}}<form method="post" action="{{$b}}/refunds/{{.ID}}/close" class="stack">
+    <p>Cổng chưa cho biết kết quả. Hãy xem lần hoàn này trên trang của cổng rồi kết luận. Kết luận sai có thể khiến khách được hoàn hai lần.</p>
+    <label>Bạn đã xem gì ở trang của cổng <input name="note" maxlength="200" required></label>
+    <div class="actions"><button name="action" value="succeeded" class="plain">Khách đã được hoàn</button><button name="action" value="failed" class="plain">Khoản này không được hoàn</button></div>
+  </form>{{end}}
+</section>{{end}}
+{{if .Data.Refund.Blocked}}<p class="empty">Không hoàn qua cổng ở đây được: {{.Data.Refund.Blocked}}.{{if and .Data.Refund.CanRecord (.Can "admin")}} <a href="{{$b}}/t/{{$t.Ref}}/refund">Ghi lại lần hoàn đã làm ở nơi khác</a>.{{end}}</p>
+{{else if .Data.Refund.Remaining}}<p>Còn hoàn được {{money .Data.Refund.Remaining $t.Currency}}. {{if .Can "admin"}}<a href="{{$b}}/t/{{$t.Ref}}/refund">Hoàn tiền cho khách, hoặc ghi lại lần hoàn đã làm ở nơi khác</a>{{else}}Cần người có quyền Quản trị.{{end}}</p>
+{{else}}<p class="empty">Đã hoàn hết.</p>{{end}}{{end}}
+
+<h2>Diễn biến</h2>
+<div class="scroll"><table><thead><tr><th>Thời gian</th><th>Trạng thái</th><th>Nguồn</th><th>Ghi chú</th></tr></thead><tbody>
+<tr><td class="nowrap">{{time $t.CreatedAt}}</td><td>Tạo giao dịch</td><td>api</td><td></td></tr>
+{{range .Data.Events}}<tr><td class="nowrap">{{time .At}}</td><td class="nowrap">{{status .From}} → {{status .To}}</td><td>{{.Source}}</td><td class="wrap">{{.Note}}</td></tr>{{end}}
+</tbody></table></div>
+
+<h2>Báo về hệ thống của bạn</h2>
+{{if .Data.Hooks}}<div class="scroll"><table><thead><tr><th>Tạo lúc</th><th>Sự kiện</th><th>Kết quả</th><th class="right">Số lần gửi</th></tr></thead><tbody>
+{{range .Data.Hooks}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td><code>{{.Type}}</code></td><td><span class="badge {{.State}}">{{delivery .State}}</span>{{if and .LastError (not .DeliveredAt)}}<br><small>{{.LastError}}</small>{{end}}</td><td class="right">{{.Attempts}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">Chưa có tin nào.</p>{{end}}
+
+<h2>Webhook nhận từ cổng</h2>
+{{range .Data.Webhooks}}<details><summary>{{time .At}}, kết quả <code>{{.Outcome}}</code></summary><pre>{{.Payload}}</pre></details>{{else}}<p class="empty">Chưa nhận webhook nào.</p>{{end}}
+{{end}}

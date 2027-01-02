@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Cài đặt và vận hành PaymentGateway bản private. Cần Docker có Compose 2.24 trở lên.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+
+usage() {
+	cat <<'TXT'
+Cách dùng: ./pgw <lệnh>
+
+  install [--url https://…] [--own-proxy] [--trial]
+                    cài lần đầu; chạy lại cũng không ghi đè gì đã có
+                      --own-proxy  bạn đã có reverse proxy HTTPS, không chạy Caddy
+                      --trial      dùng thử trên máy này với cổng giả lập
+  check             tự kiểm tra cấu hình, database, khoá chính, đường mạng
+  setup-link        lấy link tạo tài khoản quản trị đầu tiên
+  status | logs     xem tình trạng | xem nhật ký dịch vụ
+  start | stop      chạy | dừng, giữ dữ liệu
+  restart           áp dụng thay đổi trong .env và secrets/
+
+  backup            tạo một bản sao lưu đã mã hoá trong backups/
+  verify [file]     khôi phục thử vào database tạm rồi xoá; mặc định là bản mới nhất
+  restore <file> [--yes]
+                    thay dữ liệu hiện tại bằng bản sao lưu; dữ liệu cũ được giữ lại
+  upgrade           nâng cấp lên bản trong thư mục này, tự sao lưu trước
+
+  server <lệnh>     chạy lệnh của dịch vụ, ví dụ: ./pgw server reset-2fa -email …
+  compose <…>       gọi docker compose với đúng cấu hình
+TXT
+}
+
+say() { printf '%s\n' "$*"; }
+die() {
+	printf 'lỗi: %s\n' "$*" >&2
+	exit 1
+}
+
+# image.env là bản trong gói; .deployed.env là bản đang chạy thật. Giải nén gói mới rồi mà chưa upgrade
+# thì mọi lệnh vẫn dùng bản cũ, nên không ai nâng cấp nhầm khi chưa sao lưu.
+image_env=image.env
+[ ! -f .deployed.env ] || image_env=.deployed.env
+dc() { docker compose --progress quiet --env-file .env --env-file "$image_env" "$@"; }
+app() { dc run --rm -T --no-deps app "$@"; }
+admin_sql() { dc exec -T -e PGOPTIONS='-c client_min_messages=warning' db psql -qAt -v ON_ERROR_STOP=1 -U postgres "$@"; }
+
+need_docker() {
+	docker compose version >/dev/null 2>&1 || die "chưa có Docker Compose. Xem https://docs.docker.com/engine/install/"
+	docker info >/dev/null 2>&1 || die "không gọi được Docker. Docker đã chạy chưa, và tài khoản này có quyền dùng Docker không?"
+}
+need_install() {
+	need_docker
+	[ -f .env ] || die "chưa cài. Chạy ./pgw install"
+}
+
+random() { head -c "$1" /dev/urandom; }
+# File nằm trong thư mục 0700: người khác trên máy không vào được, còn dịch vụ trong container
+# chạy bằng người dùng khác vẫn đọc được qua Docker.
+put_secret() {
+	[ -e "secrets/$1" ] && return
+	printf '%s\n' "$2" >"secrets/$1"
+	chmod 644 "secrets/$1"
+}
+
+cmd_install() {
+	local url="" proxy=caddy trial=""
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--url) [ $# -gt 1 ] || die "--url cần một địa chỉ"; url=${2%/}; shift ;;
+		--own-proxy) proxy=own ;;
+		--trial) trial=1 ;;
+		*) die "không hiểu $1" ;;
+		esac
+		shift
+	done
+	need_docker
+	if [ ! -f .env ]; then
+		if [ -n "$trial" ]; then
+			url=${url:-http://localhost:${PGW_PORT:-8080}}
+			proxy=own
+		elif [ -z "$url" ]; then
+			read -rp "Địa chỉ công khai, ví dụ https://pay.example.com: " url
+			url=${url%/}
+		fi
+		local host=${url#*://}
+		[[ $url =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "địa chỉ phải có dạng https://tên-miền, không có đường dẫn phía sau"
+		[[ $url == https://* || -n $trial ]] || die "phải dùng https để nhận tiền thật. Muốn dùng thử thì thêm --trial"
+		[[ $proxy == own || $host != *:* ]] || die "Caddy cần cổng 443. Muốn dùng cổng khác thì chạy reverse proxy của bạn với --own-proxy"
+		{
+			say "# Sửa xong thì chạy ./pgw restart để áp dụng. Khoá và mật khẩu nằm trong thư mục secrets/."
+			say "PUBLIC_URL=$url"
+			if [ -n "$trial" ]; then
+				say "APP_ENV="
+				say "ENABLE_MOCK=true"
+			fi
+			[ "$proxy" = own ] || printf 'COMPOSE_PROFILES=https\nPGW_DOMAIN=%s\n' "$host"
+			cat <<'TXT'
+
+# Chỉ các IP này mở được trang quản trị (khi dùng Caddy có sẵn), cách nhau bằng dấu cách.
+# ADMIN_IPS=203.0.113.7 198.51.100.0/24
+
+# Email báo thay đổi nhạy cảm: địa chỉ gửi ở đây, SMTP_URL ở secrets/smtp_url.
+# MAIL_FROM=thanhtoan@example.com
+
+# Mở số liệu cho Prometheus ở /metrics, đọc bằng Authorization: Bearer <chuỗi này>. Ít nhất 16 ký tự.
+# METRICS_TOKEN=
+
+# Số bản sao lưu giữ lại trên máy này.
+# PGW_KEEP=14
+
+# Cổng trên máy này mà reverse proxy của bạn trỏ vào; dải mạng nội bộ của Docker nếu bị trùng.
+# PGW_PORT=8080
+# PGW_SUBNET=10.213.77.0/24
+TXT
+		} >.env.part
+		[ -z "${PGW_PORT:-}" ] || say "PGW_PORT=$PGW_PORT" >>.env.part
+		[ -z "${PGW_PROJECT:-}" ] || say "PGW_PROJECT=$PGW_PROJECT" >>.env.part
+		[ -z "${PGW_SUBNET:-}" ] || say "PGW_SUBNET=$PGW_SUBNET" >>.env.part
+		mv .env.part .env
+	fi
+	local volume
+	volume=$(dc config --format json | sed -n 's/^ *"name": "\(.*_db\)",\{0,1\}$/\1/p' | grep -v '^$' | tail -1)
+	if [ ! -e secrets/database_url ] && docker volume inspect "$volume" >/dev/null 2>&1; then
+		die "máy này còn dữ liệu của lần cài trước (volume $volume) nhưng thiếu thư mục secrets/. Chép lại secrets/ của lần đó rồi chạy lại"
+	fi
+	mkdir -p secrets backups
+	chmod 700 secrets backups
+	put_secret master_keys "k1:$(random 32 | base64 | tr -d '\n')"
+	put_secret db_admin_password "$(random 24 | od -An -tx1 | tr -d ' \n')"
+	put_secret db_app_password "$(random 24 | od -An -tx1 | tr -d ' \n')"
+	put_secret database_url "postgres://pgw:$(cat secrets/db_app_password)@db:5432/pgw?sslmode=disable"
+	put_secret smtp_url ""
+
+	say "Đang tải và khởi động…"
+	dc up -d --wait || {
+		dc logs --tail 20 app
+		die "chưa chạy được. Sửa theo nhật ký ở trên rồi chạy lại ./pgw install"
+	}
+	cp "$image_env" .deployed.env.part && mv .deployed.env.part .deployed.env
+	image_env=.deployed.env
+	say ""
+	cmd_check || true
+	say ""
+	say "1. Cất một bản của file secrets/master_keys ở NƠI KHÁC máy này, ví dụ trình quản lý mật khẩu."
+	say "   Mất file này là mất mọi key cổng và không mở được bản sao lưu nào."
+	say "2. Tạo tài khoản quản trị:"
+	say ""
+	app setup-link || true
+	say ""
+	say "3. Đặt lịch sao lưu hằng ngày, xem README.md."
+}
+
+cmd_check() {
+	need_install
+	if [ -n "$(dc ps -q --status running app)" ]; then
+		dc exec -T app /server check
+	else
+		app check
+	fi
+}
+
+latest_backup() {
+	local all=(backups/pgw-*.pgwb)
+	[ -e "${all[0]}" ] || die "chưa có bản sao lưu nào trong backups/"
+	say "${all[-1]}"
+}
+
+LAST_BACKUP=""
+cmd_backup() {
+	need_install
+	mkdir -p backups
+	local file
+	file=backups/pgw-$(date -u +%Y%m%dT%H%M%SZ).pgwb
+	find backups -name "pgw-*.part" -mtime +0 -delete # sót lại từ lần bị ngắt giữa chừng
+	# Bản dở dang mang đuôi .part nên không bao giờ bị nhầm là bản dùng được.
+	dc exec -T db pg_dump -U postgres -Fc pgw | app backup-seal >"$file.part" || {
+		rm -f "$file.part"
+		die "sao lưu hỏng"
+	}
+	app backup-open <"$file.part" | dc exec -T db pg_restore -f /dev/null || {
+		rm -f "$file.part"
+		die "bản vừa tạo không đọc lại được"
+	}
+	mv "$file.part" "$file"
+	local at _
+	read -r at _ < <(app backup-open -info <"$file")
+	app mark-backup -at "$at"
+	LAST_BACKUP=$file
+	say "đã sao lưu: $file ($(du -h "$file" | cut -f1))"
+	# Chỉ dọn file do chính lệnh này đặt tên.
+	local keep all
+	keep=$(sed -n 's/^PGW_KEEP=\([0-9][0-9]*\)$/\1/p' .env | tail -1)
+	keep=${keep:-14}
+	[ "$keep" -ge 1 ] || keep=1
+	all=(backups/pgw-*.pgwb)
+	while [ ${#all[@]} -gt "$keep" ]; do
+		rm -- "${all[0]}"
+		all=("${all[@]:1}")
+	done
+}
+
+# load <file> <database>: khôi phục vào một database mới và kiểm tra, không đụng database đang dùng.
+load() {
+	admin_sql -c "DROP DATABASE IF EXISTS $2" -c "CREATE DATABASE $2 OWNER pgw TEMPLATE template0"
+	if ! app backup-open <"$1" | dc exec -T db pg_restore -U postgres --role=pgw --no-owner --no-acl --exit-on-error --single-transaction -d "$2" ||
+		! app verify-data -db "$2"; then
+		admin_sql -c "DROP DATABASE $2"
+		return 1
+	fi
+}
+
+cmd_verify() {
+	need_install
+	local file=${1:-$(latest_backup)} at _
+	[ -f "$file" ] || die "không có file $file"
+	read -r at _ < <(app backup-open -info <"$file") || die "không đọc được $file"
+	load "$file" pgw_verify || die "bản sao lưu $file KHÔNG khôi phục được"
+	admin_sql -c "DROP DATABASE pgw_verify"
+	app mark-backup -verified -at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	say "khôi phục được: $file, tạo lúc $at"
+}
+
+cmd_restore() {
+	need_install
+	local file=${1:-} at ver key answer
+	[ -f "$file" ] || die "cần đường dẫn tới bản sao lưu"
+	read -r at ver key < <(app backup-open -info <"$file") || die "không đọc được $file"
+	say "Bản sao lưu tạo lúc $at bằng phiên bản $ver, khoá chính $key."
+	say "Mọi thay đổi sau lúc đó sẽ không còn trong hệ thống. Dữ liệu hiện tại được giữ lại dưới tên khác."
+	if [ "${2:-}" != --yes ]; then
+		read -rp "Gõ KHOI PHUC để tiếp tục: " answer
+		[ "$answer" = "KHOI PHUC" ] || die "đã huỷ, chưa thay đổi gì"
+	fi
+	dc up -d --wait db
+	dc stop app
+	if ! load "$file" pgw_restore || ! app after-restore -db pgw_restore -at "$at"; then
+		dc up -d app
+		die "khôi phục hỏng. Dữ liệu cũ còn nguyên và dịch vụ đã chạy lại"
+	fi
+	local old
+	old=pgw_before_$(date -u +%Y%m%d%H%M%S)
+	# Hai lệnh đổi tên nằm trong một transaction: không có lúc nào thiếu database.
+	if ! admin_sql --single-transaction -c "ALTER DATABASE pgw RENAME TO $old" -c "ALTER DATABASE pgw_restore RENAME TO pgw"; then
+		admin_sql -c "DROP DATABASE pgw_restore"
+		dc up -d app
+		die "chưa thay được dữ liệu, có thể còn chương trình khác đang nối vào database. Dữ liệu cũ còn nguyên và dịch vụ đã chạy lại"
+	fi
+	admin_sql -c "REVOKE CONNECT ON DATABASE pgw FROM PUBLIC"
+	dc up -d --wait
+	say "Đã khôi phục. Đăng nhập và làm theo hướng dẫn ở trang Hệ thống trước khi thu tiền tiếp."
+	say "Dữ liệu trước khi khôi phục nằm ở database $old. Chắc chắn không cần nữa thì xoá:"
+	say "  ./pgw compose exec db dropdb -U postgres $old"
+}
+
+value() { sed -n "s/^$2=//p" "$1"; }
+
+cmd_upgrade() {
+	need_install
+	[ -f .deployed.env ] || die "chưa từng cài xong. Chạy ./pgw install"
+	local from to
+	from=$(value .deployed.env PGW_VERSION)
+	to=$(value image.env PGW_VERSION)
+	if cmp -s .deployed.env image.env; then
+		say "đang chạy đúng bản này rồi: $to"
+		return
+	fi
+	say "Nâng cấp từ $from lên $to"
+	image_env=image.env
+	dc pull --policy missing
+	image_env=.deployed.env # sao lưu bằng bản đang chạy
+	cmd_backup
+	image_env=image.env
+	if dc up -d --wait; then
+		cp image.env .deployed.env.part && mv .deployed.env.part .deployed.env
+		image_env=.deployed.env
+		say "Đã nâng cấp lên $to."
+		cmd_check || true
+		return
+	fi
+	dc logs --tail 20 app || true
+	say "Bản mới không chạy được. Đang quay lại $from…"
+	image_env=.deployed.env
+	if dc up -d --wait; then
+		die "đã quay lại $from, dữ liệu còn nguyên. Bản mới chưa được dùng"
+	fi
+	die "cấu trúc database đã đổi nên $from không chạy tiếp được. Quay về lúc trước khi nâng cấp bằng:
+  ./pgw restore $LAST_BACKUP"
+}
+
+cmd=${1:-help}
+[ $# -eq 0 ] || shift
+case $cmd in
+install | check | backup | verify | restore | upgrade) "cmd_$cmd" "$@" ;;
+setup-link) need_install; app setup-link ;;
+status) need_install; dc ps; value "$image_env" PGW_VERSION ;;
+logs) need_install; dc logs --tail 200 "$@" app ;;
+start) need_install; dc up -d --wait ;;
+restart) need_install; dc up -d --wait --force-recreate app; dc up -d --wait ;;
+stop) need_install; dc stop ;;
+server) need_install; app "$@" ;;
+compose) need_install; dc "$@" ;;
+help | -h | --help) usage ;;
+*) usage >&2; exit 1 ;;
+esac

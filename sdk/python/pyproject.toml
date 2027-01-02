@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paymentgateway-sdk"
+version = "0.0.0"
+description = "SDK máy chủ cho PaymentGateway: tạo và xem thanh toán, hoàn tiền, kiểm tra webhook"
+readme = "README.md"
+requires-python = ">=3.9"
+
+[tool.setuptools]
+packages = ["paymentgateway"]
+package-data = { paymentgateway = ["py.typed"] }
+
+[tool.coverage.run]
+branch = true
+source = ["paymentgateway"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true

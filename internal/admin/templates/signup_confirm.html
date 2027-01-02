@@ -1,0 +1,15 @@
+{{define "title"}}Hoàn tất mở cửa hàng{{end}}
+{{define "main"}}
+<h1>Hoàn tất mở cửa hàng</h1>
+{{if .Data.Email}}
+<p>Cửa hàng <strong>{{.Data.Shop}}</strong>, website {{.Data.Website}}.</p>
+<form method="post" action="/admin/signup/confirm" class="stack">
+  <input type="hidden" name="token" value="{{.Data.Token}}">
+  <label>Tài khoản <input value="{{.Data.Email}}" autocomplete="username" readonly></label>
+  <label>Mật khẩu <input type="password" name="new" autocomplete="new-password" minlength="12" maxlength="72" required autofocus><small>Từ 12 đến 72 ký tự.</small></label>
+  <label>Nhập lại mật khẩu <input type="password" name="again" autocomplete="new-password" required></label>
+  <div><button>Mở cửa hàng</button></div>
+</form>
+<p class="hint">Bước sau: bật xác thực hai bước bằng ứng dụng trên điện thoại.</p>
+{{else}}<p><a href="/admin/signup">Đăng ký lại</a> hoặc <a href="/admin/login">đăng nhập</a>.</p>{{end}}
+{{end}}

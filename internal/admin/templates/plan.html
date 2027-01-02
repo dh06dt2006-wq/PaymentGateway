@@ -1,0 +1,27 @@
+{{define "title"}}Gói và hạn mức{{end}}
+{{define "main"}}{{$b := printf "/admin/m/%s/plan" .Merchant.Code}}{{$d := .Data}}
+<h1>Gói và hạn mức</h1>
+{{template "limits" $d}}
+{{if not $d.ApprovedAt}}
+<h2>Xin duyệt</h2>
+{{if $d.ReviewRequestedAt}}<p class="note">Đã gửi lúc {{time $d.ReviewRequestedAt}}, đang chờ người vận hành xem. Bạn vẫn nhận thanh toán bình thường trong hạn mức trên.</p>
+{{else}}<p>Được duyệt thì hạn mức tăng theo gói và khách không còn thấy lời nhắc cửa hàng mới. Bạn vẫn nhận thanh toán ngay bây giờ, không phải chờ.</p>{{end}}
+{{if .Can "admin"}}<form method="post" action="{{$b}}/review" class="stack">
+  <label>Bạn bán gì, từ bao giờ, khách thường trả bao nhiêu mỗi đơn? <textarea name="note" rows="4" minlength="20" maxlength="1000" required>{{or $d.Note $d.ReviewNote}}</textarea></label>
+  <div><button>{{if $d.ReviewRequestedAt}}Gửi lại{{else}}Xin duyệt{{end}}</button></div>
+</form>{{end}}
+{{end}}
+{{if and $d.Sale $d.ApprovedAt}}
+<h2>Mua hoặc gia hạn gói</h2>
+{{template "plantable" $d.Sale}}
+{{if .Can "admin"}}<form method="post" action="{{$b}}/buy" class="row">
+  <label>Gói <select name="plan">{{range $d.Sale}}<option value="{{.Code}}"{{if and $d.Plan (eq .Code $d.Plan.Code)}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Thời gian <select name="months">{{range $d.Months}}<option value="{{.}}">{{.}} tháng</option>{{end}}</select></label>
+  <button>Mua gói</button>
+</form>{{end}}
+<p class="hint">Phí trả riêng ở trang thanh toán của người vận hành, không trừ vào tiền khách trả cho bạn. Gia hạn thì nối tiếp hạn cũ. Đổi gói thì phần đã trả mà chưa dùng được quy ra thời gian của gói mới. Gói hết hạn quá 7 ngày thì cửa hàng về gói Miễn phí.</p>
+{{end}}
+{{if or $d.Invoices (and $d.Sale $d.ApprovedAt)}}<h2>Các lần mua gói</h2>{{template "invoices" $d.Invoices}}{{end}}
+{{end}}
+{{define "plantable"}}<div class="scroll"><table><thead><tr><th>Gói</th><th class="right">Mỗi tháng</th><th>Mỗi khoản</th><th>Mỗi ngày</th><th>Số khoản mỗi tháng</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{.Name}}</td><td class="right nowrap">{{money .Price .Currency}}</td><td>{{amounts .MaxAmount}}</td><td>{{amounts .DailyAmount}}</td><td>{{if .MonthlyPayments}}{{.MonthlyPayments}}{{else}}Không giới hạn{{end}}</td></tr>{{end}}</tbody></table></div>{{end}}

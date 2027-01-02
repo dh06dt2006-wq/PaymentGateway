@@ -1,0 +1,36 @@
+{{define "title"}}Merchant{{end}}
+{{define "main"}}
+<h1>Merchant</h1>
+{{$platform := .User.IsPlatformAdmin}}
+{{if .Data.State.RestoredFrom}}<p class="note warn"><a href="/admin/system">Dữ liệu vừa được khôi phục từ bản sao lưu</a>, còn việc cần kiểm tra trước khi thu tiền tiếp.</p>{{end}}
+{{if .Data.State.StaleBackup}}<p class="note bad"><a href="/admin/system">Đã hơn 2 ngày không có bản sao lưu mới</a>.</p>{{end}}
+{{if .Data.Merchants}}
+<div class="scroll"><table>
+<thead><tr><th>Tên</th><th>Mã</th><th>Quyền của bạn</th><th>Tình trạng</th>{{if $platform}}<th></th>{{end}}</tr></thead>
+<tbody>{{range .Data.Merchants}}<tr>
+  <td>{{if .Role}}<a href="/admin/m/{{.Code}}/payments">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><code>{{.Code}}</code></td>
+  <td>{{if .SupportEnds}}Hỗ trợ đến {{time .SupportEnds}}{{else if .Role}}{{role .Role}}{{else}}<small>Không vào được</small>{{end}}</td>
+  <td>{{if .ClosedAt}}Đã đóng {{date .ClosedAt}}{{else if .Enabled}}{{if .ClosingAt}}<span class="badge review">Chờ đóng</span>{{else if .Pending}}<span class="badge review">{{if .Asked}}Xin duyệt{{else}}Chưa duyệt{{end}}</span>{{else}}Hoạt động{{end}}{{else}}<span class="badge failed">Đã khoá</span>{{end}}{{if $platform}} <a href="/admin/shops/{{.Code}}">Xem</a>{{end}}</td>
+  {{if $platform}}<td class="right">{{if not .ClosedAt}}<form method="post" action="/admin/m/{{.Code}}/enabled"><button class="link" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}Khoá{{else}}Mở lại{{end}}</button></form>{{end}}</td>{{end}}
+</tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{if $platform}}Chưa có merchant nào. Tạo merchant đầu tiên bên dưới.{{else if .Data.TermsURL}}Bạn chưa có cửa hàng nào.{{else}}Bạn chưa được thêm vào merchant nào. Nhờ quản trị viên cấp quyền.{{end}}</p>{{end}}
+{{if $platform}}
+<h2>Tạo merchant</h2>
+<form method="post" action="/admin/merchants" class="row">
+  <label>Tên <input name="name" value="{{.Data.Name}}" required></label>
+  <label>Mã <input name="code" value="{{.Data.Code}}" pattern="[a-z0-9][a-z0-9\-]*" maxlength="50" title="Chữ thường, số và dấu gạch ngang" required></label>
+  <label>Email người quản trị <input type="email" name="owner" value="{{.Data.Owner}}" placeholder="{{.User.Email}}"></label>
+  <button>Tạo merchant</button>
+</form>
+<p class="hint">Để trống email thì bạn là người quản trị. Merchant của bên khác thì nhập tài khoản của họ: bạn sẽ không thấy cấu hình cổng và API key, muốn vào xem giúp thì họ phải cho phép ở trang Thành viên.</p>
+<p class="hint">Khoá merchant sẽ ngừng mọi API key của họ. Webhook của giao dịch đang chờ vẫn được xử lý.</p>
+{{end}}
+{{if .Data.TermsURL}}{{if not $platform}}
+<h2>Mở thêm cửa hàng</h2>
+<form method="post" action="/admin/shops" class="stack">
+  <label>Tên khách thấy trên trang thanh toán <input name="name" value="{{.Data.Name}}" maxlength="80" required></label>
+  <label>Website <input type="url" name="website" value="{{.Data.Website}}" placeholder="https://cuahang.vn" required></label>
+  <label class="check"><input type="checkbox" name="terms" value="1" required> <span>Tôi đồng ý với <a href="{{.Data.TermsURL}}" target="_blank" rel="noopener">điều khoản</a></span></label>
+  <div><button>Mở cửa hàng</button></div>
+</form>{{end}}{{end}}
+{{end}}

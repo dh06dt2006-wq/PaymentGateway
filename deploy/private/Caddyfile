@@ -1,0 +1,17 @@
+{
+	admin off
+}
+
+{$PGW_DOMAIN} {
+	@admin_from_elsewhere {
+		path /admin /admin/*
+		not remote_ip {$ADMIN_IPS}
+	}
+	respond @admin_from_elsewhere 404
+
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy app:{$PGW_PORT}
+}

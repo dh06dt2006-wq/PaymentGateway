@@ -1,0 +1,30 @@
+{{define "title"}}Kết nối website{{end}}
+{{define "main"}}{{$d := .Data}}
+<h1>Kết nối {{$d.Host}}</h1>
+{{if $d.Merchants}}
+<p>Website <strong>{{$d.R.Site}}</strong>{{if $d.R.Platform}} (chạy {{$d.R.Platform}}){{end}} muốn nhận thanh toán qua tài khoản này. Nếu đồng ý, website được:</p>
+<ul>
+  <li>Tạo thanh toán để khách tự trả. Tiền về thẳng tài khoản của bạn ở cổng.</li>
+  <li>Xem các thanh toán do chính nó tạo, và nhận tin khi khách trả xong.</li>
+</ul>
+<p>Website không thấy key của các cổng, không trừ được thẻ đã lưu và không xem được đơn của website khác.</p>
+<form method="post" action="/admin/connect" class="stack">
+  <input type="hidden" name="site" value="{{$d.R.Site}}"><input type="hidden" name="name" value="{{$d.R.Name}}"><input type="hidden" name="platform" value="{{$d.R.Platform}}">
+  <input type="hidden" name="webhook_url" value="{{$d.R.WebhookURL}}"><input type="hidden" name="return_url" value="{{$d.R.ReturnURL}}">
+  <input type="hidden" name="state" value="{{$d.R.State}}"><input type="hidden" name="challenge" value="{{$d.R.Challenge}}"><input type="hidden" name="scope" value="{{$d.Scopes}}">
+  <label>Nối vào cửa hàng <select name="merchant" required>{{if gt (len $d.Merchants) 1}}<option value="">Chọn cửa hàng</option>{{end}}{{range $d.Merchants}}<option value="{{.Code}}" {{if eq .Code $d.Pick}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  {{if $d.WantRefund}}<fieldset><legend>Hoàn tiền cho khách</legend>
+  <label class="check"><input type="checkbox" name="refund" value="1" {{if $d.Refund}}checked{{end}}> Cho website này trả tiền lại cho khách qua cổng đã thu</label>
+  <small>Bật nếu bạn muốn bấm hoàn tiền ngay trong cửa hàng. Tiền chỉ về đúng người đã trả.</small>
+  <div class="pair"><label>Tối đa mỗi ngày, VND <input name="refund_vnd" value="{{$d.RefundVND}}" inputmode="numeric" pattern="[0-9]*"></label>
+  <label>Tối đa mỗi ngày, cent USD <input name="refund_usd" value="{{$d.RefundUSD}}" inputmode="numeric" pattern="[0-9]*"></label></div>
+  </fieldset>{{end}}
+  <p class="note warn">Chỉ đồng ý nếu chính bạn vừa bấm Kết nối trên {{$d.Host}}. Nếu có người gửi link này cho bạn, hãy huỷ.</p>
+  <label class="check"><input type="checkbox" name="mine" value="1" required> {{$d.Host}} là website của tôi</label>
+  <div class="actions center"><button>Đồng ý kết nối</button><a href="{{$d.Cancel}}">Huỷ</a></div>
+</form>
+{{else}}
+<p class="empty">Tài khoản {{.User.Email}} không có quyền Quản trị ở cửa hàng nào nên không kết nối được. Hãy đăng nhập bằng tài khoản khác, hoặc nhờ người quản trị cửa hàng cấp quyền.</p>
+<p><a href="{{$d.Cancel}}">Quay lại {{$d.Host}}</a></p>
+{{end}}
+{{end}}

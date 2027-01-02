@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Thanh toán cho {{.MerchantName}}</title>
+<link rel="stylesheet" href="/pay/style.css">
+</head>
+<body>
+<main>
+<header>
+  <p class="payee">Thanh toán cho <strong>{{.MerchantName}}</strong></p>
+  {{if .Amount}}<p class="amount">{{money .Amount .Currency}}</p>{{end}}
+  <p{{if .Amount}} class="desc"{{end}}>{{.Title}}</p>
+</header>
+{{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
+{{if .Open}}<form method="post" action="/l/{{.UID}}">
+{{if not .Amount}}<label>Số tiền, {{.Currency}} <input name="amount" value="{{.TypedAmount}}" inputmode="{{if eq .Currency "VND"}}numeric{{else}}decimal{{end}}" autocomplete="off" required></label>{{end}}
+{{if .RefLabel}}<label>{{.RefLabel}} <input name="ref" value="{{.TypedRef}}" maxlength="100" required></label>{{end}}
+<button class="go">Tiếp tục</button></form>
+{{else if and .Once .Paid}}<p class="note ok" role="status"><strong>Đã thanh toán.</strong> Bạn không cần trả thêm.</p>
+{{else}}<p class="note" role="status"><strong>Link này không còn nhận thanh toán.</strong> Hãy liên hệ {{.MerchantName}} để nhận link mới.</p>{{end}}
+</main>
+</body>
+</html>

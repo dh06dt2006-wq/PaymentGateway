@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} – PaymentGateway</title>
+{{block "head" .}}{{end}}<link rel="stylesheet" href="/admin/style.css">
+{{block "script" .}}{{end}}</head>
+<body>
+{{if .User.ConfirmedAt}}
+<header class="top">
+  <a class="brand" href="/admin/">PaymentGateway</a>
+  {{if .Merchant}}<span class="where">{{.Merchant.Name}}</span>{{end}}
+  <span class="grow"></span>
+  <a href="/admin/password" class="email">{{.User.Email}}</a>
+  <form method="post" action="/admin/logout"><button class="link">Đăng xuất</button></form>
+</header>
+<nav class="tabs" aria-label="Điều hướng">
+{{if .Merchant}}{{$b := printf "/admin/m/%s" .Merchant.Code}}
+  <a href="{{$b}}/payments" {{if eq .Nav "payments"}}aria-current="page"{{end}}>Thanh toán</a>
+  <a href="{{$b}}/reports" {{if eq .Nav "reports"}}aria-current="page"{{end}}>Báo cáo</a>
+  <a href="{{$b}}/links" {{if eq .Nav "links"}}aria-current="page"{{end}}>Link</a>
+  <a href="{{$b}}" {{if eq .Nav "transactions"}}aria-current="page"{{end}}>Giao dịch</a>
+  <a href="{{$b}}/autopay" {{if eq .Nav "autopay"}}aria-current="page"{{end}}>Thẻ và định kỳ</a>
+  <a href="{{$b}}/recon" {{if eq .Nav "recon"}}aria-current="page"{{end}}>Đối soát</a>
+  {{if .Can "operator"}}<a href="{{$b}}/webhook" {{if eq .Nav "webhook"}}aria-current="page"{{end}}>Webhook</a>{{end}}
+  {{if .Can "admin"}}
+  <a href="{{$b}}/channels" {{if eq .Nav "channels"}}aria-current="page"{{end}}>Kênh thanh toán</a>
+  <a href="{{$b}}/integration" {{if eq .Nav "integration"}}aria-current="page"{{end}}>Tích hợp</a>
+  <a href="{{$b}}/keys" {{if eq .Nav "keys"}}aria-current="page"{{end}}>API key</a>
+  <a href="{{$b}}/members" {{if eq .Nav "members"}}aria-current="page"{{end}}>Thành viên</a>
+  <a href="{{$b}}/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký</a>
+  <a href="{{$b}}/privacy" {{if eq .Nav "privacy"}}aria-current="page"{{end}}>Dữ liệu khách</a>
+  {{if .Merchant.Planned}}<a href="{{$b}}/plan" {{if eq .Nav "plan"}}aria-current="page"{{end}}>Gói</a>{{end}}
+  {{end}}
+{{else}}
+  <a href="/admin/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Merchant</a>
+  {{if .User.IsPlatformAdmin}}
+  <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Tài khoản</a>
+  <a href="/admin/plans" {{if eq .Nav "plans"}}aria-current="page"{{end}}>Gói dịch vụ</a>
+  <a href="/admin/system" {{if eq .Nav "system"}}aria-current="page"{{end}}>Hệ thống</a>
+  <a href="/admin/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Nhật ký nền tảng</a>
+  {{end}}
+{{end}}
+</nav>
+{{end}}
+<main{{if not .User.ConfirmedAt}} class="narrow"{{end}}>
+{{if .Merchant}}{{with .Merchant.SupportEnds}}<p class="note warn">Bạn đang vào hỗ trợ, được phép đến {{time .}}. Merchant thấy từng trang bạn mở.</p>{{end}}{{end}}
+{{if .Msg}}<p class="note ok" role="status">{{.Msg}}</p>{{end}}
+{{if .Err}}<p class="note bad" role="alert">{{.Err}}</p>{{end}}
+{{template "main" .}}
+</main>
+</body>
+</html>
+{{define "ceremony"}}data-site="{{.Site}}" data-challenge="{{.Challenge}}" data-user="{{.UserID}}" data-keys="{{.Keys}}"{{end}}
+{{define "limits"}}{{with .Plan}}<dl>
+  <dt>Gói</dt><dd>{{.Name}}{{if and $.PlanUntil $.ApprovedAt}}, {{if $.Lapsed}}<strong>đã hết hạn {{date $.PlanUntil}}</strong>, hạn mức giữ thêm 7 ngày{{else if $.Live}}tới {{date $.PlanUntil}}{{end}}{{end}}</dd>
+  <dt>Mỗi khoản</dt><dd>{{amounts .MaxAmount}}</dd>
+  <dt>Mỗi ngày</dt><dd>{{amounts .DailyAmount}}</dd>
+  <dt>Mỗi tháng</dt><dd>{{if .MonthlyPayments}}{{.MonthlyPayments}} khoản{{else}}Không giới hạn số khoản{{end}}</dd>
+</dl>{{else}}<p>Không có hạn mức.</p>{{end}}
+<p>Đã dùng: {{.Usage.Month}} khoản trong tháng này{{if .Usage.Today}}, hôm nay {{amounts .Usage.Today}}{{end}}. Khoản đang chờ khách trả cũng được tính.</p>{{end}}
+{{define "invoices"}}{{if .}}<div class="scroll"><table><thead><tr><th>Lúc</th><th>Gói</th><th class="right">Phí</th><th>Tình trạng</th><th>Người mua</th></tr></thead>
+<tbody>{{range .}}<tr><td class="nowrap">{{time .CreatedAt}}</td><td>{{.Plan}}, {{.Months}} tháng</td><td class="right nowrap">{{money .Amount .Currency}}</td>
+  <td>{{if .PaidAt}}<span class="badge paid">Đã trả</span><br><small>gói tới {{date .PaidUntil}}</small>{{else if eq .Status "pending"}}<a href="{{.PayURL}}">Trả</a>{{else}}<span class="badge {{.Status}}">{{status .Status}}</span>{{end}}</td><td>{{.By}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">Chưa mua gói lần nào.</p>{{end}}{{end}}

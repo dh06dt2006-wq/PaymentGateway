@@ -1,0 +1,26 @@
+{{define "title"}}Thành viên{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/members" .Merchant.Code}}
+<h1>Thành viên</h1>
+<div class="scroll"><table>
+<thead><tr><th>Email</th><th>Vai trò</th><th></th></tr></thead>
+<tbody>{{range .Data.Members}}<tr><td>{{.Email}}</td><td>{{role .Role}}</td><td class="right"><form method="post" action="{{$b}}/{{.UserID}}/remove"><button class="link">Gỡ</button></form></td></tr>{{end}}</tbody>
+</table></div>
+<h2>Thêm hoặc đổi vai trò</h2>
+<form method="post" action="{{$b}}" class="row">
+  <label>Email <input type="email" name="email" value="{{.Data.Email}}" required></label>
+  <label>Vai trò <select name="role"><option value="viewer">Người xem</option><option value="operator">Vận hành</option><option value="admin">Quản trị</option></select></label>
+  <button>Lưu thành viên</button>
+</form>
+<p class="hint">Người xem chỉ đọc giao dịch. Vận hành được đồng bộ với cổng, đối soát và gửi lại webhook. Quản trị được cấu hình kênh, API key, thành viên và duyệt lệch tiền.</p>
+<h2>Cho người vận hành vào hỗ trợ</h2>
+{{$s := printf "/admin/m/%s/support" .Merchant.Code}}
+{{with .Data.Support}}<p>Đang mở với quyền {{role .Role}} đến {{time .ExpiresAt}}, do {{.GrantedBy}} cho phép.</p>
+<form method="post" action="{{$s}}/revoke"><button>Đóng ngay</button></form>
+{{else}}<form method="post" action="{{$s}}/grant" class="row">
+  <label>Quyền <select name="role"><option value="viewer">Người xem</option><option value="operator">Vận hành</option></select></label>
+  <label>Trong <select name="hours">{{range $.Data.Hours}}<option value="{{.}}">{{.}} giờ</option>{{end}}</select></label>
+  <button>Cho phép</button>
+</form>
+{{end}}<p class="hint">Bình thường người vận hành dịch vụ không vào được đây. Khi được cho phép, họ vẫn không thấy cấu hình cổng, API key và thành viên. Mọi trang họ mở đều ghi ở trang Nhật ký.</p>
+{{end}}

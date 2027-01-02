@@ -1,0 +1,93 @@
+# Bản private. Đừng gọi docker compose trực tiếp; dùng ./pgw compose … để nạp đúng cấu hình.
+name: ${PGW_PROJECT:-paymentgateway}
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password, db_app_password]
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/app.sh:ro
+    networks: [db]
+    healthcheck: # -h để không nhận nhầm máy chủ tạm chạy lúc khởi tạo
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "pgw"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 128m
+    restart: unless-stopped
+
+  app:
+    image: ${PGW_IMAGE:?chạy qua ./pgw}
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+      MASTER_KEYS_FILE: /run/secrets/master_keys
+      SMTP_URL_FILE: /run/secrets/smtp_url
+      MAIL_FROM: ${MAIL_FROM:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      LISTEN_ADDR: ":${PGW_PORT:-8080}"
+      PUBLIC_URL: ${PUBLIC_URL:?chạy ./pgw install trước}
+      APP_ENV: ${APP_ENV-production}
+      ENABLE_MOCK: ${ENABLE_MOCK:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${PGW_SUBNET:-10.213.77.0/24}}
+      RECON_DAILY_AT: ${RECON_DAILY_AT:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      RATE_PER_IP: ${RATE_PER_IP:-}
+      RATE_PER_KEY: ${RATE_PER_KEY:-}
+      RATE_PER_MERCHANT: ${RATE_PER_MERCHANT:-}
+    secrets: [database_url, master_keys, smtp_url]
+    networks: [db, web]
+    ports:
+      # Chỉ mở trên máy này. Trong và ngoài container cùng số cổng để http://localhost:… đúng ở cả hai phía.
+      - "127.0.0.1:${PGW_PORT:-8080}:${PGW_PORT:-8080}"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  caddy: # HTTPS tự động; bỏ qua nếu cài với --own-proxy
+    profiles: [https]
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      PGW_PORT: ${PGW_PORT:-8080}
+      PGW_DOMAIN: ${PGW_DOMAIN:-}
+      ADMIN_IPS: ${ADMIN_IPS:-0.0.0.0/0 ::/0}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks: [web]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    read_only: true
+    tmpfs: [/config, /tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  db:
+    internal: true # database không ra được internet
+  web:
+    ipam:
+      config:
+        - subnet: ${PGW_SUBNET:-10.213.77.0/24}
+
+volumes:
+  db:
+  caddy:
+
+secrets:
+  db_admin_password: { file: ./secrets/db_admin_password }
+  db_app_password: { file: ./secrets/db_app_password }
+  database_url: { file: ./secrets/database_url }
+  master_keys: { file: ./secrets/master_keys }
+  smtp_url: { file: ./secrets/smtp_url }

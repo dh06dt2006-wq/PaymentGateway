@@ -1,0 +1,39 @@
+{{define "title"}}API key{{end}}
+{{define "main"}}
+{{$b := printf "/admin/m/%s/keys" .Merchant.Code}}{{$f := .Data.Form}}
+<h1>API key</h1>
+{{if .Data.NewKey}}<div class="note once"><strong>API key mới</strong><code class="secret">{{.Data.NewKey}}</code>Chỉ hiện một lần. Hãy lưu vào nơi an toàn trước khi rời trang.</div>{{end}}
+{{if .Data.Keys}}<div class="scroll"><table>
+<thead><tr><th>Tên</th><th>Quyền</th><th>Tình trạng</th><th>Cách dùng</th><th>Dùng gần nhất</th><th></th></tr></thead>
+<tbody>{{range .Data.Keys}}<tr><td>{{.Name}}<br><small>tạo {{date .CreatedAt}}</small></td>
+<td>{{range $i, $s := .Scopes}}{{if $i}}<br>{{end}}{{scope $s}}{{end}}{{range $c, $v := .DailyLimits}}<br><small>trừ thẻ tối đa {{money $v $c}} mỗi ngày</small>{{end}}{{range $c, $v := .RefundLimits}}<br><small>hoàn tối đa {{money $v $c}} mỗi ngày</small>{{end}}</td>
+<td class="nowrap">{{if .RevokedAt}}Thu hồi {{date .RevokedAt}}{{else if .Expired}}Hết hạn {{date .ExpiresAt}}{{else}}Hoạt động<br><small>{{if .ExpiresAt}}tới {{date .ExpiresAt}}{{else}}không hết hạn{{end}}</small>{{end}}</td>
+<td>{{if .Signed}}Ký từng yêu cầu{{else}}Gửi thẳng{{end}}{{if .AllowedIPs}}<br><small>chỉ từ {{join .AllowedIPs ", "}}</small>{{end}}</td>
+<td class="nowrap">{{if .LastUsedAt}}{{time .LastUsedAt}}{{else}}Chưa dùng{{end}}</td>
+<td class="right">{{if not .RevokedAt}}<form method="post" action="{{$b}}/{{.ID}}/revoke"><button class="link">Thu hồi</button></form>{{end}}</td></tr>{{end}}</tbody>
+</table></div><p class="hint">Thu hồi có hiệu lực ngay và không hoàn tác được.</p>{{else}}<p class="empty">Chưa có API key. Hệ thống hoặc plugin của bạn cần một key để tạo thanh toán.</p>{{end}}
+<h2>Tạo API key</h2>
+<form method="post" action="{{$b}}" class="stack">
+  <label>Tên gợi nhớ <input name="name" value="{{$f.Name}}" maxlength="100" placeholder="Plugin cửa hàng" required></label>
+  <p>Mọi key đều tạo và xem được thanh toán. Key này không hoàn tiền và không trừ được thẻ của khách, trừ khi bạn cho phép bên dưới.</p>
+  <label>Hạn dùng <select name="days">
+    <option value="90" {{if eq $f.Days "90"}}selected{{end}}>90 ngày</option><option value="365" {{if eq $f.Days "365"}}selected{{end}}>1 năm</option>
+    <option value="0" {{if eq $f.Days "0"}}selected{{end}}>Không hết hạn</option></select></label>
+  <label>Chỉ dùng từ các IP <textarea name="ips" rows="2" placeholder="203.0.113.10">{{$f.IPs}}</textarea><small>Mỗi dòng một IP hoặc dải CIDR. Để trống là từ đâu cũng được.</small></label>
+  <fieldset><legend>Hoàn tiền cho khách</legend>
+    <label class="check"><input type="checkbox" name="refund" value="1" {{if $f.Refund}}checked{{end}}> Cho key này trả tiền lại cho khách qua cổng đã thu</label>
+    <small>Bật khi bạn muốn bấm hoàn tiền ngay trong cửa hàng, ví dụ WooCommerce. Tiền chỉ về đúng người đã trả.</small>
+    <div class="pair"><label>Tối đa mỗi ngày, VND <input name="refund_vnd" value="{{$f.RefundVND}}" inputmode="numeric" pattern="[0-9]*"></label>
+    <label>Tối đa mỗi ngày, cent USD <input name="refund_usd" value="{{$f.RefundUSD}}" inputmode="numeric" pattern="[0-9]*"></label></div>
+  </fieldset>
+  <fieldset><legend>Trừ thẻ đã lưu</legend>
+    <label class="check"><input type="checkbox" name="charge" value="1" {{if $f.Charge}}checked{{end}}> Cho key này lưu thẻ, trừ thẻ và đặt lịch trừ thẻ</label>
+    <small>Đừng đặt key này trong plugin. Chỉ dùng ở máy chủ của bạn.</small>
+    <div class="pair"><label>Tối đa mỗi ngày, VND <input name="limit_vnd" value="{{$f.LimitVND}}" inputmode="numeric" pattern="[0-9]*"></label>
+    <label>Tối đa mỗi ngày, cent USD <input name="limit_usd" value="{{$f.LimitUSD}}" inputmode="numeric" pattern="[0-9]*"></label></div>
+  </fieldset>
+  <label class="check"><input type="checkbox" name="bearer" value="1" {{if $f.Bearer}}checked{{end}}> Gửi thẳng key thay vì ký từng yêu cầu</label>
+  <small>Kém an toàn hơn: ai đọc được một yêu cầu là dùng được key. Chỉ chọn khi hệ thống của bạn không ký được.</small>
+  <div><button>Tạo API key</button></div>
+</form>
+{{end}}

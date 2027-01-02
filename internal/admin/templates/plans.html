@@ -1,0 +1,22 @@
+{{define "title"}}Gói dịch vụ{{end}}
+{{define "main"}}{{$d := .Data}}
+<h1>Gói dịch vụ</h1>
+<p>Hạn mức áp cho cửa hàng tự đăng ký. Merchant do bạn tạo không có hạn mức, trừ khi bạn đặt gói cho họ.</p>
+{{if not $d.Billing}}<p class="note">Chưa bán gói qua app. Đặt <code>BILLING_MERCHANT</code> là mã merchant nhận phí để cửa hàng tự mua.</p>{{end}}
+{{range $d.Plans}}<details class="card"><summary><strong>{{.Name}}</strong> <code>{{.Code}}</code>, {{if .Price}}{{money .Price .Currency}} mỗi tháng{{if not .Active}}, <span class="badge">Ngừng bán</span>{{end}}{{else if eq .Code "trial"}}áp cho cửa hàng chưa duyệt{{else}}áp khi không mua gói{{end}}</summary>
+{{template "planform" (planform . $d.Currencies)}}</details>{{end}}
+<h2>Thêm gói</h2>
+{{template "planform" (planform nil $d.Currencies)}}
+<p class="hint">Bỏ trống mọi ô hạn mức của một mục là không giới hạn. Điền một loại tiền thì loại còn lại không thu được. Hạn mức mới áp ngay cho cửa hàng đang dùng gói; giá mới chỉ áp cho lần mua sau.</p>
+{{end}}
+{{define "planform"}}<form method="post" action="/admin/plans" class="stack">
+  {{if .Code}}<input type="hidden" name="code" value="{{.Code}}">{{else}}<label>Mã <input name="code" pattern="[a-z0-9][a-z0-9\-]*" maxlength="50" title="Chữ thường, số và dấu gạch ngang" required></label>{{end}}
+  <label>Tên <input name="name" value="{{.Name}}" maxlength="50" required></label>
+  {{if .Builtin}}<input type="hidden" name="currency" value="{{.Currency}}"><input type="hidden" name="active" value="1">{{else}}<div class="pair"><label>Giá mỗi tháng <input name="price" value="{{if .Price}}{{amount .Price .Currency}}{{end}}" required></label>
+  <label>Loại tiền <select name="currency">{{range .Currencies}}<option{{if eq . $.Currency}} selected{{end}}>{{.}}</option>{{end}}</select></label></div>{{end}}
+  <div class="pair">{{range .Currencies}}<label>Mỗi khoản tối đa, {{.}} <input name="max_{{.}}" value="{{$c := .}}{{with index $.MaxAmount $c}}{{amount . $c}}{{end}}"></label>{{end}}</div>
+  <div class="pair">{{range .Currencies}}<label>Mỗi ngày tối đa, {{.}} <input name="day_{{.}}" value="{{$c := .}}{{with index $.DailyAmount $c}}{{amount . $c}}{{end}}"></label>{{end}}</div>
+  <label>Số khoản mỗi tháng <input name="monthly" value="{{if .MonthlyPayments}}{{.MonthlyPayments}}{{end}}" inputmode="numeric" pattern="[0-9]*" placeholder="Không giới hạn"></label>
+  {{if not .Builtin}}<label class="check"><input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}> <span>Đang bán</span></label>{{end}}
+  <div><button>Lưu gói</button></div>
+</form>{{end}}
