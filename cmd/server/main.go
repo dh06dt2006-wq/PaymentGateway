@@ -31,6 +31,7 @@ import (
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/mock"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/momo"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/payos"
+	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/paypal"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/sepay"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/stripe"
 	"github.com/dh06dt2006-wq/paymentgateway/internal/gateway/vnpay"
@@ -135,7 +136,7 @@ func run() error {
 	}
 	defer db.Close()
 
-	providers := []gateway.Provider{payos.New(), vnpay.New(cfg.Production), momo.New(cfg.Production), zalopay.New(cfg.Production), sepay.New(cfg.Production), stripe.New(cfg.Production)} // cổng mới: thêm một dòng ở đây
+	providers := []gateway.Provider{payos.New(), vnpay.New(cfg.Production), momo.New(cfg.Production), zalopay.New(cfg.Production), sepay.New(cfg.Production), paypal.New(cfg.Production), stripe.New(cfg.Production)} // cổng mới: thêm một dòng ở đây
 	var mockPay http.Handler
 	if cfg.EnableMock {
 		m := mock.New(cfg.PublicURL)

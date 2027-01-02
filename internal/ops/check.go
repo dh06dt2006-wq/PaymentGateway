@@ -214,9 +214,9 @@ func vn(t time.Time) string {
 // apiHosts là nơi phải gọi ra được để cổng hoạt động.
 func apiHosts(production bool) map[string]string {
 	if production {
-		return map[string]string{"payos": "https://api-merchant.payos.vn", "stripe": "https://api.stripe.com", "momo": "https://payment.momo.vn", "zalopay": "https://openapi.zalopay.vn", "sepay": "https://pgapi.sepay.vn"}
+		return map[string]string{"payos": "https://api-merchant.payos.vn", "stripe": "https://api.stripe.com", "momo": "https://payment.momo.vn", "zalopay": "https://openapi.zalopay.vn", "sepay": "https://pgapi.sepay.vn", "paypal": "https://api-m.paypal.com"}
 	}
-	return map[string]string{"payos": "https://api-merchant.payos.vn", "stripe": "https://api.stripe.com", "momo": "https://test-payment.momo.vn", "zalopay": "https://sb-openapi.zalopay.vn", "sepay": "https://pgapi-sandbox.sepay.vn"}
+	return map[string]string{"payos": "https://api-merchant.payos.vn", "stripe": "https://api.stripe.com", "momo": "https://test-payment.momo.vn", "zalopay": "https://sb-openapi.zalopay.vn", "sepay": "https://pgapi-sandbox.sepay.vn", "paypal": "https://api-m.sandbox.paypal.com"}
 }
 
 func (c Checker) network(ctx context.Context, r *report) {

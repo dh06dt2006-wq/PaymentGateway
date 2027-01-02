@@ -7,7 +7,7 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 ## Tiến độ
 
 - [x] **M1 Lõi**: nhiều merchant, mã hoá key, quyết toán, bộ quét, API, cổng giả lập
-- [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), SePay (đã đối chiếu tài liệu chính thức và trang thử công khai của SePay, chưa thử với tài khoản riêng), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
+- [x] **M2 Cổng**: payOS (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật), VNPAY (đã đối chiếu tài liệu chính thức, chưa thử với sandbox), MoMo (đối chiếu một phần, chưa thử với MoMo), ZaloPay (đã đối chiếu tài liệu chính thức, chưa tạo được đơn thử thật), SePay (đã đối chiếu tài liệu chính thức và trang thử công khai của SePay, chưa thử với tài khoản riêng), PayPal (đã đối chiếu tài liệu chính thức, chưa thử với tài khoản Sandbox), Stripe (đã đối chiếu tài liệu và SDK chính thức, chưa thử với tài khoản thật)
 - [x] **M3 Quản trị**: phân quyền, cấu hình kênh, lịch sử giao dịch, duyệt lệch tiền, nhật ký
 - [x] **M4 Đối soát**: qua API (thủ công và hằng ngày) và file CSV
 - [x] **M6 Thẻ và định kỳ**: lưu thẻ, trừ thẻ theo lịch (Stripe và ví ZaloPay, chưa thử với tài khoản thật)
@@ -87,7 +87,7 @@ Mở `checkout_url` để chọn cổng và giả lập thanh toán, rồi xem t
 | `PUBLIC_URL` | ✓ | URL công khai để cổng gọi webhook |
 | `ADMIN_URL` | | Tên miền riêng cho trang quản trị, ví dụ `https://admin.example.com`. Mặc định trùng `PUBLIC_URL` |
 | `LISTEN_ADDR` | | Mặc định `:8080` |
-| `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ thử của VNPAY, MoMo, ZaloPay, SePay và khoá thử của Stripe |
+| `APP_ENV` | | `production` bắt buộc HTTPS, cấm cổng giả lập và cấm địa chỉ thử của VNPAY, MoMo, ZaloPay, SePay, PayPal và khoá thử của Stripe |
 | `RECON_DAILY_AT` | | Giờ đối soát hằng ngày theo giờ Việt Nam, mặc định `01:00`; `off` để tắt |
 | `WEBHOOK_ALLOW_PRIVATE` | | `true` cho phép webhook gửi tới `http` và mạng nội bộ. Chỉ bật khi tin cậy mọi quản trị merchant |
 | `TRUSTED_PROXIES` | | Dải IP của reverse proxy, ví dụ `10.0.0.0/8`. **Cần đặt khi chạy sau proxy**, nếu không mọi khách trông như cùng một IP |
@@ -227,6 +227,21 @@ Key tạo trước bản này vẫn dùng được với đủ quyền như cũ.
 - Đơn SePay không có hạn. Khách trả sau khi giao dịch trong app hết hạn thì vẫn được ghi nhận.
 - **Hoàn tiền:** SePay chỉ cho huỷ **trọn** một khoản trả bằng **thẻ**, trước giờ quyết toán của ngày. Khoản chuyển khoản, hoàn một phần hoặc thẻ đã quyết toán thì tự trả lại khách rồi bấm **Ghi lại**.
 
+## Nối PayPal
+
+Chỉ nhận **USD**, số tiền tính bằng cent: `1000` là 10 USD. PayPal không nhận VND.
+
+1. Trong trang PayPal Developer, tạo một **REST App** đứng tên bạn rồi lấy **Client ID** và **Client secret**. Muốn app biết khi khách khiếu nại thì bật thêm **Customer disputes** cho App đó.
+2. Trong app: **Kênh thanh toán** → chọn PayPal → nhập hai giá trị trên và địa chỉ API (có ghi sẵn dưới ô nhập), để trống **Webhook ID** rồi lưu. Kênh sẽ hiện **URL webhook**.
+3. Trong App → **Webhooks**, thêm URL đó với các sự kiện `CHECKOUT.ORDER.APPROVED` và mọi sự kiện thuộc `PAYMENT.CAPTURE`, `PAYMENT.REFUND`, `CUSTOMER.DISPUTE`. PayPal chỉ gửi tới HTTPS cổng 443.
+4. Chép **Webhook ID** PayPal vừa cấp vào kênh. Trước bước này kênh từ chối mọi thanh toán.
+5. Trả thử bằng một tài khoản người mua của Sandbox rồi kiểm tra trang **Thanh toán**.
+
+- Địa chỉ thử (`api-m.sandbox.paypal.com`) chỉ dùng được khi **không** đặt `APP_ENV=production`. Hãy thử trên một bản cài riêng.
+- Khách đồng ý trên trang PayPal rồi app mới ra lệnh thu. Giao dịch đã hết hạn, hoặc thanh toán đã được trả bằng cách khác, thì app không thu nữa và khách không mất tiền.
+- Chữ ký webhook của PayPal không bảo vệ được nội dung, nên app luôn hỏi lại PayPal trước khi ghi nhận.
+- PayPal cho hoàn tiền trong 180 ngày kể từ lúc thu.
+
 ## Nối Stripe
 
 1. Trong trang Stripe, tạo **secret key** (`sk_…`). An toàn hơn là khoá giới hạn (`rk_…`) chỉ có quyền ghi Checkout Sessions, thêm quyền ghi Refunds nếu muốn hoàn tiền từ app và quyền đọc Disputes để biết khách khiếu nại. Nếu dùng lưu thẻ và trừ định kỳ thì thêm quyền ghi Customers, PaymentIntents, PaymentMethods và đọc SetupIntents.
@@ -277,7 +292,7 @@ Hoàn toàn bộ hoặc một phần ở trang giao dịch, trong WooCommerce, h
 - VNPAY không cho tra riêng từng lần hoàn. Mất phản hồi thì xem trên trang của VNPAY rồi bấm kết luận ở trang giao dịch.
 - payOS không có API hoàn tiền.
 - Stripe có thể báo thành công rồi vài ngày sau ngân hàng của khách trả lại tiền. Lần hoàn khi đó đổi thành "Không hoàn được" và website nhận `refund.failed`.
-- **Hoàn trên trang của cổng:** với Stripe và SePay, app tự ghi nhận. Với VNPAY và MoMo, đối soát báo "Đã hoàn hoặc khiếu nại". ZaloPay và payOS không báo. Ở ba trường hợp sau hãy bấm **Ghi lại** ở trang giao dịch, để app không cho hoàn lần nữa và website được báo.
+- **Hoàn trên trang của cổng:** với Stripe, PayPal và SePay, app tự ghi nhận. Với VNPAY và MoMo, đối soát báo "Đã hoàn hoặc khiếu nại". ZaloPay và payOS không báo. Ở ba trường hợp sau hãy bấm **Ghi lại** ở trang giao dịch, để app không cho hoàn lần nữa và website được báo.
 - **Khách khiếu nại với ngân hàng (chargeback)** qua Stripe thì hiện ngay ở trang **Thanh toán**, kèm hạn trả lời, và gửi email. Bạn trả lời trên trang của Stripe. Kênh Stripe tạo trước bản này phải thêm các sự kiện `refund.…` và `charge.dispute.…` ở trên vào webhook, và thêm quyền đọc Disputes cho khoá `rk_`.
 - Webhook mất thì nút **Hỏi cổng về hoàn tiền và khiếu nại** ở trang giao dịch, hoặc một lượt đối soát cho kỳ đó, lấy lại được.
 - Phần hoàn tiền của MoMo dựa vào một thư viện bên thứ ba, chưa đối chiếu được với tài liệu chính thức. Hãy thử với một khoản nhỏ trước.

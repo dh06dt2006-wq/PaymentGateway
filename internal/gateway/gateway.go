@@ -104,14 +104,22 @@ type Result struct {
 	// SingleTransfer: Amount chỉ là một lần chuyển khoản, chưa chắc là tổng đã
 	// nhận. Khi khác số tiền yêu cầu, tổng được hỏi lại bằng Query.
 	SingleTransfer bool
-	// Unsigned: nội dung webhook không có chữ ký, chỉ có khoá gửi kèm. Chỉ được dùng để biết phải hỏi lại đơn nào.
+	// Unsigned: chữ ký không bảo vệ nội dung webhook, hoặc không có chữ ký. Chỉ được dùng để biết phải hỏi lại đơn nào.
 	Unsigned bool
+	// Approved: khách đã đồng ý trả nhưng cổng chờ lệnh thu, xem Capturer.
+	Approved bool
 	// CardSession khác rỗng: webhook báo về phiên lưu thẻ của Ref, không phải một
 	// khoản thanh toán. Kết quả được hỏi lại bằng CardVault.CardResult.
 	CardSession string
 	// Reversal: webhook báo khoản thu có mã ProviderTxnID vừa được hoàn hoặc bị khiếu nại. Chi tiết được hỏi
 	// lại bằng ReversalReader.
 	Reversal bool
+}
+
+// Capturer là phần cần có của cổng thu tiền bằng hai bước: khách đồng ý, rồi hệ thống ra lệnh thu.
+type Capturer interface {
+	// Capture gọi lặp lại không được thu thêm lần nào. Lỗi nghĩa là chưa rõ kết quả, phải hỏi lại bằng Query.
+	Capture(ctx context.Context, cfg Config, q QueryRequest) (Result, error)
 }
 
 // CardVault là phần cổng có thể hỗ trợ thêm: lưu thẻ ở phía cổng rồi trừ tiền khi

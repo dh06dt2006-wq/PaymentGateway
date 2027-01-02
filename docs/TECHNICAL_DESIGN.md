@@ -19,7 +19,7 @@ flowchart LR
     SVC --> SEC[Mã hoá key]
   end
   SVC --> DB[(PostgreSQL)]
-  REG <--> GW[VNPay · MoMo · ZaloPay · payOS · SePay · Stripe]
+  REG <--> GW[VNPay · MoMo · ZaloPay · payOS · SePay · PayPal · Stripe]
   GW --> HOOK
   JOB -->|Webhook có chữ ký| SYS
 ```
@@ -94,6 +94,7 @@ Quy tắc cho adapter:
 | ZaloPay v2 | `app_id`, 🔒`key1`, 🔒`key2`, `endpoint` | HMAC-SHA256, nối bằng `\|`; key1 cho request, key2 cho callback | `app_trans_id = yymmdd_ref` |
 | payOS | `client_id`, 🔒`api_key`, 🔒`checksum_key` | HMAC-SHA256, khoá sắp xếp alphabet, `null` thành rỗng | `orderCode = ref` (số nguyên) |
 | SePay | `merchant_id`, 🔒`secret_key`, 🔒`ipn_secret`, `endpoint` | HMAC-SHA256 base64 cho form; Basic Auth cho API; IPN chỉ có khoá trong `X-Secret-Key` | `order_invoice_number = ref` |
+| PayPal | `client_id`, 🔒`client_secret`, `webhook_id`, `endpoint` | OAuth2 `client_credentials` cho API; webhook ký RSA-SHA256 trên `id\|giờ\|webhook_id\|CRC32` | `custom_id = invoice_id = ref` |
 | Stripe | 🔒`secret_key`, 🔒`webhook_secret` | HMAC-SHA256 trên `t.payload`, lệch giờ tối đa 5 phút | `client_reference_id = ref` |
 
 Chuỗi ký chi tiết:
@@ -127,6 +128,12 @@ Chuỗi ký chi tiết:
 
 **SePay.** Máy chủ gửi form thay trình duyệt và lấy trang thanh toán từ `Location` của câu trả lời 302, nên sai khoá bị phát hiện trước khi khách thấy. Chỉ nhận `Location` ở đúng địa chỉ của SePay và có đúng `merchant`, `order_invoice_number`, `order_amount`. IPN không ký nội dung (`Result.Unsigned`): khoá đúng chỉ cho biết phải hỏi lại đơn nào, còn kết quả và số tiền lấy từ `GET /v1/order/detail`; không hỏi được thì trả 500 để SePay gửi lại. Số đã thu là tổng các giao dịch `PAYMENT` `APPROVED`, không phải `order_amount`. Đơn chưa có ở SePay cho tới khi khách chọn cách trả, nên 404 là `not_found` chứ không phải thất bại. Huỷ giao dịch thẻ (`voidTransaction`) là cách hoàn duy nhất; đơn được đọc trước để chắc đó là khoản thẻ còn huỷ được. SePay không gắn mã của app vào lần huỷ, nhưng mỗi đơn chỉ huỷ được một lần và luôn trọn số tiền (`SeenRefund.Whole`), nên IPN `TRANSACTION_VOID` tới trước câu trả lời vẫn khớp vào đúng lần hoàn đang chờ.
 
+**PayPal.** Cổng đầu tiên thu hai bước (`gateway.Capturer`): khách đồng ý thì đơn thành `APPROVED`, rồi app gọi `capture`. Lệnh thu chỉ chạy khi giao dịch và thanh toán còn `pending`, và chỉ từ webhook, trang quay về hoặc bộ quét, không từ nút xem kết quả. `PayPal-Request-Id` cố định theo `ref` và `invoice_id` không lặp được, nên gọi lại không thu thêm. `INSTRUMENT_DECLINED` và `PAYER_ACTION_REQUIRED` là lần trả hỏng; lỗi 422 khác khi thu thì để chờ rồi hỏi lại.
+
+Chữ ký webhook chỉ bao CRC32 của nội dung. CRC32 dài 32 bit và tính ngược được, nên ai có một webhook thật là sửa được nội dung mà chữ ký vẫn đúng; bài thử `TestOfficialSignature` làm đúng việc đó với mẫu trong tài liệu PayPal. Vì vậy webhook chỉ dùng để biết phải hỏi lại khoản nào (`Result.Unsigned`). Chứng thư luôn được tải từ địa chỉ API của kênh, không theo tên miền trong `PAYPAL-CERT-URL`, để header không điều khiển được máy chủ gọi đi đâu.
+
+PayPal không liệt kê lần hoàn theo khoản thu, nên app đọc đơn: `captures/{id}` cho mã đơn, đơn cho các lần hoàn. Khiếu nại đọc theo `disputed_transaction_id`; thua thì số tiền mất là `amount_refunded`. Khiếu nại ở giai đoạn `INQUIRY` chưa chặn hoàn tiền.
+
 **Stripe.** Dùng Checkout Sessions, cố định `Stripe-Version`, `Idempotency-Key = ref`, tắt Adaptive Pricing. Chỉ `payment_status = paid` là đã có tiền; `complete` mà `unpaid` là phương thức trả chậm nên để chờ `async_payment_succeeded` hoặc `async_payment_failed`; phiên `expired` là thất bại. Sự kiện khác, phiên thu định kỳ hoặc không có `client_reference_id` được bỏ qua với HTTP 200, vì tài khoản có thể dùng chung và mã ngoài 2xx khiến Stripe gửi lại tới ba ngày. `livemode` phải khớp loại khoá. `webhook_secret` không bắt buộc lúc tạo kênh vì Stripe chỉ cấp sau khi có URL, nhưng thiếu nó thì không tạo được giao dịch. Truy vấn bằng mã phiên đã lưu ở `provider_order_id`. Phiên đã hoàn vẫn là `paid`; hoàn tiền và khiếu nại đọc riêng, xem [mục 11](#11-thanh-toán-không-qua-ví).
 
 **Mức độ kiểm chứng.** Mạng của phiên soạn thảo chặn trang tài liệu của các cổng, nên nguồn đối chiếu là SDK:
@@ -143,6 +150,9 @@ Chuỗi ký chi tiết:
 | ZaloPay: liên kết ví, trừ tiền và gỡ liên kết | Tài liệu chính thức, gồm một callback mẫu; sandbox có đủ năm đường dẫn `agreement/*`. Liên kết và trừ tiền trọn vẹn **chưa kiểm chứng**, cần hợp đồng Auto Debit |
 | SePay: trường, chữ ký, trạng thái, API tra đơn và huỷ giao dịch | Tài liệu chính thức `developer.sepay.vn`; câu trả lời 302 và trang thanh toán đã thấy thật qua bản thử công khai của SePay |
 | SePay: thanh toán trọn vẹn, IPN, hình dạng lỗi khi huỷ không được, trạng thái đơn sau khi huỷ | **Chưa kiểm chứng**, cần tài khoản thử. Mã lạ thì giữ nguyên giao dịch |
+| PayPal: trường, trạng thái, mã lỗi, sự kiện, khiếu nại | Mô tả OpenAPI và tài liệu chính thức `developer.paypal.com`; sandbox trả đúng dạng lỗi khi sai khoá |
+| PayPal: chữ ký webhook | Mẫu có chữ ký trong tài liệu chính thức và chứng thư tải từ sandbox. Nội dung mẫu bị che một phần nên CRC32 được tìm lại từ chữ ký |
+| PayPal: trả tiền, thu, hoàn trọn vẹn; tiền bị rút vì thua khiếu nại có hiện thêm thành một lần hoàn trong đơn hay không | **Chưa kiểm chứng**, cần tài khoản thử. Nếu có thì credit phải thu lại bị tính nhiều hơn thực tế với khiếu nại một phần |
 | VNPay: chữ ký, tham số, bảng mã, `RspCode`, URL sandbox | Hai trang tài liệu chính thức "thanh-toan-pay" và "truy-van-hoan-tien" (bản in 25/12/2026); test so chữ ký với kết quả của `vnpay` 2.5.2 (npm) |
 | VNPay: IPN dừng khi nhận `00` hoặc `02`, mã khác hoặc quá thời gian chờ thì gửi lại mỗi 5 phút, tối đa 10 lần | Tài liệu chính thức |
 | VNPay: URL production | **Tài liệu không nêu.** Dùng URL VNPAY cấp khi nghiệm thu |
@@ -464,7 +474,7 @@ SDK không phụ thuộc thư viện nào và dùng chung mẫu chữ ký `docs/
 
 **Hoàn tiền.** `refunds` được ghi trước khi gọi cổng, dưới khoá của giao dịch, nên tổng các lần hoàn không vượt số đã thu. `worker` đặt `sent_at` rồi mới gửi, và không bao giờ gửi lần hai; không rõ kết quả thì hỏi lại cổng.
 
-**Tiền trả lại ở nơi khác** (`internal/payment/reversal.go`). Cổng cài `ReversalReader` (Stripe) thì webhook chỉ báo "khoản này có thay đổi", chi tiết luôn được hỏi lại, nên tin sai thứ tự không gây sai. `SyncReversals` chạy từ webhook, tiến trình nền, nút ở trang giao dịch và đối soát; ghi dưới khoá dòng giao dịch, nhận ra lần hoàn theo `ref` rồi theo mã của cổng. Lần hoàn có `origin` `gateway` hoặc `manual` không bao giờ bị gửi sang cổng. Câu hỏi bắt đầu trước thì không đè được kết quả của câu hỏi sau (`disputes.seen_at`). Cổng chỉ cho thấy là đã hoàn (VNPAY, MoMo) thì trả `ErrReversed`, đối soát ghi loại `reversed` để người quản trị ghi lại bằng tay.
+**Tiền trả lại ở nơi khác** (`internal/payment/reversal.go`). Cổng cài `ReversalReader` (Stripe, PayPal, SePay) thì webhook chỉ báo "khoản này có thay đổi", chi tiết luôn được hỏi lại, nên tin sai thứ tự không gây sai. `SyncReversals` chạy từ webhook, tiến trình nền, nút ở trang giao dịch và đối soát; ghi dưới khoá dòng giao dịch, nhận ra lần hoàn theo `ref` rồi theo mã của cổng. Lần hoàn có `origin` `gateway` hoặc `manual` không bao giờ bị gửi sang cổng. Câu hỏi bắt đầu trước thì không đè được kết quả của câu hỏi sau (`disputes.seen_at`). Cổng chỉ cho thấy là đã hoàn (VNPAY, MoMo) thì trả `ErrReversed`, đối soát ghi loại `reversed` để người quản trị ghi lại bằng tay.
 
 Kết quả lần hoàn đã chốt chỉ đổi trong hai trường hợp: `succeeded` thành `failed` khi ngân hàng trả tiền về, và `failed` thành `succeeded` khi trước đó kết luận là cổng không nhận được mà nay cổng cho thấy đã hoàn.
 
@@ -478,6 +488,7 @@ Kết quả lần hoàn đã chốt chỉ đổi trong hai trường hợp: `suc
 | ZaloPay | Tài liệu chính thức; đường dẫn tra kết quả hoàn chưa đối chiếu lại được |
 | MoMo | **Chưa đối chiếu tài liệu chính thức** (trang không mở được từ môi trường soạn thảo). Trường và chữ ký theo gói `momo-payment` (npm, bên thứ ba); mã kết quả chưa có nguồn xác nhận, mã lạ thì để chờ |
 | Stripe | Tài liệu chính thức. Lần hoàn đã `succeeded` rồi mới hỏng thì chưa nhận biết được |
+| PayPal | Tài liệu chính thức. Mất phản hồi thì tìm lần hoàn theo `custom_id` trong đơn |
 | SePay | Tài liệu chính thức. Chỉ huỷ trọn khoản thẻ trước giờ quyết toán |
 | payOS | Không có API |
 

@@ -54,7 +54,7 @@ func Title(kind, subject string) string {
 
 // ProviderName là tên cổng khách quen thấy.
 func ProviderName(code string) string {
-	if n := map[string]string{"vnpay": "VNPAY", "momo": "MoMo", "zalopay": "ZaloPay", "payos": "payOS", "sepay": "SePay", "stripe": "Stripe", "mock": "giả lập"}[code]; n != "" {
+	if n := map[string]string{"vnpay": "VNPAY", "momo": "MoMo", "zalopay": "ZaloPay", "payos": "payOS", "sepay": "SePay", "paypal": "PayPal", "stripe": "Stripe", "mock": "giả lập"}[code]; n != "" {
 		return n
 	}
 	return code

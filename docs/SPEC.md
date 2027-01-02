@@ -39,6 +39,8 @@ Dịch vụ không nhận hay lưu số thẻ; người dùng luôn nhập thôn
 | ZaloPay | Ví điện tử | VND | 1 |
 | payOS | Chuyển khoản VietQR | VND | 1 |
 | Stripe Checkout | Thẻ quốc tế | VND, USD | 1 |
+| SePay | VietQR, Napas, thẻ | VND | P7 |
+| PayPal | Ví, thẻ quốc tế | USD | P7 |
 | Mock | Giả lập, chỉ bật ở môi trường dev | VND | 1 |
 | PayPal, OnePay, ShopeePay, VNPT Money… | | | Sau, thêm theo nhu cầu |
 

@@ -111,7 +111,7 @@ func (s *Service) total(ctx context.Context, channelID int64, r gateway.Result) 
 	if err != nil {
 		return r, err
 	}
-	return s.QueryProvider(ctx, t)
+	return s.ask(ctx, t, true)
 }
 
 // HandleWebhook xử lý một lần cổng gọi vào và trả lời theo chuẩn của cổng đó.
@@ -248,7 +248,12 @@ func (s *Service) expire(ctx context.Context, id int64) error {
 }
 
 // QueryProvider hỏi cổng kết quả một giao dịch, không thay đổi gì.
-func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.Result, err error) {
+func (s *Service) QueryProvider(ctx context.Context, t Transaction) (gateway.Result, error) {
+	return s.ask(ctx, t, false)
+}
+
+// ask hỏi cổng kết quả. collect cho phép ra lệnh thu khi khách đã đồng ý.
+func (s *Service) ask(ctx context.Context, t Transaction, collect bool) (r gateway.Result, err error) {
 	ch, err := s.channel(ctx, `id=$1`, t.ChannelID)
 	if err != nil {
 		return r, err
@@ -263,8 +268,18 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 	}
 	qctx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	r, err = p.Query(qctx, cfg, gateway.QueryRequest{Refunded: refunded, Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
-		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt, Card: t.card})
+	q := gateway.QueryRequest{Refunded: refunded, Ref: t.Ref, ProviderOrderID: t.ProviderOrderID,
+		Amount: t.Amount, Currency: t.Currency, CreatedAt: t.CreatedAt, Card: t.card}
+	r, err = p.Query(qctx, cfg, q)
+	if c, ok := p.(gateway.Capturer); ok && err == nil && r.Ref == t.Ref && r.Approved && collect {
+		// Giao dịch đã hết hạn hay thanh toán đã được trả bằng cách khác thì không thu nữa: khách chưa mất tiền.
+		var open bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM transactions t JOIN payments p ON p.id=t.payment_id
+			WHERE t.id=$1 AND t.status='pending' AND p.status='pending')`, t.ID).Scan(&open); err != nil || !open {
+			return r, err
+		}
+		r, err = c.Capture(qctx, cfg, q)
+	}
 	if err == nil && r.Ref != t.Ref {
 		err = fmt.Errorf("cổng trả kết quả của mã khác: %q", r.Ref)
 	}
@@ -274,7 +289,7 @@ func (s *Service) QueryProvider(ctx context.Context, t Transaction) (r gateway.R
 // sync hỏi cổng kết quả một giao dịch rồi quyết toán. Khoản đã thu thì hỏi tiếp xem có bị hoàn hay khiếu nại không.
 func (s *Service) sync(ctx context.Context, t Transaction, source string) error {
 	if t.Status != "paid" {
-		r, err := s.QueryProvider(ctx, t)
+		r, err := s.ask(ctx, t, true)
 		if err != nil {
 			return err
 		}
