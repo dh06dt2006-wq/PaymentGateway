@@ -41,7 +41,7 @@ const shop = `<!doctype html><meta name=viewport content="width=device-width"><t
 
   // Ctrl + bấm là ý khách muốn mở tab mới.
   const [tab] = await Promise.all([context.waitForEvent('page'), page.click('#pay', { modifiers: ['ControlOrMeta'] })]);
-  assert.equal(tab.url().split('?')[0], first);
+  await tab.waitForURL(first); // mở ở dạng đầy đủ, không phải dạng nhúng
   await tab.close();
   assert.equal(await page.locator('dialog').count(), 0);
 
@@ -57,8 +57,7 @@ const shop = `<!doctype html><meta name=viewport content="width=device-width"><t
   // Chọn cổng: trang của cổng ở tab khác, cửa hàng vẫn nguyên chỗ.
   await page.click('#pay');
   const [gateway] = await Promise.all([context.waitForEvent('page'), frame.locator('button[name=channel]').first().click()]);
-  await gateway.waitForLoadState();
-  assert.match(gateway.url(), /\/mock\/pay\//);
+  await gateway.waitForURL(/\/mock\/pay\//);
   assert.equal(await gateway.evaluate(() => window.opener), null);
   await gateway.locator('button[value=paid]').click();
   await gateway.getByText('Đã thanh toán').waitFor();

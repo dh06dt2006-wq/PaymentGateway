@@ -2,7 +2,7 @@
 
 Cầu nối giữa ứng dụng của bạn và nhiều cổng thanh toán: một API, một trang thanh toán, một loại webhook. Key cổng đứng tên bạn và tiền về thẳng tài khoản của bạn; dịch vụ không nhận hay giữ tiền.
 
-Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụng của bạn](docs/INTEGRATION.md) · [Plugin WooCommerce](plugins/woocommerce/README.md) · SDK [PHP](sdk/php/README.md), [Node](sdk/node/README.md), [Python](sdk/python/README.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
+Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụng của bạn](docs/INTEGRATION.md) · Plugin [WooCommerce](plugins/woocommerce/README.md), [WHMCS](plugins/whmcs/README.md) · SDK [PHP](sdk/php/README.md), [Node](sdk/node/README.md), [Python](sdk/python/README.md) · [OpenAPI](docs/api/openapi.json) · [Kế hoạch plugin](docs/PLUGIN_PLAN.md) · [Đặc tả](docs/SPEC.md) · [Thiết kế kỹ thuật](docs/TECHNICAL_DESIGN.md)
 
 ## Tiến độ
 
@@ -15,6 +15,8 @@ Tài liệu: [Cài bản private](deploy/private/README.md) · [Nối ứng dụ
 - [x] **Mở rộng**: chạy nhiều bản, tách vai trò; giao diện riêng của ứng dụng, link thanh toán, nhúng iframe, cửa sổ bật lên
 - [x] **P2 Bản private**: gói cài Docker có HTTPS, trang thiết lập lần đầu, tự kiểm tra, sao lưu mã hoá, khôi phục, nâng cấp tự quay lui, quy trình phát hành có chữ ký (chưa phát hành bản nào)
 - [x] **P3 SDK và plugin đầu tiên**: SDK PHP, plugin WooCommerce; mua trọn vẹn một đơn trên WordPress thật qua cổng giả lập, trên bản cũ nhất và mới nhất được hỗ trợ (chưa phát hành)
+- [x] **P5 Hoàn thiện**: khiếu nại thẻ, hoàn tiền làm ngoài app, báo cáo, dữ liệu của người trả tiền, nhật ký mở khoá
+- [x] **P6 Nhiều ứng dụng nối được hơn**: SDK Node và Python, cửa sổ bật lên, module WHMCS (mới chạy trên WHMCS giả)
 - [x] **P4 Bản trung tâm**, phần mềm: nút Kết nối, khoá riêng cho từng merchant, tách tiến trình, lớp ngăn cách trong database, người vận hành không vào được merchant, hoàn tiền qua cổng, giám sát và trang trạng thái
 - [ ] **P4 Bản trung tâm**, việc cần người ngoài: kiểm thử xâm nhập, ý kiến pháp lý, chạy thử với vài bên quen
 - [ ] **M5 Sẵn sàng chạy**: ~~webhook gửi đi~~, ~~Docker~~, thử với tài khoản thật của từng cổng

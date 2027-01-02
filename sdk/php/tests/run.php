@@ -15,6 +15,7 @@ function check(bool $ok, string $name): void
     $count++;
     if (!$ok) {
         fwrite(STDERR, "HỎNG: $name\n");
+        define('TEST_FAILED', true); // cho scripts/php-coverage.php
         exit(1);
     }
 }
@@ -37,6 +38,10 @@ foreach ($v['webhooks'] as $w) {
 }
 $now = 1798300800;
 check(fails(fn() => Webhook::parse("t=$now,v1=" . hash_hmac('sha256', "$now.{}", ''), '{}', '', $now), SignatureError::class), 'khoá rỗng');
+
+foreach (['khong-phai-json', '[]', '{"type":1,"data":{}}', '{"type":"a"}'] as $body) {
+    check(fails(fn() => Webhook::parse("t=$now,v1=" . hash_hmac('sha256', "$now.$body", 'k'), $body, 'k', $now), SignatureError::class), "khuôn dạng $body");
+}
 
 foreach ([['100000', 'VND', 100000], ['100000.00', 'VND', 100000], ['12.34', 'USD', 1234], ['19.99', 'USD', 1999], ['12', 'USD', 1200], ['12.3', 'USD', 1230], ['0.05', 'USD', 5], ['1.50000', 'USD', 150]] as [$s, $cur, $n]) {
     check(Money::toMinor($s, $cur) === $n, "$s $cur");
@@ -99,6 +104,32 @@ foreach ([[400, 1], [409, 1], [429, 1], [500, 2]] as [$status, $times]) {
 }
 $answers = [[302, ''], [200, '<html>']];
 check(fails(fn() => $client->getPayment('a'), Error::class) && fails(fn() => $client->getPayment('a'), Error::class), 'redirect và HTML là lỗi');
+
+// Gửi thật bằng curl: đủ header và nội dung, không đi theo redirect, mất mạng là lỗi tạm thời.
+$port = 20000 + getmypid() % 20000;
+$server = proc_open(['php', '-S', "127.0.0.1:$port", __DIR__ . '/echo.php'], [2 => ['file', '/dev/null', 'w']], $pipes);
+for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
+    usleep(50000);
+}
+$real = new Client("http://127.0.0.1:$port", KEY);
+$r = $real->quoteCredit(7, 'VND');
+check($r['method'] === 'POST' && $r['uri'] === '/api/v1/credit_quotes' && json_decode($r['body'], true) === ['amount' => 7, 'currency' => 'VND']
+    && $r['signature'] === Client::sign(KEY, $r['timestamp'], $r['nonce'], 'POST', $r['uri'], $r['body']), 'gửi thật');
+check($real->getPayment('a')['method'] === 'GET', 'GET thật');
+try {
+    $real->getPayment('di');
+    check(false, 'phải báo lỗi khi bị chuyển hướng');
+} catch (Error $e) {
+    check($e->status === 302, 'không đi theo redirect');
+}
+proc_terminate($server);
+proc_close($server);
+try {
+    $real->getPayment('a');
+    check(false, 'phải báo lỗi khi mất mạng');
+} catch (Error $e) {
+    check($e->status === 0 && $e->isTemporary(), 'mất mạng');
+}
 
 // Nút Kết nối: verifier không nằm trên URL, và core tính lại được challenge.
 $site = ['site' => 'https://shop.example', 'webhook_url' => 'https://shop.example/?a=1&b=2', 'return_url' => 'https://shop.example/về', 'scope' => 'checkout:create payment:read'];

@@ -62,13 +62,13 @@ jobs:
         with: { persist-credentials: false }
       - name: SDK và ứng dụng mẫu
         run: |
-          php sdk/php/tests/run.php
+          docker run --rm -v "$PWD:/w:ro" -w /w php:8.4-cli-alpine@sha256:c9d55046ede7de592a7af08e95bad3d634c9872042ecc4dfc6c86309dc7a3f0e phpdbg -qrr scripts/php-coverage.php sdk/php/tests/run.php sdk/php/src
           scripts/test-sdk.sh php
       - name: PHP cũ nhất được hỗ trợ
         run: |
           docker run --rm -v "$PWD:/w:ro" -w /w php:7.4-cli-alpine@sha256:0d67d81f60f4a400f1b68e3a41e910c98c5e08f49e515f6855561a0f24d37852 sh -euc '
             php sdk/php/tests/run.php
-            find sdk plugins examples/php -name "*.php" | while read -r f; do php -l "$f" >/dev/null; done'
+            find sdk/php plugins examples/php -name "*.php" | while read -r f; do php -l "$f" >/dev/null; done'
 
   sdk:
     runs-on: ubuntu-24.04
@@ -107,6 +107,26 @@ jobs:
           node --input-type=module -e "import { Client } from '@paymentgateway/sdk'; new Client('https://a.example', 'pgs_A_b')"
           python3 -m venv v && v/bin/pip install -q ../a/paymentgateway-python-0.0.1.tar.gz
           v/bin/python -c "import paymentgateway as p; p.Client('https://a.example', 'pgs_A_b')"
+
+  whmcs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - name: Từng hàm, phủ 100%
+        run: |
+          scripts/package-sdk.sh 0.0.1 dist
+          plugins/whmcs/tests/stage.sh dist/paymentgateway-whmcs-0.0.1.zip "$RUNNER_TEMP/whmcs"
+          for image in php:8.4-cli-alpine@sha256:c9d55046ede7de592a7af08e95bad3d634c9872042ecc4dfc6c86309dc7a3f0e php:7.4-cli-alpine@sha256:0d67d81f60f4a400f1b68e3a41e910c98c5e08f49e515f6855561a0f24d37852; do
+            docker run --rm -v "$PWD:/w:ro" -v "$RUNNER_TEMP/whmcs:/stage:ro" -e WHMCS_ROOT=/stage -w /w "$image" phpdbg -qrr scripts/php-coverage.php \
+              plugins/whmcs/tests/unit.php /stage/modules/gateways/{paymentgateway.php,callback} /stage/modules/gateways/paymentgateway/{Gateway,load,start}.php
+          done
+      - name: Bộ kiểm thử chung và mua hàng trọn vẹn
+        run: |
+          docker run -d --rm --name pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          timeout 60 sh -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
+          TEST_DATABASE_URL='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' plugins/whmcs/tests/run.sh dist/paymentgateway-whmcs-0.0.1.zip
 
   woocommerce: # cũ nhất được hỗ trợ và mới nhất đã thử
     runs-on: ubuntu-24.04

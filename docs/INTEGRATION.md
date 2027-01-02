@@ -2,7 +2,7 @@
 
 Dành cho người viết plugin hoặc nối thẳng bằng HTTP, ngôn ngữ nào cũng được.
 
-**Đã có sẵn:** cửa hàng WooCommerce thì cài [plugin](../plugins/woocommerce/README.md), không cần viết code. Ứng dụng tự viết thì dùng [SDK PHP](../sdk/php/README.md), [SDK Node](../sdk/node/README.md) hoặc [SDK Python](../sdk/python/README.md).
+**Đã có sẵn:** cửa hàng WooCommerce thì cài [plugin](../plugins/woocommerce/README.md), không cần viết code; WHMCS có [module](../plugins/whmcs/README.md). Ứng dụng tự viết thì dùng [SDK PHP](../sdk/php/README.md), [SDK Node](../sdk/node/README.md) hoặc [SDK Python](../sdk/python/README.md).
 
 - Toàn bộ API và webhook: [api/openapi.json](api/openapi.json) (OpenAPI 3.1)
 - Mẫu chữ ký để thử hàm của bạn: [api/vectors.json](api/vectors.json)

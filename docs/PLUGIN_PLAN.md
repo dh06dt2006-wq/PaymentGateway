@@ -235,9 +235,11 @@ Thứ tự theo một nguyên tắc: bịt chỗ có thể mất tiền hoặc s
 | 6.1 **Đã làm** | SDK JavaScript/TypeScript cho máy chủ (Node), kèm ứng dụng mẫu | Nhóm ứng dụng tự viết chưa có SDK. Dùng chung mẫu chữ ký và bộ kiểm thử sẵn có | Vừa |
 | 6.2 **Đã làm** | SDK Python | Đã có ứng dụng mẫu chạy được, chỉ cần tách thành thư viện | Nhỏ |
 | 6.3 **Đã làm** | Cửa sổ thanh toán bật lên | Khách trả tiền mà không rời trang. Dựa trên iframe đã có; đoạn script chỉ mở cửa sổ, không cầm khoá và không quyết định đơn đã trả | Vừa |
-| 6.4 | Plugin thứ hai | Theo khách đầu tiên của bạn. Nếu chưa có ai: WHMCS, vì bán hosting và dịch vụ số hợp với credit và trừ thẻ định kỳ | Lớn |
+| 6.4 **Đã làm**, chưa chạy trên WHMCS thật | Plugin thứ hai | Theo khách đầu tiên của bạn. Nếu chưa có ai: WHMCS, vì bán hosting và dịch vụ số hợp với credit và trừ thẻ định kỳ | Lớn |
 
-**Xong khi:** mỗi SDK và plugin qua đủ bộ kiểm thử chung trong CI, như PHP và WooCommerce.
+**Xong khi:** mỗi SDK và plugin qua đủ bộ kiểm thử chung trong CI, như PHP và WooCommerce. **Xong** ngày 02/01/2027.
+
+WHMCS cần giấy phép nên CI chạy module trên một WHMCS giả dựng theo tài liệu chính thức. Việc còn lại: thử trên bản WHMCS dành cho phát triển. Chưa làm trừ thẻ đã lưu từ WHMCS.
 
 ### P7. Thêm cổng và chọn cổng thông minh
 

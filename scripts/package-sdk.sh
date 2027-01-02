@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Đóng gói plugin WooCommerce và các SDK: scripts/package-sdk.sh <phiên bản> <thư mục ra>
+# Đóng gói plugin WooCommerce, module WHMCS và các SDK: scripts/package-sdk.sh <phiên bản> <thư mục ra>
 # Cùng mã nguồn và cùng tham số thì luôn ra cùng một file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,10 +16,16 @@ mkdir -p "$plugin/sdk" "$stage/paymentgateway-php" "$node" "$python"
 cp -R plugins/woocommerce/{paymentgateway-woocommerce.php,uninstall.php,README.md,includes,assets} "$plugin/"
 sed -i "s/^ \* Version: .*/ * Version: $version/" "$plugin/paymentgateway-woocommerce.php"
 grep -q "^ \* Version: $version$" "$plugin/paymentgateway-woocommerce.php"
+whmcs=$stage/paymentgateway-whmcs
+mkdir -p "$whmcs/modules/gateways/paymentgateway/sdk"
+cp -R plugins/whmcs/modules "$whmcs/"
+cp plugins/whmcs/README.md "$whmcs/modules/gateways/paymentgateway/"
 # Đổi namespace của SDK trong plugin, để plugin khác mang bản SDK khác không đụng nhau.
 for f in sdk/php/src/*.php; do
-	sed 's/^namespace PaymentGateway;$/namespace PaymentGatewayWoo\\Sdk;/' "$f" >"$plugin/sdk/$(basename "$f")"
-	grep -q '^namespace PaymentGatewayWoo\\Sdk;$' "$plugin/sdk/$(basename "$f")"
+	for to in "PaymentGatewayWoo $plugin/sdk" "PaymentGatewayWhmcs $whmcs/modules/gateways/paymentgateway/sdk"; do
+		sed "s/^namespace PaymentGateway;$/namespace ${to%% *}\\\\Sdk;/" "$f" >"${to#* }/$(basename "$f")"
+		grep -q "^namespace ${to%% *}\\\\Sdk;$" "${to#* }/$(basename "$f")"
+	done
 done
 cp -R sdk/php/{composer.json,README.md,src} "$stage/paymentgateway-php/"
 cp sdk/node/{package.json,README.md,index.js,index.d.ts} "$node/"
@@ -38,6 +44,10 @@ for name in paymentgateway-woocommerce paymentgateway-php; do
 	(cd "$stage" && find "$name" -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$out/$name-$version.zip" -@)
 	echo "$out/$name-$version.zip"
 done
+# Giải nén ngay ở thư mục gốc của WHMCS.
+rm -f "$out/paymentgateway-whmcs-$version.zip"
+(cd "$whmcs" && find modules -type f | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$out/paymentgateway-whmcs-$version.zip" -@)
+echo "$out/paymentgateway-whmcs-$version.zip"
 pack() { tar -C "$1" --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --owner=0 --group=0 --numeric-owner -cf - "$2" | gzip -n -9 >"$3" && echo "$3"; }
 pack "$stage/node" package "$out/paymentgateway-node-$version.tgz"
 pack "$stage" "paymentgateway-python-$version" "$out/paymentgateway-python-$version.tar.gz"
